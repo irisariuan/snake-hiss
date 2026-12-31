@@ -287,7 +287,7 @@
  "this waits for the answer, and the request is gone by then": "これは応答を待ちますが、そのときにはリクエストはもう送られています",
  "this } closes nothing": "この } に対応する { がありません",
  "this } closes nothing: after the mistake above, the rules from line {0} on are left out, as their condition is lost": "この } に対応する { がありません。上の間違いのため、{0} 行目以降のルールは条件が失われ、使われません",
- "time of day": "時刻",
+ "time of day": "1 日の時刻",
  "turns a policy off": "ポリシーをオフにします",
  "turns a policy on": "ポリシーをオンにします",
  "two of the texts have a var {0}: give one of them another name": "2 つのテキストに {0} という var があります。片方を別の名前にしてください",

@@ -78,7 +78,7 @@ func TestMessages(t *testing.T) {
 	own := map[string]*regexp.Regexp{
 		"zh-Hans": regexp.MustCompile(`^[^\p{Hiragana}\p{Hangul}]*\p{Han}[^\p{Hiragana}\p{Hangul}]*$`),
 		"zh-Hant": regexp.MustCompile(`^[^\p{Hiragana}\p{Hangul}]*\p{Han}[^\p{Hiragana}\p{Hangul}]*$`),
-		"ja":      regexp.MustCompile(`[\p{Hiragana}\p{Katakana}\p{Han}]`),
+		"ja":      regexp.MustCompile(`[\p{Hiragana}\p{Katakana}]`),
 		"ko":      regexp.MustCompile(`\p{Hangul}`),
 	}
 	for _, lang := range []string{"zh-Hans", "zh-Hant", "ja", "ko"} {
