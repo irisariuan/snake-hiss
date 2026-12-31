@@ -289,6 +289,83 @@ func TestHissKeptFor(t *testing.T) {
 	}
 }
 
+// What is kept for one app or device does not end what is kept for another, and
+// share: reaches whom it names.
+func TestHissKeptApart(t *testing.T) {
+	now := time.Unix(1e9, 0)
+	at := netip.MustParseAddr("192.0.2.1")
+	s := NewSessions()
+	s.Now = func() time.Time { return now }
+	s.Member = func(share, device string) bool { return share == device }
+	ask := func(d *Rules, device, facts string) string {
+		return Match(1, []*Rules{d}, Flow{Device: device, Names: []string{"a.example"}, Dst: at, Sessions: s, Opening: true, Facts: know(facts)}).short()
+	}
+	d := inHiss(t, "if app('curl') and connected(v.example) { a.example -> drop(for: 1h) }\nif app('wget') { a.example -> route(for: 10m) }")
+	v := s.Opened("", []string{"v.example"}, netip.MustParseAddr("192.0.2.9"))
+	first := ask(d, "", "app=curl")
+	v.Close()
+	if a, b, c := ask(d, "", "app=curl"), ask(d, "", "app=wget"), ask(d, "", "app=curl"); first != "drop" || a != "drop" || b != "route" || c != "drop" {
+		t.Error(first, a, b, c)
+	}
+	list := s.Permanent()
+	for _, x := range s.List() { // as a program keeps them over a restart
+		x.Permanent = true
+		list = append(list, x.SavedSession)
+	}
+	s = NewSessions()
+	s.Now = func() time.Time { return now }
+	s.Load(list)
+	if a := ask(d, "", "app=curl"); a != "drop" || len(list) != 2 {
+		t.Error("loaded:", a, list)
+	}
+	for _, share := range []string{"'phone'", "global"} {
+		s = NewSessions()
+		s.Member = func(share, device string) bool { return share == device }
+		d = inHiss(t, "if device('tv') { a.example -> drop(for: 10m, share: "+share+") }")
+		if a, b, c := ask(d, "tv", "device=tv"), ask(d, "phone", "device=phone"), ask(d, "pc", "device=pc"); a != "drop" || b != "drop" || (c == "drop") != (share == "global") {
+			t.Error(share, a, b, c)
+		}
+	}
+}
+
+// An extension is asked whatever the way is that leads to it.
+func TestHissAsksAll(t *testing.T) {
+	at, lead := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("10.0.0.1")
+	f := Flow{Names: []string{"a.example"}, Dst: at, Lead: lead}
+	rev := Flow{Reverse: []string{"x.cdn.net"}, Dst: at}
+	for _, x := range []struct {
+		rules, needs, want string
+		f                  Flow
+		said               map[string]Says
+	}{
+		{"a.example -> redirect(b.example)\nextension('o') == 'x' -> route\n10.0.0.0/8 and extension('guard', on_fail: drop) == 'bad' -> drop", "guard", "drop", f, map[string]Says{"o": {Failed: true}}},
+		{"a.example -> redirect(b.example)\n10.0.0.0/8 and extension('guard') == 'bad' -> drop", "guard", "route to b.example", f, nil},
+		{"a.example -> redirect(b.example)\n10.0.0.0/8 and extension('guard') == 'bad' -> drop", "", "drop", f, map[string]Says{"guard": {Word: "bad"}}},
+		{"a.example -> redirect(b.example)\n10.0.0.0/8 and extension('guard') == 'bad' -> drop", "", "route to b.example", f, map[string]Says{"guard": {Word: "ok"}}},
+		{"cdn.net and extension('g') == 'yes' -> route(reverse_dns: true)", "g", "none unsure", rev, nil},
+		{"cdn.net and extension('g') == 'yes' -> route(reverse_dns: true)", "", "route", rev, map[string]Says{"g": {Yes: true}}},
+		{"cdn.net and network('Home') -> route(reverse_dns: true)", "", "none unsure", rev, nil},
+	} {
+		x.f.Extensions = &Said{}
+		for n, a := range x.said {
+			x.f.Extensions.Set(n, a)
+		}
+		got := Match(1, []*Rules{inHiss(t, x.rules)}, x.f).short()
+		if needs := x.f.Extensions.Needs(); got != x.want || needs != x.needs {
+			t.Errorf("%s %v: %s, needs %q", x.rules, x.said, got, needs)
+		}
+	}
+	// The addresses that a lookup led to are known then.
+	s := NewSessions()
+	d := inHiss(t, "on lookup(a.example) and 192.0.2.0/24 -> drop(for: 10m)")
+	d.Looked(1, Flow{Names: []string{"a.example"}, Sessions: s}, []netip.Addr{lead, at})
+	for addr, want := range map[netip.Addr]string{at: "drop", lead: "none"} {
+		if got := Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: addr, Sessions: s}).short(); got != want {
+			t.Error(addr, got)
+		}
+	}
+}
+
 // Rules ask what Sessions know, and platforms may lock what they like.
 func TestHissLocks(t *testing.T) {
 	s := NewSessions()

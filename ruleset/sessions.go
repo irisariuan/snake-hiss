@@ -105,13 +105,14 @@ type devAddr struct {
 type site struct {
 	policy int
 	name   string // as looked up; "" with Sessions.ByAddress
+	rule   string // of a rule in Hiss: each has its own (Sessions.keep)
 }
 
 func (s *Sessions) site(policy int, name string) site {
 	if s.ByAddress {
 		name = ""
 	}
-	return site{policy, name}
+	return site{policy: policy, name: name}
 }
 
 // Conn is an open connection.
@@ -554,7 +555,7 @@ func (s *Sessions) Load(list []SavedSession) {
 		if v.Shared {
 			k.device = everyone
 		}
-		s.put(k, s.site(v.Policy, v.Name), session{rule: v.Rule, name: v.Name, by: v.Device, drop: v.Drop, dropType: v.Type, permanent: true, reverse: v.Reverse, share: v.Share, at: v.At, used: v.At})
+		s.put(k, s.siteOf(v.Policy, []string{v.Name}, v.Rule), session{rule: v.Rule, name: v.Name, by: v.Device, drop: v.Drop, dropType: v.Type, permanent: true, reverse: v.Reverse, share: v.Share, at: v.At, used: v.At})
 	}
 	s.dirty = false
 }
@@ -658,7 +659,7 @@ func (s *Sessions) Restore(list []Session) {
 		if !v.Ends.IsZero() {
 			x.used = v.Ends.Add(-v.TTL)
 		}
-		s.put(k, s.site(v.Policy, v.Name), x)
+		s.put(k, s.siteOf(v.Policy, []string{v.Name}, v.Rule), x)
 	}
 }
 
@@ -965,7 +966,7 @@ func (t *steps) decide(s *Sessions, policy int, f Flow, list []match.Step) (rule
 	func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		rule, what, drop = t.locked(s, policy, f, t.actions(s, f, list), of(list), nil, why)
+		rule, what, drop = t.locked(s, policy, f, t.actions(s, f, list), of(list), why)
 	}()
 	if f.Opening {
 		s.Changed()
@@ -1014,15 +1015,12 @@ func of(list []match.Step) func(rule string) bool {
 	}
 }
 
-// locked is decide for one address. counts says of which rules sessions count,
-// and fits, if not nil, which of those still do for the flow. s.mu is held.
-func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts func(rule string) bool, fits func(x session) bool, why when) (rule string, what Found, drop string) {
+// locked is decide for one address. counts says of which rules sessions count.
+// s.mu is held.
+func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts func(rule string) bool, why when) (rule string, what Found, drop string) {
 	now := s.Now()
 	device := f.Device
 	addr := f.Dst.Unmap()
-	if fits == nil {
-		fits = func(session) bool { return true }
-	}
 
 	// cur is the device's own session for the site and the shared one.
 	keys := [2]devAddr{{device, addr}, {everyone, addr}}
@@ -1035,7 +1033,7 @@ func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts fu
 				ids[i] = s.site(policy, f.Names[0])
 				x, ok := s.m[k][ids[i]]
 				had[i] = ok
-				if ok && s.alive(k, x) && (s.ByAddress || counts(x.rule)) && fits(x) {
+				if ok && s.alive(k, x) && (s.ByAddress || counts(x.rule)) {
 					if s.ByAddress {
 						x, _ = s.seen(k, x)
 					}
@@ -1050,7 +1048,7 @@ func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts fu
 				if f.leftOut && x.reverse {
 					continue
 				}
-				if id.policy == policy && t.rules[x.rule] && fits(x) && (x.by == "" || x.by == device) && s.alive(k, x) && (cur[i] == nil || x.at.After(cur[i].at)) {
+				if id.policy == policy && t.rules[x.rule] && (x.by == "" || x.by == device) && s.alive(k, x) && (cur[i] == nil || x.at.After(cur[i].at)) {
 					ids[i], cur[i], had[i] = id, &x, true
 				}
 			}
@@ -1103,7 +1101,7 @@ func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts fu
 	}
 	if addr.IsValid() && why != whenLooked {
 		s.eachShared(keys[0], func(id site, x session) bool {
-			return id.policy == policy && t.rules[x.rule] && (s.ByAddress || len(f.Names) > 0 && id == s.site(policy, f.Names[0])) && !(f.leftOut && x.reverse) && fits(x) && (win == nil || x.at.After(win.at))
+			return id.policy == policy && t.rules[x.rule] && (s.ByAddress || len(f.Names) > 0 && id == s.site(policy, f.Names[0])) && !(f.leftOut && x.reverse) && (win == nil || x.at.After(win.at))
 		}, func(k devAddr, id site, x session) {
 			if s.alive(k, x) {
 				win, theirs.k, theirs.id = &x, k, id
@@ -1217,7 +1215,7 @@ func (d *Rules) Looked(policy int, f Flow, addrs []netip.Addr) {
 	acts := d.steps.actions(s, f, list)
 	for _, f.Dst = range addrs {
 		if _, out := inNets(d.excl, f.Dst); !out {
-			d.steps.locked(s, policy, f, acts, of(list), nil, whenLooked)
+			d.steps.locked(s, policy, f, acts, of(list), whenLooked)
 		}
 	}
 }
