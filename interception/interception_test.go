@@ -460,3 +460,24 @@ func BenchmarkOpens(b *testing.B) {
 		d.Opens(Conn{Site: "www.a77.example"})
 	}
 }
+
+// What is for other apps alone is not among a connection's rules: a fake answer
+// for one would otherwise have Snake answer for all.
+func TestForOtherApps(t *testing.T) {
+	d, errs := Compile("@rules 2\na.example and app('curl') -> fake('x')\na.example and app('curl') and time > 00:00 -> drop\na.example -> record", nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	for _, x := range []struct{ curl, known bool }{{true, true}, {false, true}, {false, false}} {
+		got := d.For(Conn{Site: "a.example", Facts: func(fact string, _ map[string]*hiss.Node) (hiss.Value, bool) {
+			return hiss.Yes(x.curl), x.known && fact == "app"
+		}})
+		some := false
+		for _, r := range got {
+			some = some || r.Action != "record"
+		}
+		if some != (x.curl || !x.known) || len(got) == 0 {
+			t.Errorf("curl %v, known %v: %d rules", x.curl, x.known, len(got))
+		}
+	}
+}

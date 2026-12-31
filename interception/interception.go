@@ -227,8 +227,15 @@ func (d *Rules) For(c Conn) []*content.Rule {
 	}
 	x := d.of(c)
 	var set, out []*content.Rule
+	// Whose connection it is does not change, as other facts do.
+	who := &hiss.Case{Names: []string{c.Site}, NoVars: true, Ask: func(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bool) {
+		if c.Facts == nil || fact != "app" && fact != "device" && fact != "group" {
+			return v, false
+		}
+		return c.Facts(fact, in)
+	}}
 	for _, r := range d.rules {
-		if !d.near(r, c.Site) {
+		if !d.set.CouldFit(r.Rule, who) {
 			continue
 		}
 		for i := range r.parts {
