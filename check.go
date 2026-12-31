@@ -64,6 +64,9 @@ type Action struct {
 	// several the first. All: every one that fits is done, from top to bottom.
 	Rank int
 	All  bool
+	// Asked: only the name that was asked for counts, not those it is an alias
+	// of.
+	Asked bool
 }
 
 // Trigger is what starts a rule. The first of a place goes without saying:
@@ -92,6 +95,9 @@ type Place struct {
 	Triggers []Trigger
 	Facts    []Fact
 	Actions  []Action
+	// Names are the actions whose rules name the sites that * stands for; nil:
+	// all.
+	Names []string
 }
 
 // KindOf is what a fact is; "": there is no such fact.
@@ -144,6 +150,7 @@ type Rule struct {
 	Pos, End int
 	rank     int
 	all      bool
+	asked    bool // Action.Asked
 }
 
 // Set are the rules of a text.
@@ -158,6 +165,9 @@ type Set struct {
 	once  sync.Once
 	sites index
 	named []*Rule
+	// namedBy are the rules that named is from, and outs those with !.
+	namedBy, outs []*Rule
+	out           index
 }
 
 type scope struct {
@@ -428,15 +438,29 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 }
 
 // same finds the line that says something else about the same target: one of
-// the two never counts.
+// the two never counts. A redirect and a route are no such two: for an alias of
+// another name only the route counts.
 func (c *checker) same(r *Rule) {
 	if r.Out || r.rank == 1<<30 {
 		return
 	}
 	k := r.Trigger + " " + key(r.Target)
-	if o := c.seen[k]; o == nil {
-		c.seen[k] = r
-	} else if c.text(o.Do) != c.text(r.Do) {
+	own, other := k, k+" asked"
+	if r.asked {
+		own, other = other, own
+	}
+	o := c.seen[own]
+	if o == nil {
+		c.seen[own] = r
+	} else if c.text(o.Do) == c.text(r.Do) {
+		o = nil
+	}
+	if x := c.seen[other]; o == nil && x != nil {
+		if plain := min(x.rank, r.rank); r.asked && plain == x.rank || x.asked && plain == r.rank {
+			o = x
+		}
+	}
+	if o != nil {
 		c.fail(&Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
 	}
 }
@@ -747,6 +771,7 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		}
 		r.Do = append(r.Do, &Do{Name: d.Name, Args: args, tok: d.tok})
 		r.all = r.all || a.All
+		r.asked = r.asked || a.Asked
 		if !a.All {
 			r.rank = min(r.rank, a.Rank)
 		}
@@ -802,6 +827,9 @@ func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg,
 		}
 		seen[q.Name] = true
 		n := a.Value
+		if q.Kind == Word && n.Op == OpFact && len(n.Args) == 0 && slices.Contains(q.Words, n.Text) { // in: response_body
+			n = &Node{Op: OpWord, Text: n.Text, tok: n.tok}
+		}
 		var err error
 		if q.Kind != Var && n.m == nil {
 			if n, err = c.expandValue(n, c.consts, 0); err != nil {
@@ -838,6 +866,12 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 		}
 		return n, nil
 	case Site, Target:
+		if n.Op == OpRegex {
+			var err error
+			if n, err = c.expand(n, c.consts, 0); err != nil {
+				return nil, err
+			}
+		}
 		if n.Op != OpSite && !(q.Kind == Target && n.Op == OpAddr) {
 			return nil, bad()
 		}
@@ -860,6 +894,21 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 	}
 	if n.Fills && c.late && (q.Kind == Text || q.Kind == Any) {
 		return &Node{Op: OpText, Text: n.Text, Fills: true, late: true, tok: n.tok, m: &matcher{value: Value{Kind: Text}}}, nil
+	}
+	if n.Op == OpList && c.late && q.Kind == Any && slices.ContainsFunc(n.Kids, func(k *Node) bool { return k.Fills }) {
+		// The place asks for the Text of each of its Kids.
+		out := &Node{Op: OpList, Fills: true, late: true, tok: n.tok, m: &matcher{value: Value{Kind: Text}}}
+		for _, k := range n.Kids {
+			if k.Op != OpText {
+				return nil, errAt(k.tok, "a list has values of one kind")
+			}
+			k, err := c.fits(k, q)
+			if err != nil {
+				return nil, err
+			}
+			out.Kids, out.m.value.List = append(out.Kids, k), append(out.m.value.List, k.m.value)
+		}
+		return out, nil
 	}
 	v, err := c.value(n, q.Words)
 	if err != nil {

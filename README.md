@@ -39,6 +39,7 @@ All are functions of the package, so an app calls them and needs no parser or co
 | `At` | what a word is, and where it is defined |
 | `Format` | the text in the usual form |
 | `Explain` | why each rule did or did not count for a connection |
+| `convert` (package) | writes rules of version 1 in Hiss, and tells what changed |
 
 On the command line:
 
@@ -46,6 +47,7 @@ On the command line:
 go run ./cmd/hiss check rules.hiss
 go run ./cmd/hiss format -w rules.hiss
 go run ./cmd/hiss try rules.hiss shop.example port=443 time=22:30
+go run ./cmd/hiss convert old.txt > rules.hiss
 ```
 
 An editor starts `hiss lsp`. A file `NAME.mitm.hiss` has rules of the MITM tab, any other `.hiss` file those of a policy.

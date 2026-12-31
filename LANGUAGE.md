@@ -120,6 +120,30 @@ ads.example, track.example and port == 443, on lookup(cdn.example)
 | `drop[status=4xx]:example.com` | `example.com and status in 400..499 -> drop` |
 | `extension:example.com;run:clean` | `example.com -> run("clean")` |
 
+### Converting
+
+`hiss convert` (package `convert`) writes rules of version 1 in Hiss. A test
+compares what both decide for random lists, but for `if:` and time. It tells of each rule that changed,
+and one that has no form in Hiss stays as a comment. What is not the same:
+
+| In version 1 | In Hiss |
+|---|---|
+| `extension:pick;is:work`: the answer `block` also blocks | a second line says so: `extension("pick") == "block" -> drop` |
+| a rule for a session that does not say how long: the settings do | counts while it fits, or `-session 10m` writes the time |
+| of several `if:`, `route:` and `drop[ttl=...]:` rules for one lookup the last counts | `drop` comes before `route` |
+| `ttl=-1`: from the first lookup on for ever | always counts; with `set=toggle` a `var` that a lookup switches; none in an `if:` |
+| `set=off`, `ttl=-1` with `share=` | no form |
+| apps and sites in one policy: those sites from those apps | `if app(...) { ... }` around the sites |
+| two rules for the very same: the stronger one counts | the other one is a comment, as Hiss takes it for a mistake |
+| `app[tag=web]:...` | `const web = app(...)`, and `$web and example.com` |
+| an `if:` also takes the sites that it asks about | a line of its own for each, so a lone `*` in the MITM tab has them too; they are left out of what a `drop` in an `if` blocks, but for aliases |
+| `finally:` | in both parts of the `if`, but for sites that the part before has |
+| `*` behind a command of the MITM tab: the sites that other lines open | `const opened = ...`, as `*` is also what the policy takes |
+| a lone `*` in the MITM tab of a policy that has `**`, `*.*` or `not:x.example` alone in its rules: every website, or all but that | those name no site: write `**` in the MITM tab too |
+| `not:` in `route:` and `if:` rules goes by each name of a site by itself | leaves out a site if one of its names, also an alias, fits |
+| a lone `*` in a policy's rules: names without a dot | `/^[^.]*$/` |
+| `part=message` of an extension | no form |
+
 ## Sites
 
 All forms of version 1 stay as they are, groups too. In a text, as in
@@ -161,17 +185,18 @@ and cannot be defined anew. Inside a name or a path a star is a wildcard.
 | Constant | It stands for |
 |---|---|
 | `**` | every website |
-| `*` | every site that this policy names, in its rules or in its MITM tab |
+| `*` | every site that this policy takes or leads elsewhere by its rules, or that its MITM tab names |
 
-`*` has this one value everywhere. What `!` leaves out stays left out, and `**`
-in another rule names nothing. In version 1 it has two values: alone on a line
-of the MITM tab it is what the policy's own rules take or lead elsewhere, not what
-they block or only ask about, and behind a command what other MITM lines open. `**` is every website in both.
+`*` has this one value everywhere. It does not have what the policy only blocks,
+what a condition only asks about, as `connected(a.example)`, and what `!` leaves
+out. `**` in another rule names nothing. Version 1 has two values: alone on a line
+of the MITM tab `*` is what the policy's own rules take or lead elsewhere, and
+behind a command what other MITM lines open. `**` is every website in both.
 
 <!-- check: interception -->
 
 ```
-*                                   # open every site that this policy names
+*                                   # open every site that this policy takes
 * and method == POST -> record
 **/ads -> drop                      # on every website
 ```
@@ -314,6 +339,9 @@ As today, whatever the order of the lines: `!`, then `drop`, then `redirect`,
 then `route`. Of several with the same action the first counts. In the MITM tab
 `drop` comes before `fake`, `fake` before `rewrite`; those that change contents
 are all done, from top to bottom.
+
+A site can have several names, as an alias leads to another one. A rule counts if
+one of them fits; for `redirect` it is the name that was asked for.
 
 ## Versions
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 )
 
 func TestRun(t *testing.T) {
+	notes = io.Discard
 	f := filepath.Join(t.TempDir(), "a.hiss")
 	src := "a.example and port==443->drop\n"
 	if err := os.WriteFile(f, []byte(src), 0o600); err != nil {
@@ -26,6 +28,9 @@ func TestRun(t *testing.T) {
 		{"try " + f + " a.example", "", "not decided yet", false},
 		{"try " + f + " a.example port=x", "", "", true},
 		{"format -w " + f, "", "", false},
+		{"convert -", "drop:a.example", "@rules 2\na.example -> drop\n", false},
+		{"convert -session 5m -", "route:a.example", "a.example -> route(for: 5m)\n", false},
+		{"convert -mitm -", "drop:a.example/x\nnonsense:x", "a.example/x -> drop\n# not converted: nonsense:x\n", true},
 		{"nonsense", "", "", true},
 	} {
 		var out strings.Builder

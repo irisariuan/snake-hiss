@@ -52,7 +52,7 @@ func (s *Set) why(r *Rule, c *asking, d *Decision) Reason {
 		return x
 	}
 	x.Fits = s.fits(r, c)
-	names := c.Names
+	names := r.names(c.Case)
 	if len(names) == 0 {
 		names = []string{""}
 	}

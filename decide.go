@@ -232,7 +232,8 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 }
 
 // names: a rule of the policy names the site. That is what * stands for,
-// wherever it is: neither "*" and "**" nor what "!" and "not" leave out are names.
+// wherever it is: neither "*" and "**" nor what "!" and "not" leave out are
+// names, nor is what a policy only blocks (Place.Names).
 func (s *Set) names(site string) bool {
 	return s.name(site) || slices.ContainsFunc(s.Also, func(o *Set) bool { return o.name(site) })
 }
@@ -240,11 +241,13 @@ func (s *Set) names(site string) bool {
 func (s *Set) name(site string) bool {
 	s.once.Do(func() {
 		var list []*Rule
+		var of *Rule
 		var walk func(n *Node)
 		walk = func(n *Node) {
 			switch {
 			case n.Op == OpSite && n.m.named == nil && strings.Trim(n.m.site.Value, "*.") != "":
 				list = append(list, &Rule{Target: &Node{Op: OpSite, m: &matcher{site: n.m.site}}})
+				s.namedBy = append(s.namedBy, of)
 			case n.Op == OpAnd || n.Op == OpOr:
 				for _, k := range n.Kids {
 					walk(k)
@@ -252,19 +255,53 @@ func (s *Set) name(site string) bool {
 			}
 		}
 		for _, r := range s.Rules {
-			if !r.Out {
+			if r.Out {
+				s.outs = append(s.outs, r)
+			} else if s.place.Names == nil || slices.ContainsFunc(r.Do, func(d *Do) bool { return slices.Contains(s.place.Names, d.Name) }) {
+				of = r
 				walk(r.Target)
 			}
 		}
 		s.sites = newIndex(list)
 		s.named = list
+		s.out = newIndex(s.outs)
 	})
 	for _, i := range s.sites.near([]string{site}) {
-		if s.named[i].Target.m.has(site) {
-			return true
+		if ok, _ := may(s.namedBy[i].Target, site); ok && s.named[i].Target.m.has(site) {
+			return !slices.ContainsFunc(s.out.near([]string{site}), func(i int32) bool {
+				ok, _ := may(s.outs[i].Target, site)
+				return ok
+			})
 		}
 	}
 	return false
+}
+
+// may says whether a node can be for a site, whatever its facts are. what
+// alone knows no site is about none: !app("curl").
+func may(n *Node, site string) (ok, about bool) {
+	switch n.Op {
+	case OpSite:
+		return n.m.named == nil && n.m.has(site), true
+	case OpAddr:
+		return false, true
+	case OpNot:
+		ok, about = may(n.Kids[0], site)
+		return !ok, about
+	case OpAnd, OpOr:
+		ok = n.Op == OpAnd
+		for _, k := range n.Kids {
+			if yes, on := may(k, site); on {
+				about = true
+				if n.Op == OpAnd {
+					ok = ok && yes
+				} else {
+					ok = ok || yes
+				}
+			}
+		}
+	}
+	return ok && about, about
 }
 
 func sure(b bool) Sure {
@@ -348,9 +385,17 @@ func compare(v Value, op string, w Value) bool {
 	return false
 }
 
+// names are those that count for a rule.
+func (r *Rule) names(c *Case) []string {
+	if r.asked && len(c.Names) > 1 {
+		return c.Names[:1]
+	}
+	return c.Names
+}
+
 func (s *Set) fits(r *Rule, c *asking) Sure {
 	out := No
-	for _, n := range c.Names {
+	for _, n := range r.names(c.Case) {
 		if out = max(out, s.is(r.Target, c, n, false)); out == YesSure {
 			return out
 		}
