@@ -439,7 +439,8 @@ type early struct {
 	wide []string         // those that can be anywhere, as ~word
 	at   map[string][]int // by under
 	in   map[string][]int // by each name that they are at or below
-	name string           // of a const for all of them; "": not needed
+	// The names of a const for all, and for those of wide; "": not needed.
+	allName, wideName string
 }
 
 // early sorts the sites that c.before has.
@@ -469,13 +470,13 @@ func (c *converter) early() {
 // maxOut is how many sites a rule leaves out by itself: more are a const.
 const maxOut = 5
 
-// near are the sites that can also fit x; more: there are more than maxOut.
-func (e *early) near(x *match.Expr) (list []string, more bool) {
+// near are the sites found by name that can also fit x; all: it takes all to
+// be sure, or there are more than maxOut.
+func (e *early) near(x *match.Expr) (list []string, all bool) {
 	atoms := x.Positive()
 	if nameless(x) || slices.ContainsFunc(atoms, func(a *match.Expr) bool { return under(*a.Atom) == "" }) {
-		return e.all, len(e.all) > maxOut
+		return nil, true
 	}
-	list = slices.Clone(e.wide[:min(len(e.wide), maxOut+1)])
 	add := func(at []int) {
 		for _, n := range at {
 			if len(list) > maxOut {
@@ -498,18 +499,28 @@ func (e *early) near(x *match.Expr) (list []string, more bool) {
 
 // but leaves the sites out of a drop in an if: that come before it.
 func (c *converter) but(target string, x *match.Expr) string {
-	list, more := c.first.near(x)
+	e := &c.first
+	short := func(list []string, name *string, base string) []string {
+		if len(list) <= maxOut {
+			return list
+		}
+		if *name == "" {
+			*name = c.free(base)
+			c.vars = append(c.vars, &rule{defines: true, line: 1, new: []string{"const " + *name + " = " + strings.Join(list, " or ")}})
+		}
+		return []string{"$" + *name}
+	}
+	list, all := e.near(x)
+	if all {
+		list = short(e.all, &e.allName, "asked")
+	} else {
+		list = append(list, short(e.wide, &e.wideName, "asked_words")...)
+	}
 	if len(list) == 0 {
 		return target
 	}
-	not := strings.Join(list[:min(len(list), maxOut)], " or ")
-	if more {
-		if c.first.name == "" {
-			c.first.name = c.free("asked")
-			c.vars = append(c.vars, &rule{defines: true, line: 1, new: []string{"const " + c.first.name + " = " + strings.Join(c.first.all, " or ")}})
-		}
-		not = "$" + c.first.name
-	} else if strings.Contains(not, " ") {
+	not := strings.Join(list, " or ")
+	if strings.Contains(not, " ") {
 		not = "(" + not + ")"
 	}
 	if strings.Contains(target, " or ") {
@@ -853,6 +864,9 @@ func app(s string) (string, error) {
 		}
 		return word + "(" + text(v) + ")", nil
 	case "pid":
+		if n, err := strconv.ParseUint(v, 10, 31); err != nil || n == 0 {
+			return "", fmt.Errorf("%q is no number of a process", v)
+		}
 		return "app(pid: " + v + more + ")", nil
 	}
 	return "app(" + word + ": " + text(v) + more + ")", nil

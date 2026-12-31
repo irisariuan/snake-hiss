@@ -115,6 +115,7 @@ var golden = []struct {
 	{in: "app:curl\n# sites\nvideo.example\ndrop:ads.example\n!no.example", want: "# app:curl: see the if below\nif app('curl') {\n# sites\nvideo.example\nads.example -> drop\n!no.example\n}"},
 	{in: "app:curl\napp:wget\n!app:nc\nvideo.example", want: "const apps = app('curl') or app('wget')\n# app:curl: see the if below\n# app:wget: see the if below\n!app('nc')\nif $apps {\nvideo.example\n}"},
 	{in: "app:curl\ndrop:ads.example", want: "app('curl')\nif app('curl') {\nads.example -> drop\n}"},
+	{in: "app:pid:A\nx.example", want: "# not converted: app:pid:A\nx.example", lost: 1},
 	{in: "@name My list\n# x\nevil.example", want: "# @name My list\n# x\nevil.example"},
 	{in: "route:not:a.example\n10.0.0.1:443", want: "** and not a.example -> route\n# not converted: 10.0.0.1:443", lost: 1},
 
@@ -590,6 +591,7 @@ func TestLongLists(t *testing.T) {
 		line    string
 	}{
 		"plain ifs":   {10000, 120, "if:a%d.example;then:drop[ttl=5m]:b%d.example"},
+		"mixed":       {3000, 160, "if:a%d.example;then:drop[ttl=5m]:b%d.example"},
 		"below":       {1000, 160, "if:a%d.x.example;then:drop[ttl=5m]:x.example"},
 		"keyword ifs": {1000, 160, "if:~a%dz;then:drop[ttl=5m]:b%d.example"},
 		"switches":    {3000, 200, "route[ttl=-1;set=toggle]:a%d.example"},
@@ -598,6 +600,11 @@ func TestLongLists(t *testing.T) {
 		var lines []string
 		for i := range x.n {
 			lines = append(lines, strings.ReplaceAll(x.line, "%d", strconv.Itoa(i)))
+		}
+		if name == "mixed" {
+			for i := range 6 {
+				lines = append(lines, "if:~kw"+strconv.Itoa(i)+";then:drop[ttl=5m]:c.example")
+			}
 		}
 		begin := time.Now()
 		r := Policy(lines, Options{})
