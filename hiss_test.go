@@ -622,3 +622,26 @@ func TestClock(t *testing.T) {
 		}
 	}
 }
+
+// Naming says the same of every site as the set that it is from.
+func TestNaming(t *testing.T) {
+	text := "@rules 2\na.example\nb.example or ~c -> drop\n!x.a.example\nport == 443 and (d.example|=e.example) -> route\nf.example -> redirect(g.example)\nif time in 08:00..09:00 {\n  not h.example and h2.example\n  !y.example\n}\ny.example -> route, set($v, true)\nvar v = false"
+	one, errs := Compile(text, Connections)
+	other, more := Compile("@rules 2\nz.example\n!d.example", Connections)
+	all, err := Join(one, other)
+	if len(errs)+len(more) > 0 || err != nil {
+		t.Fatal(errs, more, err)
+	}
+	few := all.Naming()
+	if len(few.Rules) != len(all.Rules)-1 {
+		t.Errorf("%d of %d rules", len(few.Rules), len(all.Rules))
+	}
+	for _, n := range []string{"a.example", "x.a.example", "b.example", "c", "d.example", "e.example", "s.e.example", "f.example", "g.example", "h2.example", "y.example", "z.example", "q.example"} {
+		if few.name(n) != all.name(n) {
+			t.Errorf("%s: %v, want %v", n, few.name(n), all.name(n))
+		}
+	}
+	if !few.name("a.example") || few.name("b.example") || few.name("x.a.example") {
+		t.Error("the wrong sites")
+	}
+}

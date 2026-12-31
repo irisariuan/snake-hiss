@@ -272,6 +272,24 @@ func (s *Set) names(site string) bool {
 	return s.name(site) || slices.ContainsFunc(s.Also, func(o *Set) bool { return o.name(site) })
 }
 
+// names: * stands for the sites of the rule too.
+func (p *Place) names(r *Rule) bool {
+	return p.Names == nil || slices.ContainsFunc(r.Do, func(d *Do) bool { return slices.Contains(p.Names, d.Name) })
+}
+
+// Naming is what of the rules says which sites * stands for, for the Also of
+// other sets. It takes less room than all of them: a policy can have long lists
+// of what it blocks.
+func (s *Set) Naming() *Set {
+	out := &Set{place: s.place}
+	for _, r := range s.Rules {
+		if r.Out || s.place.names(r) {
+			out.Rules = append(out.Rules, r)
+		}
+	}
+	return out
+}
+
 func (s *Set) name(site string) bool {
 	s.once.Do(func() {
 		var list []*Rule
@@ -280,7 +298,7 @@ func (s *Set) name(site string) bool {
 		walk = func(n *Node) {
 			switch {
 			case n.Op == OpSite && n.m.named == nil && strings.Trim(n.m.site.Value, "*.") != "":
-				list = append(list, &Rule{Target: &Node{Op: OpSite, m: &matcher{site: n.m.site}}})
+				list = append(list, &Rule{Target: n})
 				s.namedBy = append(s.namedBy, of)
 			case n.Op == OpAnd || n.Op == OpOr:
 				for _, k := range n.Kids {
@@ -291,7 +309,7 @@ func (s *Set) name(site string) bool {
 		for _, r := range s.Rules {
 			if r.Out {
 				s.outs = append(s.outs, r)
-			} else if s.place.Names == nil || slices.ContainsFunc(r.Do, func(d *Do) bool { return slices.Contains(s.place.Names, d.Name) }) {
+			} else if s.place.names(r) {
 				of = r
 				walk(r.Target)
 			}
