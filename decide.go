@@ -1,0 +1,540 @@
+package hiss
+
+import (
+	"fmt"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/irisariuan/snake-hiss/match"
+)
+
+// Sure is what is known of a condition: a connection that has just begun has
+// no method yet, and a request no status.
+type Sure int8
+
+const (
+	No Sure = iota
+	Maybe
+	YesSure
+)
+
+// Case is what the rules are asked about.
+type Case struct {
+	// Trigger is what happened; "": what the place's rules mean without one.
+	Trigger string
+	// Names of the destination: the one asked for, then those it is an alias of.
+	Names []string
+	Addr  netip.Addr
+	// Path of the request; "": not known yet.
+	Path string
+	// Ask tells a fact. in has the arguments by name. ok false: not known yet,
+	// which is never taken for a no. The zero Value with ok true: it is known
+	// that there is none, as of a header that was not sent. It says the same
+	// for as long as one Decide takes.
+	Ask func(fact string, in map[string]*Node) (v Value, ok bool)
+	// Var tells a variable that was set; ok false: it is as it was written.
+	Var func(name string) (v Value, ok bool)
+	// Network: the address belongs to AS13335.
+	Network func(as string, a netip.Addr) bool
+}
+
+// Site is a pattern of an argument, as connected(example.com) has.
+func (n *Node) Site(name string) bool {
+	switch {
+	case n.m == nil:
+		return false
+	case n.m.named != nil:
+		return n.m.named.names(name)
+	}
+	return n.m.site.Match(name)
+}
+
+// Value of an argument.
+func (n *Node) Value() Value { return n.m.value }
+
+// Text of an argument, with what "$name" stands for now. part tells the parts
+// of the request (Place.Parts), made safe for where they go. ok false: not
+// known yet.
+func (s *Set) Text(n *Node, c *Case, part func(name string) (string, bool)) (out string, ok bool) {
+	if !n.Fills {
+		return n.Text, true
+	}
+	ok = true
+	return insideRe.ReplaceAllStringFunc(n.Text, func(m string) string {
+		if m == "$$" {
+			return "$"
+		}
+		name := strings.Trim(m, "${}")
+		v, isVar := s.Vars[name]
+		if !isVar {
+			t, known := part(name)
+			ok = ok && known
+			return t
+		}
+		if c.Var != nil {
+			if now, set := c.Var(name); set {
+				v = now
+			}
+		}
+		return v.String()
+	}), ok
+}
+
+// String is the value as it stands in a text.
+func (v Value) String() string {
+	switch v.Kind {
+	case Text, Word:
+		return v.Text
+	case Bool:
+		return strconv.FormatBool(v.Num != 0)
+	case Time:
+		return fmt.Sprintf("%02d:%02d", int(v.Num)/60, int(v.Num)%60)
+	}
+	return strconv.FormatFloat(v.Num, 'f', -1, 64)
+}
+
+// ParseValue reads a value as it stands in a rule; a text has no quotation
+// marks.
+func ParseValue(s string, k Kind) (Value, error) {
+	if k == Text {
+		return Value{Kind: Text, Text: s}, nil
+	}
+	if s == "" {
+		return Value{}, fmt.Errorf("a %s goes here", k)
+	}
+	v, err := (&checker{}).wordValue(&Node{Text: s}, nil)
+	if err == nil && (v.Range || k != "" && v.Kind != k) {
+		err = fmt.Errorf("%q is no %s", s, k)
+	}
+	return v, err
+}
+
+func not(s Sure) Sure { return YesSure - s }
+
+// asking is one Decide. Rules can share a part, as the condition of an if or a
+// const: what takes long in it is worked out once for all of them.
+type asking struct {
+	*Case
+	done map[answer]bool
+}
+
+type answer struct {
+	n    *Node
+	name string // of the site; "/": the path; "": a text
+}
+
+func (c *asking) once(n *Node, name string, f func() bool) bool {
+	k := answer{n, name}
+	ok, done := c.done[k]
+	if !done {
+		if c.done == nil {
+			c.done = map[answer]bool{}
+		}
+		ok = f()
+		c.done[k] = ok
+	}
+	return ok
+}
+
+// names is what * stands for, one node for all of them.
+func (c *asking) names(s *Set, name string) bool {
+	return c.once(nil, name, func() bool { return s.names(name) })
+}
+
+func (c *asking) site(n *Node, name string) bool {
+	if k := n.m.site.Kind; k != match.Regex && (k != match.Glob || len(n.m.site.Value) < 64) { // else it is quick
+		return n.m.site.Match(name)
+	}
+	return c.once(n, name, func() bool { return n.m.site.Match(name) })
+}
+
+// is works a node out for one of the names. What not leaves out, it leaves out
+// for all names of an answer: neg says that the node is under one.
+func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
+	switch n.Op {
+	case OpNot:
+		return not(s.is(n.Kids[0], c, name, !neg))
+	case OpAnd:
+		out := YesSure
+		for _, k := range n.Kids {
+			if out = min(out, s.is(k, c, name, neg)); out == No {
+				break
+			}
+		}
+		return out
+	case OpOr:
+		out := No
+		for _, k := range n.Kids {
+			if out = max(out, s.is(k, c, name, neg)); out == YesSure {
+				break
+			}
+		}
+		return out
+	case OpSite:
+		ok := false
+		switch {
+		case n.m.named != nil && neg:
+			ok = slices.ContainsFunc(c.Names, func(x string) bool { return c.names(s, x) })
+		case n.m.named != nil:
+			ok = name != "" && c.names(s, name)
+		case neg:
+			ok = slices.ContainsFunc(c.Names, func(x string) bool { return c.site(n, x) })
+		default:
+			ok = name != "" && c.site(n, name)
+		}
+		switch {
+		case !ok:
+			return No
+		case n.m.path == "":
+			return YesSure
+		case c.Path == "":
+			return Maybe
+		}
+		if !strings.Contains(n.m.path, "*") {
+			return sure(inPath(n.m.path, c.Path))
+		}
+		return sure(c.once(n, "/", func() bool {
+			if n.m.two {
+				return inPathOf2(n.m.path, c.Path)
+			}
+			return inPath(n.m.path, c.Path)
+		}))
+	case OpAddr:
+		if !c.Addr.IsValid() {
+			return Maybe
+		}
+		return sure(n.m.net.Contains(c.Addr.Unmap().WithZone("")))
+	case OpNet:
+		if !c.Addr.IsValid() || c.Network == nil {
+			return Maybe
+		}
+		return sure(c.Network(n.Text, c.Addr.Unmap()))
+	case OpFact, OpRef:
+		v, ok := s.fact(n, c)
+		if !ok {
+			return Maybe
+		}
+		return sure(v.Kind != "" && (v.Kind != Bool || v.Num != 0)) // param("id"): it is there
+	case OpCompare:
+		v, ok := s.fact(n.Kids[0], c)
+		if !ok {
+			return Maybe
+		}
+		if n.Text != "matches" && n.Text != "contains" {
+			return sure(compare(v, n.Text, n.m.value))
+		}
+		return sure(c.once(n, "", func() bool { return compare(v, n.Text, n.m.value) }))
+	}
+	return No
+}
+
+// names: a rule of the policy names the site. That is what * stands for,
+// wherever it is: neither "*" and "**" nor what "!" and "not" leave out are names.
+func (s *Set) names(site string) bool {
+	return s.name(site) || slices.ContainsFunc(s.Also, func(o *Set) bool { return o.name(site) })
+}
+
+func (s *Set) name(site string) bool {
+	s.once.Do(func() {
+		var list []*Rule
+		var walk func(n *Node)
+		walk = func(n *Node) {
+			switch {
+			case n.Op == OpSite && n.m.named == nil && strings.Trim(n.m.site.Value, "*.") != "":
+				list = append(list, &Rule{Target: &Node{Op: OpSite, m: &matcher{site: n.m.site}}})
+			case n.Op == OpAnd || n.Op == OpOr:
+				for _, k := range n.Kids {
+					walk(k)
+				}
+			}
+		}
+		for _, r := range s.Rules {
+			if !r.Out {
+				walk(r.Target)
+			}
+		}
+		s.sites = newIndex(list)
+		s.named = list
+	})
+	for _, i := range s.sites.near([]string{site}) {
+		if s.named[i].Target.m.site.Match(site) {
+			return true
+		}
+	}
+	return false
+}
+
+func sure(b bool) Sure {
+	if b {
+		return YesSure
+	}
+	return No
+}
+
+func (s *Set) fact(n *Node, c *asking) (Value, bool) {
+	if n.Op == OpRef {
+		if c.Var != nil {
+			if v, ok := c.Var(n.Text); ok {
+				return v, true
+			}
+		}
+		return s.Vars[n.Text], true
+	}
+	if c.Ask == nil {
+		return Value{}, false
+	}
+	return c.Ask(n.Text, named(n.Args))
+}
+
+func named(args []Arg) map[string]*Node {
+	if len(args) == 0 {
+		return nil
+	}
+	m := make(map[string]*Node, len(args))
+	for _, a := range args {
+		m[a.Name] = a.Value
+	}
+	return m
+}
+
+func compare(v Value, op string, w Value) bool {
+	if v.List != nil { // several headers with this name: one of them is enough
+		return slices.ContainsFunc(v.List, func(x Value) bool { return compare(x, op, w) })
+	}
+	if v.Kind == "" { // there is none
+		return op == "!="
+	}
+	same := func(w Value) bool {
+		if w.Range {
+			if w.Num > w.To { // 22:00..07:00
+				return v.Num >= w.Num || v.Num <= w.To
+			}
+			return v.Num >= w.Num && v.Num <= w.To
+		}
+		if v.Kind == Text || v.Kind == Word {
+			return v.Text == w.Text
+		}
+		return v.Num == w.Num
+	}
+	switch op {
+	case "==":
+		return same(w)
+	case "!=":
+		return !same(w)
+	case "contains":
+		if len(w.Text) > 5*len(v.Text) { // no letter gets that much longer or shorter
+			return false
+		}
+		return strings.Contains(strings.ToLower(v.Text), strings.ToLower(w.Text))
+	case "matches":
+		return w.re.MatchString(v.Text)
+	case "in":
+		if w.Range {
+			return same(w)
+		}
+		return slices.ContainsFunc(w.List, same)
+	case "<":
+		return v.Num < w.Num
+	case "<=":
+		return v.Num <= w.Num
+	case ">":
+		return v.Num > w.Num
+	case ">=":
+		return v.Num >= w.Num
+	}
+	return false
+}
+
+func (s *Set) fits(r *Rule, c *asking) Sure {
+	out := No
+	for _, n := range c.Names {
+		if out = max(out, s.is(r.Target, c, n, false)); out == YesSure {
+			return out
+		}
+	}
+	if len(c.Names) == 0 {
+		return s.is(r.Target, c, "", false)
+	}
+	return out
+}
+
+// Decision is what the rules say.
+type Decision struct {
+	Left *Rule   // this line leaves it out: nothing else counts
+	One  *Rule   // the rule that decides, of the actions that exclude each other
+	All  []*Rule // those that are all done, from top to bottom
+	// Open are rules that could still fit once more is known: ask again then.
+	// While one of them would come before One, One is not certain.
+	Open []*Rule
+}
+
+// Sure: nothing that is still open can change what One says. Until then a
+// place waits or stops the traffic; it never goes on as if the answer were no.
+func (d *Decision) Sure() bool {
+	return !slices.ContainsFunc(d.Open, func(r *Rule) bool {
+		if r.Out || d.One == nil {
+			return r.Out || r.rank < 1<<30
+		}
+		// Of several with the same action the first counts.
+		return r.rank < d.One.rank || r.rank == d.One.rank && r.Pos < d.One.Pos
+	})
+}
+
+// Settled: nothing is open, so asking again brings nothing new. A decision can
+// be Sure and not Settled: what decides is certain, and rules of which all are
+// done, as inspect, replace or set, still wait. What they say is then unknown,
+// not no. A place asks again once it knows more, or as it must go on.
+func (d *Decision) Settled() bool { return len(d.Open) == 0 }
+
+// Step is one thing to do, and the rule that says so.
+type Step struct {
+	Rule *Rule
+	Do   *Do
+}
+
+// same: each trigger of a line has a rule of its own, but the line is done once.
+func (s Step) same(o Step) bool {
+	return s.Rule.Pos == o.Rule.Pos && slices.Index(s.Rule.Do, s.Do) == slices.Index(o.Rule.Do, o.Do)
+}
+
+// Steps are all that is to be done, from top to bottom and in a line from left
+// to right. Of a rule that another one beats, what does not exclude the other
+// is still done: a.example -> drop, set($seen, true). Nothing, while the
+// decision is not Sure. When a place asks again about the same connection or
+// request, before are the steps it did already: they are not told again, or a
+// set($n, not $n) would switch twice.
+func (s *Set) Steps(d *Decision, before ...Step) (out []Step) {
+	if d.Left != nil || !d.Sure() {
+		return nil
+	}
+	rules := slices.Clone(d.All)
+	if d.One != nil && !slices.Contains(rules, d.One) {
+		rules = append(rules, d.One)
+	}
+	slices.SortStableFunc(rules, func(a, b *Rule) int { return a.Pos - b.Pos })
+	for _, r := range rules {
+		for _, a := range r.Do {
+			if x := find(s.place.Actions, a.Name, func(x Action) string { return x.Name }); (r == d.One || x != nil && x.All) && !slices.ContainsFunc(before, Step{r, a}.same) {
+				out = append(out, Step{r, a})
+			}
+		}
+	}
+	return out
+}
+
+func (s *Set) trigger(c *Case) string {
+	if c.Trigger == "" {
+		return s.place.Triggers[0].Name
+	}
+	return c.Trigger
+}
+
+// starts: the rule is for what happened. ! counts for all of it.
+func (s *Set) starts(r *Rule, c *Case) bool {
+	return r.Trigger == s.trigger(c) || r.Out && r.Trigger == s.place.Triggers[0].Name
+}
+
+// Decide asks the rules.
+func (s *Set) Decide(c *Case) (d Decision) {
+	ask := &asking{Case: c}
+	for _, i := range s.index.near(c.Names) {
+		r := s.Rules[i]
+		if !s.starts(r, c) {
+			continue
+		}
+		switch s.fits(r, ask) {
+		case No:
+		case Maybe:
+			d.Open = append(d.Open, r)
+		default:
+			if r.Out {
+				return Decision{Left: r}
+			}
+			// A line with several triggers is done once, however many fit.
+			if k := len(d.All); r.all && (k == 0 || d.All[k-1].Pos != r.Pos) {
+				d.All = append(d.All, r)
+			}
+			if r.rank < 1<<30 && (d.One == nil || r.rank < d.One.rank) {
+				d.One = r
+			}
+		}
+	}
+	return d
+}
+
+// index finds the rules that a name can fit without asking all: most lines of
+// a long list are plain names.
+type index struct {
+	whole, below map[string][]int32
+	rest         []int32
+}
+
+func newIndex(rules []*Rule) index {
+	x := index{whole: map[string][]int32{}, below: map[string][]int32{}}
+	for i, r := range rules {
+		keys, ok := anchors(r.Target)
+		if !ok {
+			x.rest = append(x.rest, int32(i))
+			continue
+		}
+		for _, k := range keys {
+			v := k.m.site.Value
+			if k.m.site.Kind != match.Subdomains {
+				x.whole[v] = append(x.whole[v], int32(i))
+			}
+			if k.m.site.Kind != match.Exact {
+				x.below[v] = append(x.below[v], int32(i))
+			}
+		}
+	}
+	return x
+}
+
+// anchors are plain names of which one has to fit for the node to.
+func anchors(n *Node) ([]*Node, bool) {
+	switch n.Op {
+	case OpSite:
+		k := n.m.site.Kind
+		return []*Node{n}, n.m.named == nil && (k == match.Suffix || k == match.Exact || k == match.Subdomains)
+	case OpAnd:
+		for _, k := range n.Kids {
+			if a, ok := anchors(k); ok {
+				return a, true
+			}
+		}
+	case OpOr:
+		var out []*Node
+		for _, k := range n.Kids {
+			a, ok := anchors(k)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, a...)
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+func (x *index) near(names []string) []int32 {
+	out := slices.Clone(x.rest)
+	n := len(out)
+	for _, name := range names {
+		out = append(out, x.whole[name]...)
+		for rest := name; ; {
+			i := strings.IndexByte(rest, '.')
+			if i < 0 {
+				break
+			}
+			rest = rest[i+1:]
+			out = append(out, x.below[rest]...)
+		}
+	}
+	if len(out) > n {
+		slices.Sort(out)
+		out = slices.Compact(out)
+	}
+	return out
+}

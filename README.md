@@ -1,1 +1,51 @@
-# snake-hiss
+# Hiss
+
+Hiss is the rule language of [Snake](https://github.com/irisariuan/snake-app). A rule is a trigger, an arrow and what to do:
+
+```
+ads.example.com                     -> drop
+shop.example/api and method == POST -> record
+on lookup(cdn.example)              -> route(for: 10m)
+```
+
+- [LANGUAGE.md](LANGUAGE.md): the language, beside version 1.
+- [STANDARDS.md](STANDARDS.md): what every new or changed rule is checked against.
+
+The apps, their core and the router read, check and apply rules with this code, so that a rule means the same everywhere.
+
+## What is where
+
+| Folder | What it does |
+|---|---|
+| `.` | reads and checks Hiss, decides, and has the tools below |
+| `lsp` | language server for editors |
+| `cmd/hiss` | the tools on the command line |
+| `match` | site patterns, and the policy rules of version 1 |
+| `sitelist` | the MITM rules of version 1 |
+| `ruleset` | what one policy's rules decide, with what they remember |
+| `rulefile` | lists of rules in files |
+| `suggest` | suggestions while typing, for version 1 |
+| `content`, `protobuf` | carry out what MITM rules change |
+
+## Tools
+
+All are functions of the package, so an app calls them and needs no parser or colours of its own. None of them reads files or uses the network.
+
+| Function | What it gives |
+|---|---|
+| `Compile` | the rules, and each mistake with its place |
+| `Spans` | the parts of a text and what they are, for colours |
+| `Complete` | what can go at the cursor |
+| `At` | what a word is, and where it is defined |
+| `Format` | the text in the usual form |
+| `Explain` | why each rule did or did not count for a connection |
+
+On the command line:
+
+```
+go run ./cmd/hiss check rules.hiss
+go run ./cmd/hiss format -w rules.hiss
+go run ./cmd/hiss try rules.hiss shop.example port=443 time=22:30
+```
+
+An editor starts `hiss lsp`. A file `NAME.mitm.hiss` has rules of the MITM tab, any other `.hiss` file those of a policy.
