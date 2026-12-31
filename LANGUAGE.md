@@ -203,7 +203,8 @@ rule when it is saved, and never leaves a part of one out.
 | `connected(a.example)` | yes, if `a.example` has a line of its own, and no `drop` with `connected(...)` can have that site. It holds as long as the sessions of the router when `for:` does not say |
 | `extension("pick") == "work" -> route` | yes, by itself. The answer `block` always blocks |
 | `const`, `fn`, `if` and `else` | yes, around all of these |
-| `port`, `protocol`, `app(...)`, `network(...)` | no: the router does not see it |
+| `port`, `app(...)`, `network(...)` | no: the router does not see it |
+| `protocol` | in the MITM tab, where it is always `tcp` |
 | `device(...)`, `group(...)` | no: choose the devices in the policy |
 | `time`, `weekday`, `on time(...)` | not yet |
 | `var`, `set` | in the MITM tab; not yet in a policy's rules |
