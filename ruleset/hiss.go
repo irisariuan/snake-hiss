@@ -26,7 +26,7 @@ import (
 
 // program are the rules of a policy in Hiss.
 type program struct {
-	src   string
+	srcs  []string // the texts that set was joined from
 	set   *hiss.Set
 	about *hiss.About
 	asns  map[string]*Prefixes // by "AS13335"; nil: not known yet
@@ -47,18 +47,26 @@ var whom = []string{"app", "device", "group"}
 // lines are left out: such a text is not to be used, as one of them may be what
 // blocks a site or leaves it out.
 func CompileHiss(text string, asn ASNPrefixes) (d *Rules, errs []error) {
-	p := &program{src: text, asns: map[string]*Prefixes{}, keys: map[*hiss.Rule]string{}, lasts: map[string][]*hiss.Rule{}, steps: steps{rules: map[string]bool{}}}
-	p.set, errs = hiss.Compile(text, hiss.Connections)
+	return CompileHissAll([]string{text}, asn)
+}
+
+// CompileHissAll is CompileHiss for a policy that uses rule lists: the texts are
+// its own rules and those of each list, and decide together (hiss.Join).
+func CompileHissAll(texts []string, asn ASNPrefixes) (d *Rules, errs []error) {
+	var sets []*hiss.Set
+	for _, text := range texts {
+		set, bad := hiss.Compile(text, hiss.Connections)
+		sets, errs = append(sets, set), append(errs, bad...)
+	}
+	set, err := hiss.Join(sets...)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	p := &program{srcs: texts, set: set, asns: map[string]*Prefixes{}, keys: map[*hiss.Rule]string{}, lasts: map[string][]*hiss.Rule{}, steps: steps{rules: map[string]bool{}}}
 	p.about = p.set.About(whom...)
 	d = Compile("", nil, nil, nil, nil)
 	d.hiss = p
-	seen := map[*hiss.Node]bool{}
-	var walk func(n *hiss.Node)
-	walk = func(n *hiss.Node) {
-		if seen[n] { // the condition of an if is in all its rules
-			return
-		}
-		seen[n] = true
+	p.set.Walk(func(n *hiss.Node) {
 		switch {
 		case n.Op == hiss.OpNet:
 			if _, had := p.asns[n.Text]; had {
@@ -79,18 +87,12 @@ func CompileHiss(text string, asn ASNPrefixes) (d *Rules, errs []error) {
 				p.extensions = append(p.extensions, name)
 			}
 		}
-		for _, k := range n.Kids {
-			walk(k)
-		}
-	}
+	})
 	for _, r := range p.set.Rules {
-		walk(r.Target)
+		d.routes = d.routes || r.Does("route") != nil || r.Does("redirect") != nil
 		p.lookups = p.lookups || r.Trigger == "lookup"
 		for _, do := range r.Do {
 			if do.Name == "set" {
-				if to := do.Arg("to"); to.Op == hiss.OpFact || to.Op == hiss.OpNot {
-					walk(to)
-				}
 				continue
 			}
 			if do.Arg("for") != nil {
@@ -109,12 +111,20 @@ func CompileHiss(text string, asn ASNPrefixes) (d *Rules, errs []error) {
 	}
 	d.steps.reverse, d.steps.rules = p.steps.reverse, p.steps.rules
 	d.shares = len(p.shares) > 0
-	d.routes = true // a policy for whole apps says so by a rule
 	return d, errs
 }
 
 // Hiss: the rules are written in version 2 of the language.
 func (d *Rules) Hiss() bool { return d.hiss != nil }
+
+// Set are the rules in Hiss, for what else goes by them, as the policy's MITM tab;
+// nil: they are in version 1.
+func (d *Rules) Set() *hiss.Set {
+	if d.hiss == nil {
+		return nil
+	}
+	return d.hiss.set
+}
 
 // About says whether rules in Hiss can do something for who opens the flow, and
 // whether one takes all that it opens, as app("curl") alone does. Only f.Facts
@@ -151,7 +161,8 @@ func shared(do *hiss.Do) (out []string) {
 
 // text is the rule as it stands in the rules, without the lines around it.
 func (p *program) text(r *hiss.Rule) string {
-	return strings.Join(strings.Fields(p.src[r.Pos:min(r.End, len(p.src))]), " ")
+	src := p.srcs[r.Part]
+	return strings.Join(strings.Fields(src[r.Pos:min(r.End, len(src))]), " ")
 }
 
 // asked is one time that the rules are asked.

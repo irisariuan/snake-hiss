@@ -265,6 +265,9 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 // wherever it is: neither "*" and "**" nor what "!" and "not" leave out are
 // names, nor is what a policy only blocks (Place.Names).
 func (s *Set) names(site string) bool {
+	if s.whole != nil {
+		s = s.whole
+	}
 	return s.name(site) || slices.ContainsFunc(s.Also, func(o *Set) bool { return o.name(site) })
 }
 
@@ -702,6 +705,31 @@ func (s *Set) Fits(r *Rule, c *Case) Sure { return s.fits(r, &asking{Case: c}) }
 
 // CouldFit is Fits, but for No.
 func (s *Set) CouldFit(r *Rule, c *Case) bool { return s.fits(r, &asking{Case: c}) != No }
+
+// Walk shows f each condition that a rule asks, with those that it has in it, and
+// what set(...) works out. One that several rules share is shown once.
+func (s *Set) Walk(f func(n *Node)) {
+	seen := map[*Node]bool{}
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if seen[n] {
+			return
+		}
+		seen[n] = true
+		f(n)
+		for _, k := range n.Kids {
+			walk(k)
+		}
+	}
+	for _, r := range s.Rules {
+		walk(r.Target)
+		for _, do := range r.Do {
+			if to := do.Arg("to"); do.Name == "set" && (to.Op == OpFact || to.Op == OpNot) {
+				walk(to)
+			}
+		}
+	}
+}
 
 // Key is the same text for rules that say the same, with all that stands around
 // them and what names stand for.

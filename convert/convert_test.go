@@ -652,3 +652,10 @@ func FuzzConvert(f *testing.F) {
 		}
 	})
 }
+
+func TestTaken(t *testing.T) {
+	r := Policy([]string{"route[ttl=-1;set=toggle]:sw.example"}, Options{Taken: []string{"switched_1"}})
+	if !strings.Contains(r.Text, "var switched_1_2 = false") {
+		t.Error(r.Text)
+	}
+}

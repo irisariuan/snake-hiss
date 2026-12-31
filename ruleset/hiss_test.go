@@ -139,6 +139,47 @@ func TestHissAnswers(t *testing.T) {
 	}
 }
 
+// A policy and the rule lists that it uses decide together.
+func TestHissLists(t *testing.T) {
+	texts := []string{
+		"@rules 2\nconst x = own.example\nvar own = false\n$x -> route\nads.example\non lookup(*) -> set($own, true)",
+		"const x = list.example\nvar listed = true\n$x and $listed -> route\nads.example   ->  drop # why\n!bank.list.example",
+		"connected(*) and more.example -> route",
+	}
+	d, errs := CompileHissAll(texts, nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	for name, want := range map[string]string{"own.example": "route", "list.example": "route", "ads.example": "drop", "bank.list.example": "leave", "b.example": "none", "more.example": "none"} {
+		a := Match(1, []*Rules{d}, Flow{Names: []string{name}, Dst: netip.MustParseAddr("192.0.2.1"), Sessions: NewSessions()})
+		if a.short() != want {
+			t.Errorf("%s: %s, want %s", name, a.short(), want)
+		}
+		if want == "drop" && a.Rule != "ads.example -> drop" {
+			t.Errorf("rule %q", a.Rule)
+		}
+	}
+	// * in one text has the sites of the others, and what one leaves out is none.
+	set := d.Set()
+	for _, r := range set.Rules {
+		if r.Part != 2 {
+			continue
+		}
+		site := r.Target.Kids[0].Args[0].Value
+		if !site.Site("own.example") || !site.Site("list.example") || site.Site("bank.list.example") || site.Site("b.example") {
+			t.Error("* in a list")
+		}
+	}
+	if _, errs := CompileHissAll([]string{"var a = 1", "var a = 2"}, nil); len(errs) != 1 {
+		t.Error("two with one name:", errs)
+	}
+	for text, want := range map[string]bool{"a.example -> drop\n!b.example": false, "a.example": true, "a.example -> redirect(b.example)": true, "# x": false} {
+		if d := inHiss(t, text); d.Routes() != want {
+			t.Errorf("%q routes: %v", text, !want)
+		}
+	}
+}
+
 func TestHissExtensions(t *testing.T) {
 	const rules = "a.example -> drop\nextension('pick') == 'work' -> route\nextension('pick') == 'block' -> drop\nextension('safe', on_fail: drop) == 'yes' and b.example -> route"
 	d := inHiss(t, rules)

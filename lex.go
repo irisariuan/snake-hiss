@@ -162,6 +162,11 @@ func lex(s string) (out []token, errs []error) {
 // begins are the words that only begin a line.
 var begins = map[string]bool{"if": true, "const": true, "var": true, "fn": true, "on": true}
 
+// Headed says whether a text begins with the line that says the version of the
+// language: @rules 2. One without it is in version 1. It is true of a version that
+// is not known here too, so that Compile refuses it.
+func Headed(text string) bool { return strings.HasPrefix(text, "@rules") }
+
 // headRe is the line that says the version of the language, in a file.
 var headRe = regexp.MustCompile(`^@rules[ \t]+[0-9]+[ \t\r]*(?:\n|$)`)
 
