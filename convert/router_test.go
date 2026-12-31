@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"net/netip"
 	"slices"
@@ -175,5 +176,29 @@ func TestForRouterDecides(t *testing.T) {
 	t.Log(tried, lost, compared, some)
 	if compared < 15000 || some < 4000 {
 		t.Error("too few were compared:", tried, lost, compared, some)
+	}
+}
+
+// Long lists take no time that grows with their square.
+func TestForRouterLong(t *testing.T) {
+	var a, b strings.Builder
+	a.WriteString("c.test\n")
+	for i := range 3000 {
+		fmt.Fprintf(&a, "connected(c.test) and a%d.example -> drop(for: 1h)\nb%d.example -> route(for: 1h)\n", i, i)
+		fmt.Fprintf(&b, " or %c%d.example", 'a'+i%2, i)
+	}
+	fmt.Fprintf(&a, "connected(c.test) and (z.example%s) and not c.test -> drop\n", b.String())
+	s, bad := hiss.Compile("@rules 2\n"+a.String(), hiss.Connections)
+	if len(bad) > 0 {
+		t.Fatal(bad[0])
+	}
+	began := time.Now()
+	if rules, errs := ForRouter(s); len(rules) != 6002 || len(errs) > 0 {
+		t.Error(len(rules), errs)
+	}
+	if d := time.Since(began); d > 5*time.Second {
+		t.Error(d)
+	} else {
+		t.Log(d)
 	}
 }

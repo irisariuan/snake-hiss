@@ -37,7 +37,7 @@ func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 	if s.Lost {
 		errs = append(errs, RouterError{Text: "a line that says what to leave out cannot be read"})
 	}
-	c := &toRouter{plain: map[string]bool{}, asks: map[string]bool{}, fails: map[string]bool{}}
+	c := &toRouter{plain: map[string]bool{}, asks: map[string]bool{}, fails: map[string]bool{}, read: map[string]*match.Pattern{}}
 	byName := -1                // the last rule that leads a name elsewhere
 	for i, r := range s.Rules { // what others of them need
 		for _, n := range split(r.Target, hiss.OpOr) {
@@ -83,20 +83,17 @@ func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 			}
 		}
 	}
+	asked, routes := c.find(c.asked), c.find(c.routes)
 	for _, d := range c.drops {
-		if d.when {
-			for _, p := range c.asked {
-				if !leavesOut(d.names, p.Raw) && mayHave(d.names, p) {
-					fail(d.rule, "a router does not block a site that a connected(...) of this policy asks for: leave it out, as in and not "+p.Raw)
-					break
-				}
+		if d.when && len(c.asked) > 0 {
+			out := leftOut(d.names)
+			if p, ok := asked.meets(d.names, func(p match.Pattern) bool { return !out[strings.ToLower(p.Raw)] }); ok {
+				fail(d.rule, "a router does not block a site that a connected(...) of this policy asks for: leave it out, as in and not "+p.Raw)
+				continue
 			}
 		}
-		for _, n := range c.routes {
-			if d.lasts && slices.ContainsFunc(sites(n), func(p match.Pattern) bool { return mayHave(d.names, p) }) {
-				fail(d.rule, "on a router a rule with route and for:, or with connected(...), would end this block too early: name other sites there")
-				break
-			}
+		if _, ok := routes.meets(d.names, nil); ok && d.lasts {
+			fail(d.rule, "on a router a rule with route and for:, or with connected(...), would end this block too early: name other sites there")
 		}
 	}
 	return append(rules, last...), errs
@@ -121,7 +118,8 @@ type toRouter struct {
 	// drops are rules that block by what was, and routes the names of those that
 	// take something for a time.
 	drops  []dropped
-	routes []*hiss.Node
+	routes []match.Pattern
+	read   map[string]*match.Pattern // each pattern once; nil: it cannot be read
 }
 
 type dropped struct {
@@ -131,50 +129,141 @@ type dropped struct {
 	lasts bool // it goes on when it does not fit any more
 }
 
+func (c *toRouter) pattern(text string) *match.Pattern {
+	p, ok := c.read[text]
+	if !ok {
+		if x, err := match.Parse(text); err == nil {
+			p = &x
+		}
+		c.read[text] = p
+	}
+	return p
+}
+
 // sites are the patterns in a condition that are not behind a "not".
-func sites(n *hiss.Node) (out []match.Pattern) {
+func (c *toRouter) sites(n *hiss.Node) (out []match.Pattern) {
 	switch n.Op {
 	case hiss.OpSite:
-		if p, err := match.Parse(n.Text); err == nil {
-			out = append(out, p)
+		if p := c.pattern(n.Text); p != nil {
+			out = append(out, *p)
 		}
 	case hiss.OpAnd, hiss.OpOr:
 		for _, k := range n.Kids {
-			out = append(out, sites(k)...)
+			out = append(out, c.sites(k)...)
 		}
 	}
 	return out
 }
 
-// leavesOut: the condition has "and not" with this site.
-func leavesOut(n *hiss.Node, site string) bool {
-	return slices.ContainsFunc(split(n, hiss.OpAnd), func(k *hiss.Node) bool {
-		return k.Op == hiss.OpNot && slices.ContainsFunc(split(k.Kids[0], hiss.OpOr), func(x *hiss.Node) bool {
-			return x.Op == hiss.OpSite && strings.EqualFold(x.Text, site)
-		})
-	})
-}
-
-// mayHave: some name can fit both. It says so too if that is hard to tell.
-func mayHave(n *hiss.Node, p match.Pattern) bool {
-	switch n.Op {
-	case hiss.OpAnd: // each part has to
-		for _, k := range split(n, hiss.OpAnd) {
-			if k.Op != hiss.OpNot && !mayHave(k, p) {
-				return false
+// leftOut are the sites that a condition has "and not" with.
+func leftOut(n *hiss.Node) map[string]bool {
+	out := map[string]bool{}
+	for _, k := range split(n, hiss.OpAnd) {
+		if k.Op == hiss.OpNot {
+			for _, x := range split(k.Kids[0], hiss.OpOr) {
+				if x.Op == hiss.OpSite {
+					out[strings.ToLower(x.Text)] = true
+				}
 			}
 		}
-		return true
+	}
+	return out
+}
+
+// finder finds patterns that can have a name in common with others, without a
+// look at each.
+type finder struct {
+	c    *toRouter
+	all  []match.Pattern
+	wide []int            // those that can be anywhere, as ~word
+	at   map[string][]int // by under
+	in   map[string][]int // by each name that they are at or below
+}
+
+func (c *toRouter) find(list []match.Pattern) *finder {
+	f := &finder{c: c, at: map[string][]int{}, in: map[string][]int{}}
+	seen := map[string]bool{}
+	for _, p := range list {
+		if seen[p.Raw] {
+			continue
+		}
+		seen[p.Raw] = true
+		u, n := under(p), len(f.all)
+		f.all = append(f.all, p)
+		if u == "" {
+			f.wide = append(f.wide, n)
+			continue
+		}
+		f.at[u] = append(f.at[u], n)
+		for ok := true; ok; _, u, ok = strings.Cut(u, ".") {
+			f.in[u] = append(f.in[u], n)
+		}
+	}
+	return f
+}
+
+// meets gives back a pattern, of those that count, with which some name can fit
+// both. If that is hard to tell it says so too.
+func (f *finder) meets(n *hiss.Node, counts func(match.Pattern) bool) (p match.Pattern, ok bool) {
+	if len(f.all) == 0 {
+		return p, false
+	}
+	seen := make([]bool, len(f.all))
+	try := func(at []int) bool {
+		for _, i := range at {
+			if !seen[i] {
+				seen[i] = true
+				if p = f.all[i]; (counts == nil || counts(p)) && f.c.mayHave(n, under(p)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if try(f.wide) {
+		return p, true
+	}
+	for _, q := range f.c.sites(n) {
+		u := under(q)
+		if u == "" {
+			for i := range f.all {
+				if try([]int{i}) {
+					return p, true
+				}
+			}
+			return p, false
+		}
+		if try(f.in[u]) {
+			return p, true
+		}
+		for _, u, up := strings.Cut(u, "."); up; _, u, up = strings.Cut(u, ".") {
+			if try(f.at[u]) {
+				return p, true
+			}
+		}
+	}
+	return p, false
+}
+
+// mayHave: some name at or below at ("": any) can fit.
+func (c *toRouter) mayHave(n *hiss.Node, at string) bool {
+	switch n.Op {
+	case hiss.OpAnd: // each part has to
+		return !slices.ContainsFunc(n.Kids, func(k *hiss.Node) bool { return !c.mayHave(k, at) })
 	case hiss.OpOr:
-		return slices.ContainsFunc(n.Kids, func(k *hiss.Node) bool { return mayHave(k, p) })
-	}
-	q, err := match.Parse(n.Text)
-	if err != nil {
+		return slices.ContainsFunc(n.Kids, func(k *hiss.Node) bool { return c.mayHave(k, at) })
+	case hiss.OpNot:
 		return true
 	}
-	a, b := under(p), under(q)
-	below := func(a, b string) bool { return a == b || strings.HasSuffix(a, "."+b) }
-	return a == "" || b == "" || below(a, b) || below(b, a)
+	p := c.pattern(n.Text)
+	if p == nil || at == "" {
+		return true
+	}
+	b := under(*p)
+	below := func(a, b string) bool {
+		return len(a) == len(b) && a == b || len(a) > len(b) && a[len(a)-len(b)-1] == '.' && strings.HasSuffix(a, b)
+	}
+	return b == "" || below(at, b) || below(b, at)
 }
 
 // reads makes sure that a line is a rule.
@@ -382,7 +471,7 @@ func (c *toRouter) remembers(r *hiss.Rule, names []*hiss.Node, do string, when, 
 	if do == "drop" {
 		c.drops = append(c.drops, dropped{r, n, when, lasts})
 	} else {
-		c.routes = append(c.routes, n)
+		c.routes = append(c.routes, c.sites(n)...)
 	}
 }
 

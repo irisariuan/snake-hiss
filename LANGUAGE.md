@@ -211,7 +211,9 @@ rule when it is saved, and never leaves a part of one out.
 A device's site can be an alias of another one. There version 1 goes on as it did: in a
 `route` with `for:` or `connected(...)` each name counts by itself, so an alias of what
 `not` leaves out is still taken; and an alias of a site that `connected(...)` asks for is
-not blocked by a `drop` with `connected(...)`.
+not blocked by a `drop` with `connected(...)`. A `drop` with `for:` that asks
+`connected(...)` or is `on lookup(...)` can end earlier when a site has several names
+that different rules are for.
 
 ## Sites
 
