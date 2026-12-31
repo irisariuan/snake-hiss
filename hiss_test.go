@@ -189,7 +189,9 @@ func TestLong(t *testing.T) {
 		{"", "198.51.100.1", "drop", false},
 	} {
 		c := &Case{Ask: ask(true), Var: func(string) (Value, bool) { return Yes(x.guests), true },
-			Network: func(as string, a netip.Addr) bool { return as == "AS13335" && a.String() == "198.51.100.1" }}
+			Network: func(as string, a netip.Addr) (bool, bool) {
+				return as == "AS13335" && a.String() == "198.51.100.1", true
+			}}
 		if x.name != "" {
 			c.Names = []string{x.name}
 		}
@@ -349,7 +351,7 @@ func TestMistakes(t *testing.T) {
 		"block", "com", "ads.example ->", "ads.example -> blok", "a.example b.example", "!a.example -> drop", "a.example and !b.example -> drop",
 		"method == POST -> drop(reply: maybe)", "/news -> drop", `a.example -> drop(reply: "pretend")`, "port == abc -> drop", "a.example -> drop(for: 10)",
 		"const a = $b\nconst b = $a\n$a -> drop", "fn f(x: site) = f($x)\nf(a.example) -> drop", "$nope", "(a.example|port == 1) -> drop", "if a.example {\nb.example",
-		"a.example -> replace(\"a\", \"b\")", `a.example:8080`, "a.example -> set($x, true)", "const drop = a.example", "const on = a.example", "on lookup a.example -> drop", "on lookup(a.example) -> drop", "on lookup(a.example)", "on nothing(a.example) -> drop", "on join(\"Home\") -> drop",
+		"a.example -> replace(\"a\", \"b\")", `a.example:8080`, "a.example -> set($x, true)", "const drop = a.example", "const on = a.example", "on lookup a.example -> drop", "on lookup(a.example) -> drop", "on lookup(a.example)", "on nothing(a.example) -> drop", "on join(\"Home\") -> drop", "on lookup(a.example) and port == 443 -> drop(for: 1m)", "if extension('x') == 'y' { on lookup(a.example) -> drop(for: 1m) }",
 		"on lookup(192.0.2.1) -> drop(for: 1m)", "on connect(port == 1) -> drop", "on connect(a.example) or b.example -> drop", "on join(a.example) -> drop", "on connect(a.example) -> drop\na.example -> route", "on every(5m) -> drop", "port", "port -> drop", "a.example and not time -> drop", "var n = 1\na.example and $n -> drop", "!a.example, b.example", "a.example, port == 1 and port == 2 -> drop", "var v = false\na.example -> set($v, true), drop, redirect(b.example)", "a.example -> route, drop", "a.example,, b.example", "on join(\"x\"), a.example -> drop", `a.example and port = 1 -> drop`, "not a.example", "}",
 		"a.example or b.example and port == 443 -> drop", "a.example and b.example -> drop", "a.example and not a.example -> drop", "port == 1 and port == 2 -> drop",
 		"a.example -> drop\na.example -> route", "a.example -> drop, route", "fn f(x) = $x", "fn f(x: site) = $x\nf(\"text\") -> drop", "fn f(x: number) = **.$x and method == $x",

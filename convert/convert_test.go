@@ -365,7 +365,7 @@ func TestPolicyDecides(t *testing.T) {
 			continue // that is what the note is for
 		}
 		not := slices.ContainsFunc(got.Notes, func(n Note) bool { return strings.Contains(n.Text, "an alias of it") })
-		set, errs := hiss.Compile(got.Text, hiss.Connections)
+		set, errs := ruleset.CompileHiss(got.Text, nil)
 		if len(errs) > 0 {
 			t.Fatalf("%q: %v", lines, errs)
 		}
@@ -381,18 +381,29 @@ func TestPolicyDecides(t *testing.T) {
 			if len(f.Names) == 0 || r.IntN(2) == 0 {
 				f.Dst = netip.MustParseAddr(pick(r, "192.0.2.1", "192.0.2.200", "198.51.100.1"))
 			}
+			f.Lookup = !f.Dst.IsValid() && len(f.Names) > 0 && r.IntN(2) == 0
 			var open []string
 			if r.IntN(2) == 0 {
 				open = []string{anyName(r)}
 			}
 			want := old.decide(app, open, f)
-			d := set.Decide(&hiss.Case{Names: f.Names, Addr: f.Dst, Ask: func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
-				if fact == "connected" {
-					return hiss.Yes(open != nil && in["to"].Site(open[0])), true
-				}
+			f.Sessions = ruleset.NewSessions()
+			if open != nil {
+				f.Sessions.Opened(f.Device, open, netip.MustParseAddr("203.0.113.77"))
+			}
+			f.Facts = func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
 				return hiss.Yes(in["name"].Value().Text == app), true
-			}})
-			if says := says(d); says != want {
+			}
+			says := map[ruleset.Found]string{ruleset.Drop: "drop", ruleset.Route: "route"}[ruleset.Match(1, []*ruleset.Rules{set}, f).What]
+			if a := ruleset.Match(1, []*ruleset.Rules{set}, f); a.To != "" {
+				says = "redirect"
+			} else if says == "" {
+				says = "none"
+			}
+			if f.Lookup && says == "drop" && strings.Contains(strings.Join(lines, " "), "drop[ttl=") {
+				continue // in version 1 such a rule says nothing of a lookup
+			}
+			if says != want {
 				t.Fatalf("%s %v %v %v: %s, version 1 says %s\n%s\n---\n%s", app, open, f.Names, f.Dst, says, want, strings.Join(lines, "\n"), got.Text)
 			}
 			compared++

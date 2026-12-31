@@ -1,0 +1,952 @@
+package ruleset
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	hiss "github.com/irisariuan/snake-hiss"
+	"github.com/irisariuan/snake-hiss/match"
+)
+
+// A policy whose rules are written in Hiss, version 2 of the language, answers
+// here what one of version 1 does in Match, so that whoever asks need not know
+// which one it has. They remember in the same Sessions.
+//
+//	           Match, Looked, RefusesLookup, ...
+//	          ┌──────────────┴──────────────┐
+//	version 1: match.Set, steps    Hiss: program (hiss.Set)
+//	          └──────────────┬──────────────┘
+//	                      Sessions
+
+// program are the rules of a policy in Hiss.
+type program struct {
+	src   string
+	set   *hiss.Set
+	about *hiss.About
+	asns  map[string]*Prefixes // by "AS13335"; nil: not known yet
+	// steps has the rules that remember (for:) by their key, and lasts them.
+	steps      steps
+	keys       map[*hiss.Rule]string
+	lasts      map[string][]*hiss.Rule
+	extensions []string
+	shares     []string
+	dns        bool // a rule refuses lookups
+	lookups    bool // a rule starts with a lookup
+}
+
+// whom are the facts that say who connects.
+var whom = []string{"app", "device", "group"}
+
+// CompileHiss compiles the rules of a policy in Hiss. With errs some of its
+// lines are left out: such a text is not to be used, as one of them may be what
+// blocks a site or leaves it out.
+func CompileHiss(text string, asn ASNPrefixes) (d *Rules, errs []error) {
+	p := &program{src: text, asns: map[string]*Prefixes{}, keys: map[*hiss.Rule]string{}, lasts: map[string][]*hiss.Rule{}, steps: steps{rules: map[string]bool{}}}
+	p.set, errs = hiss.Compile(text, hiss.Connections)
+	p.about = p.set.About(whom...)
+	d = Compile("", nil, nil, nil, nil)
+	d.hiss = p
+	seen := map[*hiss.Node]bool{}
+	var walk func(n *hiss.Node)
+	walk = func(n *hiss.Node) {
+		if seen[n] { // the condition of an if is in all its rules
+			return
+		}
+		seen[n] = true
+		switch {
+		case n.Op == hiss.OpNet:
+			if _, had := p.asns[n.Text]; had {
+				break
+			}
+			p.asns[n.Text] = nil
+			if num, err := strconv.Atoi(n.Text[2:]); err == nil {
+				d.asns = append(d.asns, num)
+				if asn != nil {
+					p.asns[n.Text] = asn(num)
+				}
+				if p.asns[n.Text] == nil {
+					d.noList = append(d.noList, num)
+				}
+			}
+		case n.Op == hiss.OpFact && n.Text == "extension":
+			if name := n.Args[0].Value.Value().Text; !slices.Contains(p.extensions, name) {
+				p.extensions = append(p.extensions, name)
+			}
+		}
+		for _, k := range n.Kids {
+			walk(k)
+		}
+	}
+	for _, r := range p.set.Rules {
+		walk(r.Target)
+		p.lookups = p.lookups || r.Trigger == "lookup"
+		for _, do := range r.Do {
+			if do.Name == "set" {
+				if to := do.Arg("to"); to.Op == hiss.OpFact || to.Op == hiss.OpNot {
+					walk(to)
+				}
+				continue
+			}
+			if do.Arg("for") != nil {
+				k := p.key(r)
+				p.keys[r], p.steps.rules[k] = k, true
+				p.lasts[k] = append(p.lasts[k], r)
+			}
+			p.dns = p.dns || yes(do.Arg("dns"))
+			p.steps.reverse = p.steps.reverse || yes(do.Arg("reverse_dns"))
+			for _, s := range shared(do) {
+				if s != match.ShareGlobal && !slices.Contains(p.shares, s) {
+					p.shares = append(p.shares, s)
+				}
+			}
+		}
+	}
+	d.steps.reverse, d.steps.rules = p.steps.reverse, p.steps.rules
+	d.shares = len(p.shares) > 0
+	d.routes = true // a policy for whole apps says so by a rule
+	return d, errs
+}
+
+// Hiss: the rules are written in version 2 of the language.
+func (d *Rules) Hiss() bool { return d.hiss != nil }
+
+// About says whether rules in Hiss can do something for who opens the flow, and
+// whether one takes all that it opens, as app("curl") alone does. Only f.Facts
+// is looked at.
+func (d *Rules) About(f Flow) (some, whole bool) {
+	return d.hiss.about.Ask(func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+		if f.Facts == nil {
+			return hiss.Value{}, false
+		}
+		return f.Facts(fact, in)
+	})
+}
+
+func yes(n *hiss.Node) bool { return n != nil && n.Value().Num != 0 }
+
+func shared(do *hiss.Do) (out []string) {
+	n := do.Arg("share")
+	if n == nil {
+		return nil
+	}
+	v := n.Value()
+	if v.List == nil {
+		v.List = []hiss.Value{v}
+	}
+	for _, x := range v.List {
+		if s := x.String(); strings.EqualFold(s, match.ShareGlobal) {
+			out = append(out, match.ShareGlobal)
+		} else {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// text is the rule as it stands in the rules, without the lines around it.
+func (p *program) text(r *hiss.Rule) string {
+	return strings.Join(strings.Fields(p.src[r.Pos:min(r.End, len(p.src))]), " ")
+}
+
+// asked is one time that the rules are asked.
+type asked struct {
+	*program
+	f      Flow
+	policy int
+	c      hiss.Case
+	vars   map[string]hiss.Value
+	open   map[*hiss.Node]bool // connected(...)
+	now    time.Time
+	// needs is the first extension without an answer, failed that one gave none
+	// or failed. With maybe such a one is not known; else it said nothing.
+	needs  string
+	failed bool
+	maybe  bool
+}
+
+func (p *program) ask(policy int, f Flow) *asked {
+	a := &asked{program: p, f: f, policy: policy, open: map[*hiss.Node]bool{}, now: time.Now(), maybe: true}
+	if f.Sessions != nil {
+		a.now = f.Sessions.Now()
+		if len(p.set.Vars) > 0 {
+			a.vars = f.Sessions.varsOf(policy, f.Device, p.set.Vars)
+		}
+	}
+	// A network whose list is not there has no address, for all but the lines
+	// with ! (leaves).
+	a.c = hiss.Case{Names: f.Names, Addr: f.Dst, NoAddr: true, NoOuts: true, Ask: a.fact, Network: func(as string, ip netip.Addr) (bool, bool) {
+		list := p.asns[as]
+		return list != nil && list.Contains(ip), true
+	}, Var: func(name string) (hiss.Value, bool) {
+		v, ok := a.vars[name]
+		return v, ok
+	}}
+	return a
+}
+
+func (a *asked) fact(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bool) {
+	switch fact {
+	case "connected":
+		if a.f.Lookup || a.f.NoSteps {
+			return v, false
+		}
+		site := in["to"]
+		on, had := a.open[site]
+		if !had {
+			on = a.f.Sessions != nil && a.f.Sessions.connected(a.f.Device, site.Site)
+			a.open[site] = on
+		}
+		return hiss.Yes(on), true
+	case "extension":
+		if a.f.NoSteps {
+			return v, false
+		}
+		name := in["name"].Value().Text
+		x, answered := a.f.Extensions.get(name)
+		if !answered && a.needs == "" {
+			a.needs = name
+		}
+		if !answered || x.Failed {
+			a.failed = true
+			return v, !a.maybe
+		}
+		for _, s := range []struct {
+			on   bool
+			word string
+		}{{x.Block, "block"}, {x.Yes, "yes"}, {x.Word != "", x.Word}} {
+			if s.on {
+				v.Kind = hiss.Text
+				v.List = append(v.List, hiss.Value{Kind: hiss.Text, Text: s.word, Fold: true})
+			}
+		}
+		return v, true
+	case "time":
+		return hiss.Value{Kind: hiss.Time, Num: float64(a.now.Hour()*60 + a.now.Minute())}, true
+	case "weekday":
+		return hiss.Value{Kind: hiss.Word, Text: strings.ToLower(a.now.Weekday().String()[:3])}, true
+	}
+	if a.f.Facts == nil || a.f.Lookup && (fact == "port" || fact == "protocol") {
+		return v, false
+	}
+	return a.f.Facts(fact, in)
+}
+
+// leaves asks the lines with !. As they open a way, one counts only if it is
+// certain with the address, the list of a network or an extension as something
+// not known, where the other rules take that for a no: !not 10.0.0.0/8 leaves no
+// lookup out.
+func (a *asked) leaves(names []string) (left bool, open []*hiss.Rule) {
+	c := a.c
+	c.Names, c.NoAddr = names, false
+	c.Network = func(as string, ip netip.Addr) (bool, bool) {
+		list := a.asns[as]
+		return list != nil && list.Contains(ip), list != nil
+	}
+	one, open := a.set.LeavesOut(&c)
+	return one != nil, open
+}
+
+// view is what the rules say of a flow, by all that it can be asked of.
+type view struct {
+	d hiss.Decision
+	// lead is the same for the address that a redirect leads to: what refuses
+	// addresses goes by that one.
+	lead hiss.Decision
+	// open are the rules that could fit once more is known, of all of these.
+	open []*hiss.Rule
+	f    Flow
+}
+
+func (p *program) look(a *asked, f Flow) (v view) {
+	v.d, v.f = p.set.Decide(&a.c), f
+	v.open = v.d.Open
+	if f.NoSteps {
+		return v
+	}
+	if len(f.Names) == 0 && len(f.Reverse) > 0 && p.steps.reverse {
+		p.reverse(a, &v)
+	}
+	if f.Lead.IsValid() && !f.PastDrops {
+		c := a.c
+		c.Addr = f.Lead
+		v.lead = p.set.Decide(&c)
+		for _, r := range v.lead.Open {
+			if what(r) == "drop" {
+				v.open = append(v.open, r)
+			}
+		}
+	}
+	return v
+}
+
+// match is Match.
+func (p *program) match(policy int, f Flow) Answer {
+	a := p.ask(policy, f)
+	left, outs := a.leaves(f.Names)
+	if left {
+		return Answer{What: Leave}
+	}
+	if f.PastDrops {
+		a.c.Without = "drop"
+	}
+	v := p.look(a, f)
+	if f.NoSteps {
+		return p.answer(v.d.One)
+	}
+	open := append(outs, v.open...)
+	if a.failed {
+		if a.needs != "" && slices.ContainsFunc(open, func(r *hiss.Rule) bool { return a.matters(r, &v.d) }) {
+			f.Extensions.note(a.needs)
+		}
+		b := *a
+		b.maybe = false
+		b.c.Ask, b.c.Names = b.fact, f.Names
+		a = &b
+		v = p.look(a, f)
+	}
+	d := &v.d
+	f = v.f
+
+	out := p.unsure(a, &v, open)
+	if out.What == None {
+		unsure := out.Unsure
+		if out = p.answer(d.One); out.What == None {
+			out.Unsure = unsure
+		}
+	}
+	if !f.Lookup {
+		out = p.remember(a, d, f, out)
+	}
+	if f.Opening && f.Sessions != nil {
+		p.do(a, p.set.Steps(d))
+		f.Sessions.Changed()
+	}
+	return out
+}
+
+// matters: what an extension says about r could change the decision. Nothing is
+// asked of a script when the answer is certain without it.
+func (a *asked) matters(r *hiss.Rule, d *hiss.Decision) bool {
+	return r.Out || r.Does("set") != nil || d.One == nil || !d.Sure() || what(r) == "drop" && what(d.One) != "drop"
+}
+
+func what(r *hiss.Rule) string {
+	if r != nil {
+		for _, d := range r.Do {
+			if d.Name != "set" {
+				return d.Name
+			}
+		}
+	}
+	return ""
+}
+
+func (p *program) answer(r *hiss.Rule) Answer {
+	switch what(r) {
+	case "drop":
+		return Answer{What: Drop, Rule: p.text(r), DropType: dropType(r)}
+	case "redirect":
+		return Answer{What: Route, Rule: p.text(r), To: strings.TrimPrefix(r.Does("redirect").Arg("to").Text, "=")}
+	case "route":
+		return Answer{What: Route, Rule: p.text(r)}
+	}
+	return Answer{}
+}
+
+func dropType(r *hiss.Rule) string {
+	if n := r.Does("drop").Arg("reply"); n != nil {
+		if n.Value().Text == "pretend" {
+			return match.TypePretend
+		}
+		return match.TypeReject
+	}
+	return ""
+}
+
+// blocks is the rule that blocks, or that could once more is known; nil: none.
+func blocks(d *hiss.Decision) *hiss.Rule {
+	if what(d.One) == "drop" {
+		return d.One
+	}
+	for _, r := range d.Open {
+		if what(r) == "drop" {
+			return r
+		}
+	}
+	return nil
+}
+
+// unsure is what follows from what is not known. An extension that failed says
+// nothing, and what it could have said is told (Unsure), as in version 1. For all
+// else a rule that blocks counts while it could still fit: what is not known
+// never opens a way. open are the rules that could fit if the extensions that
+// failed had said something, those with ! too.
+func (p *program) unsure(a *asked, v *view, open []*hiss.Rule) (out Answer) {
+	d, f := &v.d, v.f
+	if what(d.One) == "drop" {
+		return out
+	}
+	if a.failed && !f.PastDrops {
+		if i := slices.IndexFunc(open, func(r *hiss.Rule) bool { return a.drops(r.Target) }); i >= 0 {
+			return Answer{What: Drop, Rule: p.text(open[i])}
+		}
+	}
+	if !f.Lookup { // blocking is for connections
+		if r := cmp.Or(blocks(d), blocks(&v.lead)); r != nil {
+			return p.answer(r)
+		}
+	}
+	if d.One != nil {
+		return out
+	}
+	if f.Lookup {
+		if r := p.leads(a, d, f); r != nil {
+			out = p.answer(r)
+			out.To = ""
+			return out
+		}
+	}
+	for _, r := range open {
+		if w := what(r); !r.Out && w != "" && w != "drop" {
+			out.Unsure = p.text(r)
+			break
+		}
+	}
+	return out
+}
+
+// leads is a rule by which connections to the name could go. The name is asked
+// for there, whatever the conditions say of them: they are not there yet, and a
+// route that is kept (for:) outlasts its condition.
+func (p *program) leads(a *asked, d *hiss.Decision, f Flow) *hiss.Rule {
+	if len(f.Names) == 0 {
+		return nil
+	}
+	named := func(r *hiss.Rule) bool { return slices.ContainsFunc(f.Names, r.Names) }
+	for _, r := range d.Open {
+		if w := what(r); w != "" && w != "drop" && named(r) {
+			return r
+		}
+	}
+	if len(p.steps.rules) == 0 {
+		return nil
+	}
+	c := a.whom(f.Names)
+	for _, r := range p.set.Could(&c, "route") {
+		if r.Does("route").Arg("for") != nil && named(r) {
+			return r
+		}
+	}
+	return nil
+}
+
+// whom is a case in which only the names are known and who connects.
+func (a *asked) whom(names []string) hiss.Case {
+	return hiss.Case{Names: names, NoVars: true, Ask: func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+		if !slices.Contains(whom, fact) {
+			return hiss.Value{}, false
+		}
+		return a.fact(fact, in)
+	}}
+}
+
+// drops: an extension that failed and has on_fail: drop is asked in n.
+func (a *asked) drops(n *hiss.Node) bool {
+	if n.Op == hiss.OpFact && n.Text == "extension" {
+		for _, x := range n.Args {
+			if x.Name == "on_fail" && x.Value.Value().Text == "drop" {
+				said, answered := a.f.Extensions.get(n.Args[0].Value.Value().Text)
+				return !answered || said.Failed
+			}
+		}
+	}
+	return slices.ContainsFunc(n.Kids, a.drops)
+}
+
+// reverse adds what the names say that the address itself has. They count for a
+// line that leaves out and for rules with reverse_dns.
+func (p *program) reverse(a *asked, v *view) {
+	left, outs := a.leaves(v.f.Reverse)
+	if left {
+		v.f.Reverse, v.f.leftOut = nil, true
+		return
+	}
+	v.open = append(v.open, outs...)
+	if v.d.One != nil {
+		return
+	}
+	c := a.c
+	c.Names = v.f.Reverse
+	fitting := p.set.Fitting(&c, "route")
+	for _, r := range p.set.Could(&c, "route") {
+		if r.Trigger != "connect" || !yes(r.Does("route").Arg("reverse_dns")) {
+			continue
+		}
+		if !slices.Contains(fitting, r) {
+			v.open = append(v.open, r)
+			continue
+		}
+		v.d.One, v.f.reverse = r, true
+		v.f.Names, a.c = v.f.Reverse, c
+		return
+	}
+}
+
+// strength is the order in which actions count.
+func strength(a Answer) int {
+	switch {
+	case a.What == Drop:
+		return 0
+	case a.To != "":
+		return 1
+	case a.What == Route:
+		return 2
+	}
+	return 3
+}
+
+// remember joins what the rules say now with what they said before for as long
+// as for: tells, and keeps it when the connection is opened.
+func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answer {
+	s := f.Sessions
+	if s == nil || len(p.steps.rules) == 0 || !f.Dst.IsValid() {
+		return now
+	}
+	// The rules are asked before Sessions are locked.
+	fits := p.stillFit(a, f)
+	act, lasts := p.lasting(a, d.One)
+	lasts = lasts && f.Opening && now.What != None && now.Rule == p.text(d.One)
+	act.reverse = f.reverse
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k, id, x, had := s.before(a.policy, f, fits)
+	before := Answer{}
+	if had {
+		before = Answer{What: Route, Rule: ShownRule(x.rule)}
+		if x.drop {
+			before.What, before.DropType = Drop, x.dropType
+		}
+	}
+	if had && f.Opening && !x.onLookup && (strength(before) < strength(now) || before.What == now.What) {
+		x.used = s.Now()
+		s.m[k][id] = x
+	}
+	if strength(before) < strength(now) {
+		return before
+	}
+	if lasts {
+		s.keep(p, a.policy, f, act, fits)
+	}
+	return now
+}
+
+// before is the strongest thing that a rule in Hiss said before of the flow and
+// that still counts: a drop, then the latest. s.mu is held.
+func (s *Sessions) before(policy int, f Flow, fits func(x session) bool) (at devAddr, by site, best session, ok bool) {
+	addr := f.Dst.Unmap()
+	look := func(k devAddr, id site, x session) {
+		switch {
+		case id.policy != policy || f.leftOut && x.reverse || !fits(x) || !s.alive(k, x):
+		case len(f.Names) > 0 && !s.ByAddress && x.name != f.Names[0]:
+		// Which site is not known: what other devices found out does not say it.
+		case len(f.Names) == 0 && !s.ByAddress && x.by != "" && x.by != f.Device:
+		case ok && (best.drop && !x.drop || best.drop == x.drop && !x.at.After(best.at)):
+		default:
+			at, by, best, ok = k, id, x, true
+		}
+	}
+	for _, k := range [2]devAddr{{f.Device, addr}, {everyone, addr}} {
+		for id, x := range s.m[k] {
+			look(k, id, x)
+		}
+	}
+	s.eachShared(devAddr{f.Device, addr}, nil, look)
+	return at, by, best, ok
+}
+
+// keep keeps what a rule in Hiss decided for the flow. Each rule has a session of
+// its own, so that one for an app does not end what another says of others. With
+// ByAddress there is only one: a drop takes the place of a route, else one that is for
+// others stays while it lasts. s.mu is held.
+func (s *Sessions) keep(p *program, policy int, f Flow, act action, fits func(x session) bool) {
+	id := s.siteOf(policy, f.Names, act.rule)
+	for _, k := range [2]devAddr{{f.Device, f.Dst.Unmap()}, {everyone, f.Dst.Unmap()}} {
+		if k.device == everyone && (s.ByAddress || !slices.Contains(act.opts.Share, match.ShareGlobal)) {
+			continue
+		}
+		var cur *session
+		if x, had := s.m[k][id]; had && s.alive(k, x) {
+			if !fits(x) && p.steps.rules[x.rule] && (x.drop || !act.drop) {
+				continue
+			}
+			x, _ = s.seen(k, x)
+			cur = &x
+		}
+		name := ""
+		if len(f.Names) > 0 {
+			name = f.Names[0]
+		}
+		s.put(k, id, *act.apply(s, cur, name, f.Device, s.Now()))
+	}
+}
+
+// siteOf is site for a rule, which counts by itself in Hiss.
+func (s *Sessions) siteOf(policy int, names []string, rule string) site {
+	name := ""
+	if len(names) > 0 {
+		name = names[0]
+	}
+	id := s.site(policy, name)
+	if !s.ByAddress && ShownRule(rule) != rule {
+		id.rule = rule
+	}
+	return id
+}
+
+// stillFit says which sessions at the flow's address still count for it: those
+// whose rule could be for its name and for who opens it. When it has no name,
+// that is the one that the session was made for. Whom another device shares its
+// session with is for share: to say, not for what the rule asks of a device.
+func (p *program) stillFit(a *asked, f Flow) func(x session) bool {
+	type kept struct {
+		rule, name string
+		theirs     bool
+	}
+	of := func(x session) kept { return kept{x.rule, x.name, x.by != f.Device} }
+	fit := map[kept]bool{}
+	for _, x := range f.Sessions.at(a.policy, f.Device, f.Dst.Unmap()) {
+		k := of(x)
+		if _, had := fit[k]; had {
+			continue
+		}
+		names := f.Names
+		if len(names) == 0 {
+			names = []string{x.name}
+		} else if x.name != names[0] && !f.Sessions.ByAddress {
+			continue // of another site there, see before
+		}
+		c := a.whom(names)
+		if k.theirs {
+			c.Ask = nil
+		}
+		fit[k] = slices.ContainsFunc(p.lasts[x.rule], func(r *hiss.Rule) bool { return p.set.CouldFit(r, &c) })
+	}
+	return func(x session) bool { return fit[of(x)] }
+}
+
+// at are the policy's sessions for an address: the device's and those that
+// others share.
+func (s *Sessions) at(policy int, device string, addr netip.Addr) (out []session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	add := func(device string) {
+		for id, x := range s.m[devAddr{device, addr}] {
+			if id.policy == policy {
+				out = append(out, x)
+			}
+		}
+	}
+	add(device)
+	add(everyone)
+	for other := range s.named[addr] {
+		if other != device {
+			add(other)
+		}
+	}
+	return out
+}
+
+// lasting is what a rule keeps for a while, by the rule that fits and does the
+// same for the longest time.
+func (p *program) lasting(a *asked, one *hiss.Rule) (act action, ok bool) {
+	w := what(one)
+	if w != "drop" && w != "route" {
+		return act, false
+	}
+	for _, r := range p.set.Fitting(&a.c, w) {
+		if x, lasts := p.kept(r, w); lasts && (!ok || act.opts.TTL >= 0 && (x.opts.TTL < 0 || x.opts.TTL > act.opts.TTL)) {
+			act, ok = x, true
+		}
+	}
+	return act, ok
+}
+
+// kept is what is kept of a rule that says for how long.
+func (p *program) kept(r *hiss.Rule, w string) (act action, ok bool) {
+	do := r.Does(w)
+	n := do.Arg("for")
+	if n == nil {
+		return act, false
+	}
+	act = action{rule: p.key(r), drop: w == "drop", opts: match.Opts{TTL: seconds(n.Value().Num), Share: shared(do), OnLookup: r.Trigger == "lookup"}}
+	if act.drop {
+		act.opts.Type = dropType(r)
+	}
+	return act, true
+}
+
+// seconds is a length of time; below 0: for ever.
+func seconds(n float64) time.Duration {
+	if n < 0 {
+		return match.Forever
+	}
+	return time.Duration(n * float64(time.Second))
+}
+
+// key is the rule's text as sessions have it. The sum behind it is of all that
+// the rule says with what stands around it, so that a session ends when a const
+// or an if is changed and the line is not.
+func (p *program) key(r *hiss.Rule) string {
+	if k, ok := p.keys[r]; ok {
+		return k
+	}
+	h := sha256.Sum256([]byte(r.Key()))
+	return p.text(r) + keyMark + hex.EncodeToString(h[:6])
+}
+
+const keyMark = " # "
+
+// ShownRule is the rule of a session (SavedSession.Rule) as a person wrote it.
+func ShownRule(rule string) string {
+	if i := len(rule) - len(keyMark) - 12; i > 0 && rule[i:i+len(keyMark)] == keyMark {
+		return rule[:i]
+	}
+	return rule
+}
+
+// do gives variables their values. All values are from before.
+func (p *program) do(a *asked, steps []hiss.Step) {
+	var set []varSet
+	for _, st := range steps {
+		if st.Do.Name != "set" {
+			continue
+		}
+		to := st.Do.Arg("to")
+		x := varSet{name: st.Do.Arg("var").Text}
+		if turns(to) {
+			// Worked out when it is set: two at once turn it twice.
+			x.v.Kind, x.turn = hiss.Bool, to
+		} else {
+			var ok bool
+			if x.v, ok = p.set.Eval(to, &a.c); !ok {
+				continue
+			}
+		}
+		if n := st.Do.Arg("for"); n != nil && n.Value().Num >= 0 {
+			x.long = seconds(n.Value().Num)
+		}
+		set = append(set, x)
+	}
+	if len(set) > 0 && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
+		a.f.Sessions.setVars(a.policy, a.f.Device, set, p.set)
+	}
+}
+
+// turns: it is "not $n", which asks for nothing but variables.
+func turns(n *hiss.Node) bool {
+	return n.Op == hiss.OpNot && (n.Kids[0].Op == hiss.OpRef || turns(n.Kids[0]))
+}
+
+// looked is Looked.
+func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
+	if len(addrs) == 0 || !p.lookups {
+		return
+	}
+	s := f.Sessions
+	f = Flow{Device: f.Device, Names: f.Names, Sessions: s, Facts: f.Facts}
+	a := p.ask(policy, f)
+	a.c.Trigger = "lookup"
+	type kept struct {
+		f    Flow
+		act  action
+		fits func(session) bool
+	}
+	var all []kept
+	var steps []hiss.Step
+	for _, f.Dst = range addrs {
+		a.c.Addr = f.Dst
+		if left, _ := a.leaves(f.Names); left {
+			continue
+		}
+		d := p.set.Decide(&a.c)
+		steps = append(steps, p.set.Steps(&d, steps...)...)
+		x, lasts := kept{f: f}, false
+		// While something is not known, what blocks does.
+		if r := blocks(&d); r != nil && r != d.One {
+			x.act, lasts = p.kept(r, "drop")
+		} else {
+			x.act, lasts = p.lasting(a, d.One)
+		}
+		if lasts {
+			x.fits = p.stillFit(a, f)
+			all = append(all, x)
+		}
+	}
+	s.mu.Lock()
+	for _, x := range all {
+		// With ByAddress a route does not take the place of a drop.
+		if _, _, was, had := s.before(policy, x.f, x.fits); !had || !s.ByAddress || !was.drop || x.act.drop {
+			s.keep(p, policy, x.f, x.act, x.fits)
+		}
+	}
+	s.mu.Unlock()
+	p.do(a, steps)
+}
+
+// Joined tells rules in Hiss that this device came onto a network, or left it.
+func (d *Rules) Joined(s *Sessions, policy int, network string, on bool) {
+	if d.hiss == nil {
+		return
+	}
+	a := d.hiss.ask(policy, Flow{Sessions: s})
+	a.c.Trigger = "leave"
+	if on {
+		a.c.Trigger = "join"
+	}
+	a.f.Facts = func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+		return hiss.Yes(in["name"].Value().Text == network), fact == "network"
+	}
+	x := d.hiss.set.Decide(&a.c)
+	d.hiss.do(a, d.hiss.set.Steps(&x))
+}
+
+func (p *program) refusesLookup(policy int, f Flow) (string, bool) {
+	a := p.ask(policy, f)
+	if left, _ := a.leaves(f.Names); left {
+		return "", false
+	}
+	for _, r := range p.set.Fitting(&a.c, "drop") {
+		if yes(r.Does("drop").Arg("dns")) {
+			return p.text(r), true
+		}
+	}
+	return "", false
+}
+
+// ---- what Sessions has for them ----
+
+// varKey is a variable of a policy for a device.
+type varKey struct {
+	policy       int
+	device, name string
+}
+
+type varValue struct {
+	v     hiss.Value
+	at    time.Time
+	until time.Time // zero: as long as Snake runs
+}
+
+type varSet struct {
+	name string
+	v    hiss.Value
+	turn *hiss.Node    // instead of v
+	long time.Duration // 0: as long as Snake runs
+}
+
+// varsOf are the variables that were set and still hold. One that the rules now
+// have with another kind of value is as it was written.
+func (s *Sessions) varsOf(policy int, device string, vars map[string]hiss.Value) map[string]hiss.Value {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.vars) == 0 {
+		return nil
+	}
+	now := s.Now()
+	out := map[string]hiss.Value{}
+	for name, was := range vars {
+		k := varKey{policy, device, name}
+		x, ok := s.vars[k]
+		switch {
+		case !ok:
+		case !x.until.IsZero() && !now.Before(x.until):
+			delete(s.vars, k)
+		case x.v.Kind == was.Kind:
+			out[name] = x.v
+		}
+	}
+	return out
+}
+
+// maxVars bounds the variables of all devices together.
+const maxVars = 1 << 14
+
+func (s *Sessions) setVars(policy int, device string, set []varSet, rules *hiss.Set) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.vars == nil {
+		s.vars = map[varKey]varValue{}
+	}
+	now := s.Now()
+	if len(s.vars) >= maxVars { // those set longest ago go, a quarter
+		var at []time.Time
+		for _, v := range s.vars {
+			at = append(at, v.at)
+		}
+		slices.SortFunc(at, time.Time.Compare)
+		for k, v := range s.vars {
+			if !v.at.After(at[len(at)/4]) {
+				delete(s.vars, k)
+			}
+		}
+	}
+	was := map[string]hiss.Value{}
+	for name, w := range rules.Vars {
+		if v, ok := s.vars[varKey{policy, device, name}]; ok && v.v.Kind == w.Kind && (v.until.IsZero() || now.Before(v.until)) {
+			was[name] = v.v
+		}
+	}
+	for _, x := range set {
+		v := varValue{v: x.v, at: now}
+		if x.turn != nil {
+			v.v, _ = rules.Eval(x.turn, &hiss.Case{Var: func(name string) (hiss.Value, bool) { v, ok := was[name]; return v, ok }})
+		}
+		if x.long > 0 {
+			v.until = now.Add(x.long)
+		}
+		s.vars[varKey{policy, device, x.name}] = v
+	}
+}
+
+// oneLookup: an app asks for the IPv4 and the IPv6 addresses of a name at the
+// same time, which is one lookup for a rule that switches something.
+const oneLookup = 2 * time.Second
+
+func (s *Sessions) firstLook(policy int, device, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.Now()
+	for k, at := range s.looks {
+		if now.Sub(at) >= oneLookup || now.Before(at) {
+			delete(s.looks, k)
+		}
+	}
+	k := varKey{policy, device, name}
+	if _, had := s.looks[k]; had {
+		return false
+	}
+	if s.looks == nil {
+		s.looks = map[varKey]time.Time{}
+	}
+	s.looks[k] = now
+	return true
+}
+
+// connected: the device has a connection to such a site now.
+func (s *Sessions) connected(device string, site func(name string) bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for n := range s.names[device] {
+		if site(n) {
+			return true
+		}
+	}
+	return false
+}

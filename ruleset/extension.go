@@ -55,6 +55,21 @@ func (s *Said) of(name string) Says {
 	return a
 }
 
+// get is what the extension said, if it was asked.
+func (s *Said) get(name string) (a Says, ok bool) {
+	if s != nil {
+		a, ok = s.by[match.ExtensionKey(name)]
+	}
+	return a, ok
+}
+
+// note says that the answer of an extension is needed.
+func (s *Said) note(name string) {
+	if s != nil && s.needs == "" {
+		s.needs = name
+	}
+}
+
 // extensions is what the extension: rules say about f, None with Unsure if a
 // yes of one of them that failed would take f.
 func extensions(ds []*Rules, f Flow) (a Answer) {
@@ -82,6 +97,9 @@ func extensions(ds []*Rules, f Flow) (a Answer) {
 
 // Extensions are the names of the extensions that the rules ask.
 func (d *Rules) Extensions() []string {
+	if d.hiss != nil {
+		return d.hiss.extensions
+	}
 	var out []string
 	for _, p := range d.set.Extensions {
 		out = append(out, p.Value)

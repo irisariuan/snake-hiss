@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	hiss "github.com/irisariuan/snake-hiss"
 	"github.com/irisariuan/snake-hiss/match"
 )
 
@@ -57,6 +58,12 @@ type Flow struct {
 	Extensions *Said
 	// reverse: Names are those of Reverse.
 	reverse bool
+	// Facts tells rules in Hiss what the platform knows of the flow: app,
+	// device, group, network, port and protocol (hiss.Case.Ask). nil: none of
+	// it is known. A platform that has no groups, say, tells that it is in none:
+	// while something is not known, a rule that asks for it and blocks does
+	// block. Sessions are never locked when it is called.
+	Facts func(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bool)
 	// leftOut: an exclusion has one of the reverse names, so what a rule
 	// decided by them before no longer counts.
 	leftOut bool
@@ -95,6 +102,9 @@ type Rules struct {
 	// asns are the network numbers in the rules, noList those whose
 	// ranges are not known yet: their rules do nothing.
 	asns, noList []int
+	// hiss are the rules when they are written in version 2 of the language;
+	// the others are then empty.
+	hiss *program
 }
 
 // Compile compiles destination rules. domains are lines of the rule format
@@ -145,6 +155,9 @@ func Compile(prefix string, domains []string, asns []int, cidrs []string, asn AS
 // Acts: there are destinations to route or to refuse. Comments do
 // nothing, and exclusions only take away from the policy.
 func (d *Rules) Acts() bool {
+	if d.hiss != nil {
+		return len(d.hiss.set.Rules) > 0
+	}
 	s := d.set
 	return d.routes || d.drop != nil || len(d.steps.list)+len(s.DropASNs)+len(s.DropCIDRs) > 0
 }
@@ -189,8 +202,8 @@ type Answer struct {
 	// To is where a redirect: rule leads: the flow goes to that name or
 	// address instead.
 	To string
-	// Unsure is the extension: rule that would route the flow if its
-	// extension had not failed; only with None.
+	// Unsure is the rule that would route the flow if its extension had not
+	// failed or, in Hiss, if what it asks for were known; only with None.
 	Unsure string
 }
 
@@ -203,6 +216,11 @@ type Answer struct {
 // routes what no other rule of the policy does. policy is what the sessions of its if:, route: and drop[...]: rules
 // are kept by.
 func Match(policy int, ds []*Rules, f Flow) Answer {
+	for _, d := range ds {
+		if d.hiss != nil { // these are all that the policy has
+			return d.hiss.match(policy, f)
+		}
+	}
 	var buf [4]match.Result
 	res := buf[:0]
 	for _, d := range ds {
@@ -348,10 +366,12 @@ func netIndex(nets []netRule, a netip.Addr) int {
 func (d *Rules) Routes() bool { return d.routes }
 
 // Excludes: there are exclusions.
-func (d *Rules) Excludes() bool { return len(d.set.Exclude)+len(d.excl) > 0 }
+func (d *Rules) Excludes() bool { return d.hiss == nil && len(d.set.Exclude)+len(d.excl) > 0 }
 
 // BlocksDNS: a rule refuses lookups (blockdns=1, see RefusesLookup).
-func (d *Rules) BlocksDNS() bool { return d.drop.BlocksDNS() || d.steps.blockDNS() }
+func (d *Rules) BlocksDNS() bool {
+	return d.hiss != nil && d.hiss.dns || d.drop.BlocksDNS() || d.steps.blockDNS()
+}
 
 // ReverseDNS: a rule goes by reverse DNS names (matchreversedns=1).
 func (d *Rules) ReverseDNS() bool { return d.steps.reverse }
@@ -365,6 +385,9 @@ func (d *Rules) Shares() bool { return d.shares }
 func (d *Rules) ShareNames() []string {
 	if !d.shares {
 		return nil
+	}
+	if d.hiss != nil {
+		return d.hiss.shares
 	}
 	var out []string
 	add := func(o match.Opts) {
@@ -391,17 +414,20 @@ func (d *Rules) ShareNames() []string {
 func (d *Rules) ASNs() []int    { return d.asns }
 func (d *Rules) Missing() []int { return d.noList }
 
-// Remembers: there are if:, route: or drop[...]: rules, which go by Sessions.
-func (d *Rules) Remembers() bool { return len(d.steps.list) > 0 }
+// Remembers: a lookup can make a session (Looked), or in Hiss set a variable.
+func (d *Rules) Remembers() bool { return d.hiss != nil && d.hiss.lookups || len(d.steps.list) > 0 }
 
 // RefusesLookup is the rule with blockdns=1 that refuses the lookup of
 // f.Names[0] with the connections open now, if one does. It looks at those
 // rules only, not at exclusions: ask Match first, with the queried name alone
 // and without Lookup and Opening, and this with the same flow when it says
 // Drop.
-func (d *Rules) RefusesLookup(f Flow) (rule string, ok bool) {
+func (d *Rules) RefusesLookup(policy int, f Flow) (rule string, ok bool) {
 	if len(f.Names) == 0 {
 		return "", false
+	}
+	if d.hiss != nil {
+		return d.hiss.refusesLookup(policy, f)
 	}
 	rule, ok = d.drop.BlocksLookup(f.Names[0], nil)
 	if !ok {

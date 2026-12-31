@@ -66,6 +66,8 @@ ads.example, track.example and port == 443, on lookup(cdn.example)
   every one of them, or the line is refused.
 - The actions are done from left to right. Two that cannot both be done, such as
   `drop` and `route`, are refused when saving.
+- No `port`, `protocol` or `extension(...)` is known on a lookup, and nothing of a
+  connection on `join` and `leave`: a rule that asks for it there is refused.
 - When two triggers of a line fit the same connection, the line is done once.
 - When another line decides the connection instead, the line's `set` is still done.
 - `!` takes one site or group: `!(a.example|b.example)`.
@@ -123,7 +125,7 @@ ads.example, track.example and port == 443, on lookup(cdn.example)
 ### Converting
 
 `hiss convert` (package `convert`) writes rules of version 1 in Hiss. A test
-compares what both decide for random lists, but for `if:` and time. It tells of each rule that changed,
+compares what both decide for random lists. It tells of each rule that changed,
 and one that has no form in Hiss stays as a comment. What is not the same:
 
 | In version 1 | In Hiss |
@@ -132,6 +134,7 @@ and one that has no form in Hiss stays as a comment. What is not the same:
 | a rule for a session that does not say how long: the settings do | counts while it fits, or `-session 10m` writes the time |
 | of several `if:`, `route:` and `drop[ttl=...]:` rules for one lookup the last counts | `drop` comes before `route` |
 | `ttl=-1`: from the first lookup on for ever | always counts; with `set=toggle` a `var` that a lookup switches; none in an `if:` |
+| `route[ttl=10m]:`, `drop[ttl=10m]:`: from the lookup on | from the first connection on; written with `on lookup(...)` from the lookup on |
 | `set=off`, `ttl=-1` with `share=` | no form |
 | apps and sites in one policy: those sites from those apps | `if app(...) { ... }` around the sites |
 | two rules for the very same: the stronger one counts | the other one is a comment, as Hiss takes it for a mistake |
@@ -304,7 +307,33 @@ shop.example and response_header("Content-Type") matches "text/html*"
 - `matches` takes a text with `*` or a `/regular expression/`, `contains` a text.
   `<` and `>` go with numbers and times. Anything else is refused.
 - `param("id")` alone asks whether it is there. When it is not, only `!=` holds.
+- `!=` is the same as `not ==`: of several headers with one name, none is that.
 - A path is known only in the MITM tab. In a policy a site with a path is refused.
+
+## What a policy's rules remember and do not know
+
+- `for: 10m` keeps what a rule decided for that site at its address, for the device
+  (`share:` says who else). The time counts from when it was last used: for a
+  route, from the end of its last connection. For a rule behind `on lookup` it
+  counts from the lookup.
+- What is remembered counts as if its rule still fitted, in the same order: a kept
+  `drop` before a `redirect` before a kept `route`. It counts only for sites and
+  apps that the rule is for. A line with `!` ends it, and so does a change of the
+  rule, or of an `if` or `const` that it uses.
+- An app asks for the IPv4 and the IPv6 address of a name at once. For
+  `set($n, not $n)` lookups of a name within two seconds are one.
+- A lookup is asked where the connections to the name may go. A rule that routes the
+  site counts for it even while its `port` or `connected(...)` does not fit.
+- While something is not known, such as the network, a rule that asks for it and
+  blocks does block, and one with `!` leaves nothing out. For a line with `!` the
+  address of a lookup, a list of addresses that is not loaded and an extension that
+  fails are not known either.
+- For other rules an extension that fails has said nothing. If it could have routed
+  the connection, that takes the more protected way. With `on_fail: drop` it is
+  blocked. Capital letters do not count in what an extension says.
+- After a `redirect`, a `drop` for addresses goes by the new address too, also by one
+  that a line with `!` leaves out.
+- `AS13335` fits nothing until its list of addresses is loaded; the app says so.
 
 ## Mistakes and limits
 

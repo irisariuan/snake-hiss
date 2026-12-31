@@ -36,15 +36,18 @@ func lasting(more ...Param) []Param {
 		Param{Name: "share", Doc: "who else it holds for", Kind: Any, Named: true})
 }
 
+// noConnection are the facts that only a connection has.
+var noConnection = []string{"app", "device", "group", "port", "protocol", "extension"}
+
 // Connections are the rules of a policy.
 var Connections = &Place{
 	Name: "connections", Default: "route",
 	Names: []string{"route", "redirect"},
 	Triggers: []Trigger{
 		{Name: "connect", Doc: "an app connects", Of: Target},
-		{Name: "lookup", Doc: "an app looks the name up", Of: Site, Actions: []string{"route", "drop", "set"}, Lasting: []string{"route", "drop"}},
-		{Name: "join", Doc: "the device comes onto a network", Of: Text, Fact: "network", Actions: []string{"set"}},
-		{Name: "leave", Doc: "the device leaves a network", Of: Text, Fact: "network", Actions: []string{"set"}},
+		{Name: "lookup", Doc: "an app looks the name up", Of: Site, Actions: []string{"route", "drop", "set"}, Lasting: []string{"route", "drop"}, Without: []string{"port", "protocol", "extension"}},
+		{Name: "join", Doc: "the device comes onto a network", Of: Text, Fact: "network", Actions: []string{"set"}, Without: noConnection},
+		{Name: "leave", Doc: "the device leaves a network", Of: Text, Fact: "network", Actions: []string{"set"}, Without: noConnection},
 	},
 	Facts: append([]Fact{{Name: "extension", Doc: "what an extension answers", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}}}, connectionFacts...),
 	Actions: []Action{
