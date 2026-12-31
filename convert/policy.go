@@ -180,7 +180,11 @@ func (c *converter) domain(r *rule, s, app string, kinds map[string]int) error {
 		r.dns = p.Opts.BlockDNS
 		return nil
 	case match.CIDR:
-		a := with(strings.TrimSuffix(strings.TrimSuffix(p.Value, "/32"), "/128"))
+		one := p.Value
+		if n, err := netip.ParsePrefix(one); err == nil && n.IsSingleIP() {
+			one = n.Addr().String()
+		}
+		a := with(one)
 		switch {
 		case p.To != "" && !p.Browser:
 			r.is(a, " -> redirect("+p.To+")", second)
