@@ -83,6 +83,9 @@ func (c *converter) policy(r *rule, kinds map[string]int) error {
 		r.comment = "# " + s
 		return nil
 	}
+	if !match.IsRoute(s) && !dropRe.MatchString(s) && newer(s) {
+		return errNewer
+	}
 	if !match.IsRoute(s) && appRe.MatchString(s) {
 		return c.appLine(r)
 	}

@@ -35,6 +35,10 @@ func Interception(lines []string, o Options) Result {
 			}
 			continue
 		}
+		if !l.Blank && l.Action == nil && newer(s) {
+			c.lose(r, errNewer.Error())
+			continue
+		}
 		read[i] = l
 	}
 	c.opened(read)

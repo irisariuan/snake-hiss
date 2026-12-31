@@ -670,3 +670,22 @@ func TestSingleAddress(t *testing.T) {
 		}
 	}
 }
+
+// Hiss without its first line does not lose what it blocks without a word.
+func TestHissAlready(t *testing.T) {
+	for _, s := range []string{"example.com/ads -> drop", "https://example.com/a and method(GET)", "app:x/y -> drop", "!example.com/a -> drop", "example.com/a->drop"} {
+		for i, r := range []Result{Policy([]string{s}, Options{}), Interception([]string{s}, Options{})} {
+			if r.Text != "@rules 2\n# not converted: "+s+"\n" || len(r.Notes) != 1 || !r.Notes[0].Lost {
+				t.Errorf("%s, %d: %q %v", s, i, r.Text, r.Notes)
+			}
+		}
+	}
+	for _, s := range []string{"example.com/ads # a -> b and c", "drop:example.com/ads", "replace:example.com/a;text:'x -> y';to:'a and b'", "https://example.com/a b"} {
+		if r := Interception([]string{s}, Options{}); strings.Contains(r.Text, "not converted") {
+			t.Errorf("%s: %q", s, r.Text)
+		}
+	}
+	if r := Policy([]string{"app:/Applications/Research and Development.app"}, Options{}); strings.Contains(r.Text, "not converted") {
+		t.Error(r.Text)
+	}
+}

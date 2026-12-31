@@ -8,8 +8,10 @@
 package convert
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -327,6 +329,19 @@ func each(lines []string) []string {
 	}
 	return strings.Split(strings.Join(lines, "\n"), "\n")
 }
+
+// newer: a site or an app of version 1 reads as a rule in Hiss. Version 1 leaves
+// out what follows a path, so that example.com/ads -> drop would open the site.
+func newer(s string) bool {
+	s = match.StripComment(s)
+	// The name of an app may well have an "and" in it.
+	return strings.Contains(s, "->") || !appRe.MatchString(s) && newerRe.MatchString(s)
+}
+
+var (
+	newerRe  = regexp.MustCompile(`\s(and|or)\s`)
+	errNewer = errors.New("this is a rule of version 2 (Hiss) already, but the first line does not say @rules 2: version 1 read only the name in it")
+)
 
 // text writes a text in quotation marks.
 func text(s string) string {
