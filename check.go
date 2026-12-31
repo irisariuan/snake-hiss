@@ -994,7 +994,7 @@ func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg,
 		} else if i := slices.IndexFunc(params, func(p Param) bool { return p.Name == a.Name }); i >= 0 {
 			q = &params[i]
 		} else {
-			return nil, errAt(a.Value.tok, "%s has no %s: (%s)", name, a.Name, join(params, func(p Param) string { return p.Name }))
+			return nil, errAt(a.Value.tok, "%s takes no %s: (%s)", name, a.Name, join(params, func(p Param) string { return p.Name }))
 		}
 		if seen[q.Name] {
 			return nil, errAt(a.Value.tok, "%s: stands there twice", q.Name)
@@ -1022,7 +1022,7 @@ func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg,
 			out = append(out, *slots[i])
 		}
 		if q.Must && !seen[q.Name] {
-			return nil, errAt(t, "%s needs %s", name, q.Name)
+			return nil, errAt(t, "%s lacks its %s", name, q.Name)
 		}
 	}
 	return out, nil
@@ -1107,7 +1107,7 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 			name = fn.params[at].name
 			at++
 		} else if !slices.ContainsFunc(fn.params, func(p param) bool { return p.name == name }) {
-			return nil, errAt(a.Value.tok, "%s has no %s:", fn.name, name)
+			return nil, errAt(a.Value.tok, "%s takes no %s:", fn.name, name)
 		}
 		if in.vals[name] != nil {
 			return nil, errAt(a.Value.tok, "%s: stands there twice", name)
@@ -1124,7 +1124,7 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 	for _, p := range fn.params {
 		if in.vals[p.name] == nil {
 			if p.def == nil {
-				return nil, errAt(t, "%s needs %s", fn.name, p.name)
+				return nil, errAt(t, "%s lacks its %s", fn.name, p.name)
 			}
 			in.vals[p.name] = p.def
 		}
@@ -1476,7 +1476,7 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 		case x.Range && x.Num > x.To && x.Kind != Time:
 			return nil, errAt(right.tok, "a range goes from the lower to the higher")
 		case l.m.fact != nil && l.m.fact.Max > 0 && max(x.Num, x.To) > l.m.fact.Max:
-			return nil, errAt(right.tok, "%s is at most %v", left.Text, l.m.fact.Max)
+			return nil, errAt(right.tok, "%s goes up to %v", left.Text, l.m.fact.Max)
 		case l.m.fact != nil && l.m.fact.Capitals && x.Text != strings.ToUpper(x.Text):
 			return nil, errAt(right.tok, "%s is in capital letters: write %s", left.Text, strings.ToUpper(x.Text))
 		}

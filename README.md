@@ -27,6 +27,7 @@ The apps, their core and the router read, check and apply rules with this code, 
 | `rulefile` | lists of rules in files |
 | `suggest` | suggestions while typing, for version 1 |
 | `content`, `protobuf` | carry out what MITM rules change |
+| `i18n` | what the tools say, in Simplified and Traditional Chinese, Japanese and Korean |
 
 ## Tools
 
@@ -41,6 +42,8 @@ All are functions of the package, so an app calls them and needs no parser or co
 | `Format` | the text in the usual form |
 | `Explain` | why each rule did or did not count for a connection |
 | `convert` (package) | writes rules of version 1 in Hiss, and tells what changed |
+
+What the tools say is English. `i18n/LANGUAGE.json` has each message with its translation, `{0}`, `{1}` in place of what is filled in; the apps and the router copy them into their own files. A new or changed message goes into all four files: the test in `i18n` names what is missing. A message is a whole sentence, never put together from parts.
 
 On the command line:
 

@@ -88,7 +88,7 @@ func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 		if d.when && len(c.asked) > 0 {
 			out := leftOut(d.names)
 			if p, ok := asked.meets(d.names, func(p match.Pattern) bool { return !out[strings.ToLower(p.Raw)] }); ok {
-				fail(d.rule, "a router does not block a site that a connected(...) of this policy asks for: leave it out, as in and not "+p.Raw)
+				fail(d.rule, fmt.Sprintf("a router does not block a site that a connected(...) of this policy asks for: leave it out, as in and not %s", p.Raw))
 				continue
 			}
 		}
@@ -582,7 +582,7 @@ func canAsk(n *hiss.Node) error {
 		case "connected", "extension":
 			return nil
 		case "port", "protocol":
-			why = "a router takes and blocks by address, so a rule cannot ask for the " + n.Text
+			why = fmt.Sprintf("a router takes and blocks by address, so a rule cannot ask for the %s", n.Text)
 		case "app":
 			why = "a router does not see which app connects: put this rule in a Snake App"
 		case "device", "group":
@@ -590,7 +590,7 @@ func canAsk(n *hiss.Node) error {
 		case "network":
 			why = "a router stays on its own network: leave network(...) out"
 		default:
-			why = "a router cannot ask for " + n.Text + " yet"
+			why = fmt.Sprintf("a router cannot ask for %s yet", n.Text)
 		}
 	case hiss.OpCompare:
 		if _, ok := answerOf(n); !ok && n.Kids[0].Text == "extension" {
