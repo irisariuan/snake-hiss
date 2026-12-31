@@ -20,6 +20,7 @@ import (
 
 // Interception converts the lines of a policy's MITM tab.
 func Interception(lines []string, o Options) Result {
+	lines = each(lines)
 	c := &converter{Options: o, place: hiss.Interception, tags: map[string]*tag{}, told: map[string]bool{}}
 	read := make([]sitelist.Line, len(lines))
 	for i, s := range lines {
@@ -96,7 +97,7 @@ func (c *converter) everywhere(r *rule, path string) (string, error) {
 		return withPath(c.open[0], path)
 	case path == "":
 		c.used = true
-		c.once(r.line, "* behind a command was every site that other lines open. In version 2 * is every site that the policy names, so these are $opened now: add new sites there too")
+		c.once(r.line, "* behind a command was every site that other lines open. In version 2 * is also what the policy takes, so these are $opened now: add new sites there too")
 		return "$opened", nil
 	}
 	if len(c.open) > 100 {
@@ -110,7 +111,7 @@ func (c *converter) everywhere(r *rule, path string) (string, error) {
 		}
 		out = append(out, s)
 	}
-	c.once(r.line, "* behind a command was every site that other lines open. In version 2 * is every site that the policy names, so the sites stand in the rule now: add new ones there too")
+	c.once(r.line, "* behind a command was every site that other lines open. In version 2 * is also what the policy takes, so the sites stand in the rule now: add new ones there too")
 	return "(" + strings.Join(out, " or ") + ")", nil
 }
 
@@ -162,9 +163,9 @@ func (c *converter) inside(r *rule, l sitelist.Line) error {
 			return err
 		}
 		if l.Pattern.Negate {
-			s = out(s)
-		} else {
-			r.key = s
+			s = leave(s)
+		} else if l.Named {
+			c.once(r.line, "* is every site that the policy takes, as before; if its rules have ** for every website, write ** here too")
 		}
 		r.new = []string{s}
 		return nil
@@ -222,7 +223,16 @@ func (c *converter) inside(r *rule, l sitelist.Line) error {
 	}
 	conds = append(conds, look)
 	conds = slices.DeleteFunc(conds, func(s string) bool { return s == "" })
-	r.new = []string{strings.Join(conds, " and ") + " -> " + strings.Join(do, ", ")}
+	r.is(strings.Join(conds, " and "), " -> "+strings.Join(do, ", "), first)
+	switch {
+	case x.Action == content.Block:
+	case x.Action == content.Fake:
+		r.rank = second
+	case x.Into != nil:
+		r.rank = third
+	default:
+		r.key = "" // all of them are done
+	}
 	return nil
 }
 
@@ -236,7 +246,7 @@ func either(list []string) string {
 func fits(v *string) string {
 	switch {
 	case v == nil:
-		return " matches '*'"
+		return "" // it is there
 	case strings.Contains(*v, "*"):
 		return " matches " + text(*v)
 	}

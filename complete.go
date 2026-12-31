@@ -183,7 +183,7 @@ func (c *completer) sites() {
 		c.add("recent", s, "")
 	}
 	c.add("value", "**", "every website")
-	c.add("value", "*", "every site this policy names")
+	c.add("value", "*", "every site this policy takes, and those in its MITM tab")
 }
 
 // compared: values of the fact on the left.
@@ -382,7 +382,7 @@ func At(src string, at int, place *Place) *Info {
 		case "**":
 			info.Text, info.Doc = "**", "every website"
 		case "*":
-			info.Text, info.Doc = "*", "every site this policy names"
+			info.Text, info.Doc = "*", "every site this policy takes, and those in its MITM tab"
 		default:
 			return nil
 		}

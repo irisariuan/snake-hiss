@@ -64,6 +64,9 @@ type Action struct {
 	// several the first. All: every one that fits is done, from top to bottom.
 	Rank int
 	All  bool
+	// Asked: only the name that was asked for counts, not those it is an alias
+	// of.
+	Asked bool
 }
 
 // Trigger is what starts a rule. The first of a place goes without saying:
@@ -92,6 +95,9 @@ type Place struct {
 	Triggers []Trigger
 	Facts    []Fact
 	Actions  []Action
+	// Names are the actions whose rules name the sites that * stands for; nil:
+	// all.
+	Names []string
 }
 
 // KindOf is what a fact is; "": there is no such fact.
@@ -144,6 +150,7 @@ type Rule struct {
 	Pos, End int
 	rank     int
 	all      bool
+	asked    bool // Action.Asked
 }
 
 // Set are the rules of a text.
@@ -158,6 +165,8 @@ type Set struct {
 	once  sync.Once
 	sites index
 	named []*Rule
+	outs  []*Rule // those with !
+	out   index
 }
 
 type scope struct {
@@ -428,15 +437,29 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 }
 
 // same finds the line that says something else about the same target: one of
-// the two never counts.
+// the two never counts. A redirect and a route are no such two: for an alias of
+// another name only the route counts.
 func (c *checker) same(r *Rule) {
 	if r.Out || r.rank == 1<<30 {
 		return
 	}
 	k := r.Trigger + " " + key(r.Target)
-	if o := c.seen[k]; o == nil {
-		c.seen[k] = r
-	} else if c.text(o.Do) != c.text(r.Do) {
+	own, other := k, k+" asked"
+	if r.asked {
+		own, other = other, own
+	}
+	o := c.seen[own]
+	if o == nil {
+		c.seen[own] = r
+	} else if c.text(o.Do) == c.text(r.Do) {
+		o = nil
+	}
+	if x := c.seen[other]; o == nil && x != nil {
+		if plain := min(x.rank, r.rank); r.asked && plain == x.rank || x.asked && plain == r.rank {
+			o = x
+		}
+	}
+	if o != nil {
 		c.fail(&Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
 	}
 }
@@ -747,6 +770,7 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		}
 		r.Do = append(r.Do, &Do{Name: d.Name, Args: args, tok: d.tok})
 		r.all = r.all || a.All
+		r.asked = r.asked || a.Asked
 		if !a.All {
 			r.rank = min(r.rank, a.Rank)
 		}

@@ -13,9 +13,11 @@ import (
 	"github.com/irisariuan/snake-hiss/match"
 )
 
-// Policy converts the rules of a policy: its apps (app:...), sites, addresses
-// and networks, each line as a person writes it.
+// Policy converts the rules of a policy: its apps (app:..., and !app: for those
+// it leaves out), sites, addresses and networks, each line as a person writes it.
+// A policy with a switch for all traffic takes ** besides.
 func Policy(lines []string, o Options) Result {
+	lines = each(lines)
 	c := &converter{Options: o, place: hiss.Connections, tags: map[string]*tag{}, told: map[string]bool{}}
 	c.findTags(lines)
 	kinds := map[string]int{}
@@ -24,13 +26,46 @@ func Policy(lines []string, o Options) Result {
 		c.rules = append(c.rules, r)
 		if err := c.policy(r, kinds); err != nil {
 			c.lose(r, err.Error())
+		} else if strings.Contains(r.old, "\n") && strings.Contains(r.old, "#") {
+			c.note(r.line, "the comments inside of this rule are gone")
 		}
 	}
 	if kinds["rules"] > 1 && kinds["drop"] > 0 && kinds["route"] > 0 {
 		c.note(kinds["at"], "of several if:, route: and drop[ttl=...]: rules for one lookup the last one counted: now drop comes before route")
 	}
+	c.join()
 	c.define()
 	return c.finish()
+}
+
+// join puts apps and sites together: a policy that has both takes those sites
+// from those apps alone. If its rules for sites only block or leave out, it takes
+// all else of the apps.
+func (c *converter) join() {
+	var apps []string
+	some, routes := false, false
+	for _, r := range c.rules {
+		if r.app != "" && !slices.Contains(apps, r.app) {
+			apps = append(apps, r.app)
+		}
+		some, routes = some || r.plain, routes || r.plain && r.routes
+	}
+	if len(apps) == 0 || !some {
+		return
+	}
+	c.who = apps[0]
+	if len(apps) > 1 {
+		name := c.free("apps")
+		c.who = "$" + name
+		c.rules = append([]*rule{{line: 1, defines: true, new: []string{"const " + name + " = " + strings.Join(apps, " or ")}}}, c.rules...)
+	}
+	if routes {
+		for _, r := range c.rules {
+			if r.app != "" {
+				r.new, r.comment, r.key = nil, "# "+r.old+": see the if below", ""
+			}
+		}
+	}
 }
 
 func (c *converter) policy(r *rule, kinds map[string]int) error {
@@ -39,11 +74,16 @@ func (c *converter) policy(r *rule, kinds map[string]int) error {
 		r.comment = s
 		return nil
 	}
+	if s[0] == '@' { // @name and the like, about a rule list
+		r.comment = "# " + s
+		return nil
+	}
+	if !match.IsRoute(s) && appRe.MatchString(s) {
+		return c.appLine(r)
+	}
+	r.plain, r.routes = true, s[0] != '!' && !dropRe.MatchString(s)
 	if match.IsRoute(s) {
 		return c.route(r, kinds)
-	}
-	if appRe.MatchString(s) {
-		return c.appLine(r)
 	}
 	bare := match.StripComment(s)
 	if !strings.Contains(s, "\n") {
@@ -56,15 +96,17 @@ func (c *converter) policy(r *rule, kinds map[string]int) error {
 		if err != nil {
 			return err
 		}
-		if r.new = []string{a}; out {
-			r.new[0] = "!" + a
+		if out {
+			r.new = []string{"!" + a}
 		} else {
-			r.key, r.rank = a, 3
+			r.is(a, "", fourth)
 		}
 		return nil
 	}
 	return c.domain(r, bare, "", kinds)
 }
+
+var dropRe = regexp.MustCompile(`(?i)^drop\s*[:\[]`)
 
 // address reads cidr:, ip:, asn: and an address alone.
 func address(s string) (a string, out bool, err error) {
@@ -113,7 +155,7 @@ func (c *converter) domain(r *rule, s, app string, kinds map[string]int) error {
 		if app == "" {
 			return target
 		}
-		if strings.Contains(target, " or ") && !strings.HasPrefix(target, "(") {
+		if strings.Contains(target, " or ") {
 			target = "(" + target + ")"
 		}
 		return app + " and " + target
@@ -123,14 +165,23 @@ func (c *converter) domain(r *rule, s, app string, kinds map[string]int) error {
 		c.extension(r, p)
 		return nil
 	case match.ASN:
-		r.new = []string{with("AS"+strings.TrimPrefix(p.Value, "AS")) + drop(p.Opts)}
-		r.key, r.rank, r.do = "AS"+p.Value, 1, drop(p.Opts)
+		if app != "" {
+			return errors.New("version 1 does not block a network number for one app, so the rule never counted")
+		}
+		r.is("AS"+strings.TrimPrefix(p.Value, "AS"), drop(p.Opts), first)
+		r.dns = p.Opts.BlockDNS
 		return nil
 	case match.CIDR:
-		a := strings.TrimSuffix(strings.TrimSuffix(p.Value, "/32"), "/128")
-		r.new = []string{with(a) + drop(p.Opts)}
-		if app == "" {
-			r.key, r.rank, r.do = a, 1, drop(p.Opts)
+		a := with(strings.TrimSuffix(strings.TrimSuffix(p.Value, "/32"), "/128"))
+		switch {
+		case p.To != "" && !p.Browser:
+			r.is(a, " -> redirect("+p.To+")", second)
+			r.own = app != ""
+		case p.Drop || p.Browser:
+			r.is(a, drop(p.Opts), first)
+			r.dns = p.Opts.BlockDNS
+		default:
+			r.is(a, "", fourth)
 		}
 		return nil
 	}
@@ -138,37 +189,52 @@ func (c *converter) domain(r *rule, s, app string, kinds map[string]int) error {
 	if err != nil {
 		return err
 	}
-	if app == "" && !p.Negate && p.Opts.Plain() {
-		r.key, r.rank = target, 3
+	target = with(target)
+	if groupRe.MatchString(p.Value) { // the same as (www.example|api.example)
+		if x, err := tree(p.Value); err == nil {
+			if s, err := names(x); err == nil {
+				defer func() {
+					if r.key != "" {
+						r.key = with(s)
+					}
+				}()
+			}
+		}
 	}
 	switch {
-	case p.Negate && app != "":
-		r.new = []string{"!(" + with(target) + ")"}
 	case p.Negate:
-		r.new = []string{out(target)}
+		r.new = []string{leave(target)}
 	case p.Browser:
 		c.note(r.line, "redirect[mode=browser]: is gone, and such a rule blocks its site")
-		r.new = []string{with(target) + " -> drop"}
-		r.rank, r.do = 1, " -> drop"
+		r.is(target, " -> drop", second)
 	case p.To != "":
-		do := " -> redirect(" + p.To + ")"
-		r.new = []string{with(target) + do}
-		r.rank, r.do = 2, do
+		r.is(target, " -> redirect("+p.To+")", second)
+		r.own = app != ""
 	case p.Drop && len(set.Steps) > 0:
+		if app != "" {
+			return errors.New("version 1 does not block for a time for one app, so the rule never counted")
+		}
 		kinds["drop"], kinds["at"] = 1, r.line
 		kinds["rules"]++
-		return c.session(r, target, "drop", p.Opts)
+		return c.session(r, target, "drop", p.Opts, true)
 	case p.Drop:
-		r.new = []string{with(target) + drop(p.Opts)}
-		r.rank, r.do = 1, drop(p.Opts)
+		r.is(target, drop(p.Opts), first)
+		r.dns = p.Opts.BlockDNS
 	case p.Session:
-		kinds["route"], kinds["at"] = 1, r.line
-		kinds["rules"]++
-		return c.session(r, target, "route", p.Opts)
+		return c.session(r, target, "route", p.Opts, false)
 	default:
-		r.new = []string{with(target)}
+		r.is(target, routes(target, nil), fourth)
 	}
 	return nil
+}
+
+// routes is what a line that routes says of it: nothing if that goes without
+// saying.
+func routes(target string, in []string) string {
+	if len(in) == 0 && !strings.Contains(target, "not ") {
+		return ""
+	}
+	return " -> route" + args(in)
 }
 
 // groupRe is a name with a group in it, and not a group of whole names.
@@ -186,11 +252,11 @@ func (c *converter) target(p match.Pattern) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return expr(x, false, site)
+	return names(x)
 }
 
-// out writes a line that leaves a target out.
-func out(target string) string {
+// leave writes a line that leaves a target out.
+func leave(target string) string {
 	if strings.Contains(target, " ") || target[0] == '=' { // != is a sign of its own
 		target = "(" + target + ")"
 	}
@@ -223,49 +289,66 @@ func args(list []string) string {
 
 const noSession = "this rule did not say how long it holds, and the settings did: now it counts only while it fits. Write how long, as in -> route(for: 10m)"
 
-// session converts a rule that remembers something for a device.
-func (c *converter) session(r *rule, target, do string, o match.Opts) error {
-	line, sets, err := c.step(r, target, do, o)
+// session converts a rule that remembers something for a device. step: of
+// several for the same the last one counts.
+func (c *converter) session(r *rule, target, do string, o match.Opts, step bool) error {
+	target, do, sets, err := c.step(r, target, do, o)
 	if err != nil {
 		return err
 	}
-	r.new = append(sets, line)
+	for _, s := range sets {
+		if strings.HasPrefix(s, "var ") {
+			c.vars = append(c.vars, &rule{line: r.line, defines: true, new: []string{s}})
+		} else {
+			r.new = append(r.new, s)
+		}
+	}
+	rank := third
+	if strings.HasPrefix(do, " -> drop") {
+		rank = first + 1
+	}
+	r.is(target, do, rank)
+	r.step = step
 	return nil
 }
 
-// step is a rule that remembers, as a line. sets are lines that go in front.
-func (c *converter) step(r *rule, target, do string, o match.Opts) (line string, sets []string, err error) {
+// step is a rule that remembers, as a target and what is done. sets are lines
+// that go in front.
+func (c *converter) step(r *rule, target, do string, o match.Opts) (_, _ string, sets []string, err error) {
+	bad := func(s string) (string, string, []string, error) { return "", "", nil, errors.New(s) }
 	var in []string
 	if do == "drop" {
 		in = dropArgs(o)
 	} else if o.ReverseDNS {
 		in = append(in, "reverse_dns: true")
 	}
+	if do == "route" && strings.Contains(target, "not ") {
+		c.once(r.line, "not: in a route: or if: rule left out a site by the name asked for or an alias of it, each by itself: now it leaves it out if any of these names fits")
+	}
+	done := func() string {
+		if do == "drop" {
+			return " -> drop" + args(in)
+		}
+		return routes(target, in)
+	}
 	if o.Permanent() {
 		switch {
 		case len(o.Share) > 0:
-			return "", nil, errors.New("a rule that holds for ever (ttl=-1) for other devices has no form in version 2")
+			return bad("a rule that holds for ever (ttl=-1) for other devices has no form in version 2")
 		case o.SetMode() == match.SetOff:
-			return "", nil, errors.New("set=off ends what another rule began, which has no form in version 2: a var that both set can do it, as in on lookup(off.example) -> set($on, false)")
+			return bad("set=off ends what another rule began, which has no form in version 2: a var that both set can do it, as in on lookup(off.example) -> set($on, false)")
 		case o.SetMode() == match.SetOn:
 			c.once(r.line, "a rule that holds for ever (ttl=-1) began to count with the first lookup: now it always counts")
-			if line = target; do == "drop" || len(in) > 0 {
-				line += " -> " + do + args(in)
-			}
-			return line, nil, nil
+			return target, done(), nil, nil
 		}
-		c.vars++
-		v := fmt.Sprintf("switched_%d", c.vars)
+		v := c.free(fmt.Sprintf("switched_%d", len(c.vars)+1))
 		on := "on lookup(" + target + ")"
 		if strings.Contains(target, " ") {
 			on = "on lookup(**) and (" + target + ")"
 			target = "(" + target + ")"
 		}
-		line = target + " and $" + v
-		if do == "drop" || len(in) > 0 {
-			line += " -> " + do + args(in)
-		}
-		return line, []string{"var " + v + " = false", on + " -> set($" + v + ", not $" + v + ")"}, nil
+		target += " and $" + v
+		return target, done(), []string{"var " + v + " = false", on + " -> set($" + v + ", not $" + v + ")"}, nil
 	}
 	ttl := o.TTL
 	if ttl == 0 {
@@ -275,7 +358,7 @@ func (c *converter) step(r *rule, target, do string, o match.Opts) (line string,
 	case ttl > 0:
 		in = append(in, "for: "+long(ttl))
 	case o.OnLookup || len(o.Share) > 0 || do == "drop" && !o.Plain():
-		return "", nil, errors.New("say how long it holds (ttl=)")
+		return bad("say how long it holds (ttl=)")
 	default:
 		c.once(r.line, noSession)
 	}
@@ -301,11 +384,7 @@ func (c *converter) step(r *rule, target, do string, o match.Opts) (line string,
 			target = "on lookup(" + target + ")"
 		}
 	}
-	line = target
-	if do != "route" || len(in) > 0 {
-		line += " -> " + do + args(in)
-	}
-	return line, nil, nil
+	return target, done(), nil, nil
 }
 
 func (c *converter) extension(r *rule, p match.Pattern) {
@@ -334,12 +413,21 @@ func (c *converter) route(r *rule, kinds map[string]int) error {
 	}
 	kinds["at"] = r.line
 	kinds["rules"]++
+	r.routes = slices.ContainsFunc(rt.Branches(), func(a *match.Action) bool { return a.Kind == match.ActRoute })
+	if rt.If == nil {
+		target, err := names(rt.Then.Expr)
+		if err != nil {
+			return err
+		}
+		kinds[rt.Then.Kind] = 1
+		return c.session(r, target, rt.Then.Kind, rt.Then.Opts, true)
+	}
 	branch := func(a *match.Action, but *match.Action) ([]string, error) {
 		if a == nil {
 			return nil, nil
 		}
 		kinds[a.Kind] = 1
-		target, err := expr(a.Expr, false, site)
+		target, err := names(a.Expr)
 		if err != nil {
 			return nil, err
 		}
@@ -353,19 +441,15 @@ func (c *converter) route(r *rule, kinds map[string]int) error {
 			}
 			target += " and not " + not
 		}
-		line, sets, err := c.step(r, target, a.Kind, a.Opts)
-		if len(sets) > 0 && rt.If != nil {
-			return nil, errors.New("a switch (set=) in a branch of an if: has no form in version 2")
+		if a.Opts.Permanent() {
+			return nil, errors.New("what holds for ever (ttl=-1) once an if: began it has no form in version 2")
 		}
-		return append(sets, line), err
+		target, do, _, err := c.step(r, target, a.Kind, a.Opts)
+		return []string{target + do}, err
 	}
 	then, err := branch(rt.Then, nil)
 	if err != nil {
 		return err
-	}
-	if rt.If == nil {
-		r.new = then
-		return nil
 	}
 	other, err := branch(rt.Else, nil)
 	if err != nil {
@@ -419,7 +503,6 @@ var wordRe = regexp.MustCompile(`[^a-z0-9]+`)
 // findTags reads the lines that give a tag, as they can stand behind those that
 // use it.
 func (c *converter) findTags(lines []string) {
-	used := map[string]bool{}
 	for i, l := range lines {
 		l = strings.TrimSpace(l)
 		if !appRe.MatchString(l) || strings.HasPrefix(l, "!") {
@@ -439,17 +522,26 @@ func (c *converter) findTags(lines []string) {
 			if name == "" || name[0] >= '0' && name[0] <= '9' || taken(name) {
 				name = strings.TrimSuffix("app_"+name, "_")
 			}
-			for base, n := name, 2; used[name]; n++ {
-				name = fmt.Sprintf("%s_%d", base, n)
-			}
-			used[name] = true
-			t = &tag{name: name, line: i + 1}
+			t = &tag{name: c.free(name), line: i + 1}
 			c.tags[o.tag] = t
 		}
 		if !slices.Contains(t.apps, a) {
 			t.apps = append(t.apps, a)
 		}
 	}
+}
+
+// free is a name that nothing has yet.
+func (c *converter) free(name string) string {
+	for base := name; c.names[name]; {
+		c.last[base]++
+		name = fmt.Sprintf("%s_%d", base, c.last[base]+1)
+	}
+	if c.names == nil {
+		c.names, c.last = map[string]bool{}, map[string]int{}
+	}
+	c.names[name] = true
+	return name
 }
 
 // taken: Hiss does not let a const have this name.
@@ -465,7 +557,7 @@ func (c *converter) define() {
 		out = append(out, &rule{line: t.line, old: "app[tag=" + t.name + "]", defines: true, new: []string{"const " + t.name + " = " + strings.Join(t.apps, " or ")}})
 	}
 	slices.SortFunc(out, func(a, b *rule) int { return a.line - b.line })
-	c.rules = append(out, c.rules...)
+	c.rules = append(append(out, c.vars...), c.rules...)
 }
 
 type appOpts struct {
@@ -547,12 +639,12 @@ func (c *converter) appLine(r *rule) error {
 			r.new = []string{"!" + a}
 		case out:
 			return errors.New("an app that is left out has no options")
-		case o.tag == "":
-			r.new = []string{a}
+		case o.limited && o.tag == "":
+			return errors.New("route=false is for an app with a tag")
 		case o.limited:
 			r.comment = "# " + r.old + " is $" + c.tags[o.tag].name
 		default:
-			r.new = []string{a}
+			r.new, r.app = []string{a}, a
 		}
 		return nil
 	}
@@ -578,8 +670,10 @@ func (c *converter) appLine(r *rule) error {
 	if a, not, err := address(bare); err != nil {
 		return err
 	} else if a != "" {
-		if r.new = []string{who + " and " + a}; not {
-			r.new = []string{"!(" + who + " and " + a + ")"}
+		if not {
+			r.new = []string{leave(who + " and " + a)}
+		} else {
+			r.is(who+" and "+a, "", fourth)
 		}
 		return nil
 	}

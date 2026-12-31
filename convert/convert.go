@@ -9,6 +9,7 @@ package convert
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,12 +48,32 @@ type rule struct {
 	comment string
 	defines bool
 	lost    bool
-	// key and rank, of a rule for a plain target: of two for the same only the
-	// one with the lower rank ever counted.
-	key  string
-	rank int
-	do   string
+	// For an action that excludes others: key is what the rule is for, and do
+	// what is done. Of several with the same key the one with the lowest rank
+	// counts, and of those the first; of steps, the last.
+	key, do string
+	rank    int
+	step    bool
+	dns     bool // drop: lookups are refused too
+	// app is the app that a policy takes. plain: a rule for all apps that the
+	// policy takes; routes: it takes something. own: a redirect for one app, which
+	// comes before those for all.
+	app                string
+	plain, routes, own bool
 }
+
+// is makes the rule a line.
+func (r *rule) is(target, do string, rank int) {
+	r.new, r.key, r.do, r.rank = append(r.new, target+do), target, do, rank
+}
+
+// Ranks in a policy and in a MITM tab.
+const (
+	first = 10 * (1 + iota)
+	second
+	third
+	fourth
+)
 
 type converter struct {
 	Options
@@ -60,12 +81,16 @@ type converter struct {
 	rules []*rule
 	notes []Note
 	tags  map[string]*tag
-	vars  int
+	vars  []*rule         // lines with var
+	names map[string]bool // that stand for something
+	last  map[string]int
 	// open is what the lines of a MITM tab open, and used says that $opened stands
 	// for it.
 	open []string
 	used bool
 	told map[string]bool
+	// who are the apps that the plain rules are for; "": all.
+	who string
 }
 
 func (c *converter) note(line int, format string, a ...any) {
@@ -81,46 +106,89 @@ func (c *converter) once(line int, text string) {
 }
 
 func (c *converter) lose(r *rule, why string) {
-	r.new, r.lost, r.key, r.defines = nil, true, "", false
+	r.new, r.lost, r.key, r.defines, r.app = nil, true, "", false, ""
 	c.notes = append(c.notes, Note{Line: r.line, Text: why, Lost: true})
 }
 
-// finish writes the text, and reads it once more: what Hiss refuses is lost
-// rather than wrong.
+// spot is a line of the new text: of a rule, and which of its lines; -1: a
+// comment.
+type spot struct {
+	r *rule
+	i int
+}
+
+// write writes all rules, and says where each line comes from.
+func (c *converter) write() (string, []spot) {
+	var b strings.Builder
+	at := []spot{}
+	put := func(s string, r *rule, i int) {
+		b.WriteString(strings.ToValidUTF8(s, "?") + "\n")
+		for range 1 + strings.Count(s, "\n") {
+			at = append(at, spot{r, i})
+		}
+	}
+	all := func(list []*rule) {
+		for _, r := range list {
+			switch {
+			case r.lost:
+				for i, l := range strings.Split(r.old, "\n") {
+					put([]string{"# not converted: ", "#   "}[min(i, 1)]+l, r, -1)
+				}
+			case len(r.new) == 0:
+				put(r.comment, r, -1)
+			}
+			for i, l := range r.new {
+				if i == 0 && r.comment != "" {
+					l += " " + r.comment
+				}
+				put(l, r, i)
+			}
+		}
+	}
+	put("@rules 2", nil, -1)
+	var parts [4][]*rule // definitions, redirects for one app, others, plain rules
+	block := false
+	below := make([]bool, len(c.rules)) // a comment goes with what stands below it
+	for i, r := range slices.Backward(c.rules) {
+		switch {
+		case r.plain:
+			below[i] = true
+		case len(r.new) == 0 && !r.lost && r.app == "":
+			below[i] = i+1 < len(c.rules) && below[i+1]
+		}
+	}
+	for i, r := range c.rules {
+		n := 2
+		switch {
+		case r.defines:
+			n = 0
+		case r.own:
+			n = 1
+		case c.who != "" && below[i]:
+			n = 3
+			block = block || len(r.new) > 0
+		}
+		parts[n] = append(parts[n], r)
+	}
+	for _, list := range parts[:3] {
+		all(list)
+	}
+	if block {
+		put("if "+c.who+" {", nil, -1)
+	}
+	all(parts[3])
+	if block {
+		put("}", nil, -1)
+	}
+	return b.String(), at
+}
+
+// finish reads the text once more: what Hiss refuses is lost rather than
+// wrong.
 func (c *converter) finish() Result {
 	c.same()
 	for {
-		var b strings.Builder
-		at := []*rule{}
-		put := func(s string, r *rule) {
-			b.WriteString(strings.ToValidUTF8(s, "?") + "\n")
-			for range 1 + strings.Count(s, "\n") {
-				at = append(at, r)
-			}
-		}
-		put("@rules 2", nil)
-		for _, defines := range []bool{true, false} {
-			for _, r := range c.rules {
-				if r.defines != defines {
-					continue
-				}
-				switch {
-				case r.lost:
-					for i, l := range strings.Split(r.old, "\n") {
-						put([]string{"# not converted: ", "#   "}[min(i, 1)]+l, r)
-					}
-				case len(r.new) == 0:
-					put(r.comment, r)
-				}
-				for i, l := range r.new {
-					if i == 0 && r.comment != "" {
-						l += " " + r.comment
-					}
-					put(l, r)
-				}
-			}
-		}
-		text := b.String()
+		text, at := c.write()
 		_, errs := hiss.Compile(text, c.place)
 		again := false
 		for _, err := range errs {
@@ -129,16 +197,18 @@ func (c *converter) finish() Result {
 				continue
 			}
 			i := strings.Count(text[:min(e.Pos, len(text))], "\n")
-			if i < len(at) && at[i] != nil && !at[i].lost {
-				if again = true; strings.HasPrefix(e.Text, "an earlier line says") {
-					c.never(at[i], "an earlier line says something else about the same")
-					continue
-				}
-				if strings.HasPrefix(e.Text, "this can never be") {
-					c.never(at[i], "no site fits all of it")
-					continue
-				}
-				c.lose(at[i], "this has no form in version 2: "+e.Text)
+			if i >= len(at) || at[i].r == nil || at[i].i < 0 || at[i].r.lost || len(at[i].r.new) == 0 {
+				continue
+			}
+			r, line := at[i].r, &at[i].r.new[at[i].i]
+			switch again = true; {
+			case !strings.HasPrefix(e.Text, "this can never be"):
+				c.lose(r, "this has no form in version 2: "+e.Text)
+			case len(r.new) == 1:
+				c.never(r, "no site fits all of it")
+			case !strings.HasPrefix(*line, "#"):
+				c.note(r.line, "no site fits all of a part of it, so that part never counted: it is a comment now")
+				*line = "# never counted: " + *line
 			}
 		}
 		if !again {
@@ -154,23 +224,75 @@ func (c *converter) finish() Result {
 // same leaves out a rule that never counted because of another one for the very
 // same target: in Hiss that is a mistake.
 func (c *converter) same() {
-	best := map[string]*rule{}
+	sames := map[string][]*rule{}
 	for _, r := range c.rules {
-		if r.key == "" {
+		if r.key != "" {
+			sames[r.key] = append(sames[r.key], r)
+		}
+	}
+	for _, r := range c.rules {
+		list := sames[r.key]
+		if r.key == "" || len(list) < 2 {
 			continue
 		}
-		o := best[r.key]
-		if o == nil {
-			best[r.key] = r
-			continue
+		delete(sames, r.key)
+		best := c.best(list)
+		if strings.HasPrefix(best.do, " -> redirect(") {
+			// It goes by the name asked for alone: for an alias the others count.
+			var redirects, others []*rule
+			for _, x := range list {
+				if strings.HasPrefix(x.do, " -> redirect(") {
+					redirects = append(redirects, x)
+				} else {
+					others = append(others, x)
+				}
+			}
+			c.only(redirects)
+			list = others
 		}
-		if o.do == r.do {
-			continue
+		if len(list) > 0 {
+			c.only(list)
 		}
-		if r.rank < o.rank {
-			best[r.key], o, r = r, r, o
+	}
+}
+
+// best is the rule of those for the same target that counts.
+func (c *converter) best(list []*rule) *rule {
+	var best, step *rule
+	for _, x := range list {
+		if x.step {
+			step = x
 		}
-		c.never(r, fmt.Sprintf("line %d says something else about the same and comes first", o.line))
+	}
+	for _, x := range list {
+		if (!x.step || x == step) && (best == nil || x.rank < best.rank) {
+			best = x
+		}
+	}
+	return best
+}
+
+// only leaves the one that counts.
+func (c *converter) only(list []*rule) {
+	best := c.best(list)
+	if best.rank == first && !best.dns && slices.ContainsFunc(list, func(x *rule) bool { return x.dns }) {
+		do := " -> drop(dns: true)"
+		if s, ok := strings.CutSuffix(best.do, ")"); ok {
+			do = s + ", dns: true)"
+		}
+		line := &best.new[len(best.new)-1]
+		*line = strings.TrimSuffix(*line, best.do) + do
+		best.do, best.dns = do, true
+	}
+	for _, x := range list {
+		switch {
+		case x.do == best.do:
+		case x.dns:
+			c.note(x.line, "line %d blocks the same, and refuses lookups too now", best.line)
+			x.new, x.comment, x.key = nil, "# is above: "+x.old, ""
+		default:
+			c.never(x, fmt.Sprintf("line %d says something else about the same and counts before it", best.line))
+		}
 	}
 }
 
@@ -178,6 +300,14 @@ func (c *converter) same() {
 func (c *converter) never(r *rule, why string) {
 	c.note(r.line, "%s, so this one never counted: it is a comment now", why)
 	r.new, r.comment, r.key = nil, "# never counted: "+strings.ReplaceAll(r.old, "\n", "\n#   "), ""
+}
+
+// each cuts lines that have line ends in them.
+func each(lines []string) []string {
+	if !slices.ContainsFunc(lines, func(s string) bool { return strings.Contains(s, "\n") }) {
+		return lines
+	}
+	return strings.Split(strings.Join(lines, "\n"), "\n")
 }
 
 // text writes a text in quotation marks.
@@ -232,6 +362,10 @@ func long(d time.Duration) string {
 // site writes one pattern for names.
 func site(p match.Pattern) (string, error) {
 	s := p.Value
+	_, err := netip.ParseAddrPort(s)
+	if _, err2 := netip.ParseAddr(s); err == nil || err2 == nil {
+		return "", fmt.Errorf("%s was taken for a name, which no site has: write the address alone", s)
+	}
 	switch p.Kind {
 	case match.Suffix:
 	case match.Subdomains:
@@ -284,6 +418,32 @@ func expr(x *match.Expr, in bool, f func(p match.Pattern) (string, error)) (stri
 		s = "(" + s + ")"
 	}
 	return s, nil
+}
+
+// names writes an expression for the names of a connection. Version 1 asks it
+// only of a connection that has one, also if it is not:a.example.
+func names(x *match.Expr) (string, error) {
+	s, err := expr(x, false, site)
+	if err != nil || !nameless(x) {
+		return s, err
+	}
+	if x.Op == "or" {
+		s = "(" + s + ")"
+	}
+	return "** and " + s, nil
+}
+
+// nameless: it holds if none of its sites fits.
+func nameless(x *match.Expr) bool {
+	switch x.Op {
+	case "atom":
+		return false
+	case "not":
+		return !nameless(x.Kids[0])
+	case "and":
+		return !slices.ContainsFunc(x.Kids, func(k *match.Expr) bool { return !nameless(k) })
+	}
+	return slices.ContainsFunc(x.Kids, nameless)
 }
 
 func plainNames(list []string) bool {

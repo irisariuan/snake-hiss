@@ -39,6 +39,7 @@ func lasting(more ...Param) []Param {
 // Connections are the rules of a policy.
 var Connections = &Place{
 	Name: "connections", Default: "route",
+	Names: []string{"route", "redirect"},
 	Triggers: []Trigger{
 		{Name: "connect", Doc: "an app connects", Of: Target},
 		{Name: "lookup", Doc: "an app looks the name up", Of: Site, Actions: []string{"route", "drop", "set"}, Lasting: []string{"route", "drop"}},
@@ -48,7 +49,7 @@ var Connections = &Place{
 	Facts: append([]Fact{{Name: "extension", Doc: "what an extension answers", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}}}, connectionFacts...),
 	Actions: []Action{
 		{Name: "drop", Doc: "blocks it", Rank: 1, Params: lasting(Param{Name: "reply", Doc: "what the app sees: refuse, or pretend that nothing answers", Kind: Word, Named: true, Words: []string{"refuse", "pretend"}}, Param{Name: "dns", Doc: "lookups of the name are blocked too", Kind: Bool, Named: true})},
-		{Name: "redirect", Doc: "connects to another site or address instead", Rank: 2, Params: []Param{{Name: "to", Doc: "the site or address", Kind: Target, Must: true}}},
+		{Name: "redirect", Doc: "connects to another site or address instead", Rank: 2, Asked: true, Params: []Param{{Name: "to", Doc: "the site or address", Kind: Target, Must: true}}},
 		{Name: "route", Doc: "sends it through this policy", Rank: 3, Params: lasting(Param{Name: "reverse_dns", Doc: "an address counts by its own name too", Kind: Bool, Named: true})},
 		set,
 	},

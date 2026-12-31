@@ -14,6 +14,7 @@ import (
 	hiss "github.com/irisariuan/snake-hiss"
 	"github.com/irisariuan/snake-hiss/content"
 	"github.com/irisariuan/snake-hiss/match"
+	"github.com/irisariuan/snake-hiss/ruleset"
 	"github.com/irisariuan/snake-hiss/sitelist"
 )
 
@@ -92,6 +93,28 @@ var golden = []struct {
 	{in: "app[tag=port]:/bin/a\napp[tag=2 b]:/bin/b\napp[tag=2 b]:x.example", want: "const app_port = app('/bin/a')\nconst app_2_b = app('/bin/b')\napp('/bin/a')\napp('/bin/b')\n$app_2_b and x.example"},
 	{in: "app:(name:curl):drop:or:(a.example,b.example)\napp:(pid:12):1.2.3.0/24\napp[tag=zz]:a.example", want: "app('curl') and (a.example|b.example) -> drop\napp(pid: 12) and 1.2.3.0/24\n# not converted: app[tag=zz]:a.example", lost: 1},
 
+	// Of two for the same the stronger one stays, whatever the order.
+	{in: "a.example\na.example\ndrop:a.example", want: "# never counted: a.example\n# never counted: a.example\na.example -> drop"},
+	{in: "session[ttl=10m]:a.example\ndrop:a.example", want: "# never counted: session[ttl=10m]:a.example\na.example -> drop"},
+	{in: "route[ttl=10m]:a.example\nredirect:a.example;to:b.example", want: "a.example -> route(for: 10m)\na.example -> redirect(b.example)"},
+	{in: "route[ttl=1h]:a.example\nroute[ttl=10m]:a.example", want: "# never counted: route[ttl=1h]:a.example\na.example -> route(for: 10m)"},
+	{in: "app:(name:curl):a.example\napp:(name:curl):drop:a.example", want: "# never counted: app:(name:curl):a.example\napp('curl') and a.example -> drop"},
+	{in: "drop:a.example\ndrop[blockDNS=true]:a.example", want: "a.example -> drop(dns: true)\na.example -> drop(dns: true)"},
+	{in: "drop[type=pretend]:a.example\ndrop[blockDNS=true]:a.example", want: "a.example -> drop(reply: pretend, dns: true)\n# is above: drop[blockDNS=true]:a.example"},
+	{mitm: true, in: "fake:a.example/x;body:hi\nrewrite:a.example/x;to:/y\ndrop:a.example/x", want: "# never counted: fake:a.example/x;body:hi\n# never counted: rewrite:a.example/x;to:/y\na.example/x -> drop"},
+	{mitm: true, in: "rewrite:a.example/x;to:/y\nfake:a.example/x;body:hi", want: "# never counted: rewrite:a.example/x;to:/y\na.example/x -> fake('hi')"},
+	// A part that never fits takes nothing else with it.
+	{in: "if:a.example;then:drop:and:(=x.a.example,=y.a.example);else:drop:b.example", want: "if connected(a.example) {\n  # never counted: =x.a.example and =y.a.example -> drop\n} else {\n  b.example -> drop\n}"},
+	{in: "if:a.example;then:drop[ttl=-1]:b.example", want: "# not converted: if:a.example;then:drop[ttl=-1]:b.example", lost: 1},
+	{in: "redirect:203.0.113.9;to:b.example", want: "203.0.113.9 -> redirect(b.example)"},
+	{in: "app:(name:curl):session[ttl=5m]:a.example\napp:(name:curl):drop[ttl=5m]:a.example\napp:(name:curl):drop:asn:13335", want: "app('curl') and a.example -> route(for: 5m)\n# not converted: app:(name:curl):drop[ttl=5m]:a.example\n# not converted: app:(name:curl):drop:asn:13335", lost: 2},
+	// Apps and sites: those sites from those apps.
+	{in: "app:curl\n# sites\nvideo.example\ndrop:ads.example\n!no.example", want: "# app:curl: see the if below\nif app('curl') {\n# sites\nvideo.example\nads.example -> drop\n!no.example\n}"},
+	{in: "app:curl\napp:wget\n!app:nc\nvideo.example", want: "const apps = app('curl') or app('wget')\n# app:curl: see the if below\n# app:wget: see the if below\n!app('nc')\nif $apps {\nvideo.example\n}"},
+	{in: "app:curl\ndrop:ads.example", want: "app('curl')\nif app('curl') {\nads.example -> drop\n}"},
+	{in: "@name My list\n# x\nevil.example", want: "# @name My list\n# x\nevil.example"},
+	{in: "route:not:a.example\n10.0.0.1:443", want: "** and not a.example -> route\n# not converted: 10.0.0.1:443", lost: 1},
+
 	{mitm: true, in: "*  # all\n!bank.example\ndrop:*/ads", want: "* # all\n!bank.example\n*/ads -> drop"},
 	{mitm: true, in: "drop:*/x", want: "# not converted: drop:*/x", lost: 1},
 	{mitm: true, in: "**\na.example\nrecord:*;text:x", want: "**\na.example\n** and anywhere contains 'x' -> record"},
@@ -108,7 +131,7 @@ var golden = []struct {
 	{mitm: true, in: "header[in=download]:a.example;add:\"X: Test\"\nextension[onfail=block;in=upload]:a.example;run:clean", want: "a.example -> add_header('X', 'Test', in: response)\na.example -> run('clean', on_fail: drop, in: request)"},
 	{mitm: true, in: "rewrite:a.example/v1/*;to:\"https://o.example/v2/*\"\ndrop:a.example/x%25y%20z", want: "a.example/v1/* -> rewrite('https://o.example/v2/*')\n# not converted: drop:a.example/x%25y%20z", lost: 1},
 	{mitm: true, in: "drop[app=curl;app=\"name:x\"]:a.example;text:\"secret\"   # why", want: "a.example and (app('curl') or app('x')) and anywhere contains 'secret' -> drop # why"},
-	{mitm: true, in: "drop[param=id]:a.example", want: "a.example and param('id') matches '*' -> drop"},
+	{mitm: true, in: "drop[param=id]:a.example", want: "a.example and param('id') -> drop"},
 }
 
 func TestForms(t *testing.T) {
@@ -133,109 +156,233 @@ func TestForms(t *testing.T) {
 	}
 }
 
-var spaces = regexp.MustCompile(` +`)
+var spaces = regexp.MustCompile(`(?m)^ +| +`)
 
-func loose(s string) string { return strings.TrimSpace(spaces.ReplaceAllString(s, " ")) }
+func loose(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll("\n"+spaces.ReplaceAllString(s, " "), "\n ", "\n"))
+}
 
 func pick(r *rand.Rand, list ...string) string { return list[r.IntN(len(list))] }
 
 func says(d hiss.Decision) string {
 	switch {
 	case d.Left != nil:
-		return "out"
+		return "none"
 	case d.One != nil && len(d.One.Do) > 0:
 		return d.One.Do[0].Name
 	}
 	return "none"
 }
 
-// Lists of any rules decide the same after the conversion.
-func TestPolicyDecides(t *testing.T) {
-	r := rand.New(rand.NewPCG(1, 2))
-	name := func() string {
-		return pick(r, "", "", "a.", "b.", "a.b.", "ads-1.") + pick(r, "x.example", "y.example", "com", "ads.example", "z.test")
+// version1 decides as snake-core does (shared/decide) for a policy with apps,
+// rules and rules for one app.
+type version1 struct {
+	apps, noApps []string
+	rules        *ruleset.Rules
+	own          map[string]*ruleset.Rules
+	base         bool
+}
+
+func compile1(lines []string) version1 {
+	v := version1{own: map[string]*ruleset.Rules{}}
+	split := func(prefix string, list []string) *ruleset.Rules {
+		var names, nets []string
+		for _, s := range list {
+			if a, ok := strings.CutPrefix(s, "cidr:"); ok {
+				nets = append(nets, a)
+			} else {
+				names = append(names, s)
+			}
+		}
+		return ruleset.Compile(prefix, names, nil, nets, nil)
 	}
-	var form func(depth int) string
-	form = func(depth int) string {
+	var plain []string
+	own := map[string][]string{}
+	for _, s := range lines {
+		if a, ok := strings.CutPrefix(s, "!app:"); ok {
+			v.noApps = append(v.noApps, a)
+		} else if a, ok := strings.CutPrefix(s, "app:(name:"); ok {
+			a, s, _ = strings.Cut(a, "):")
+			own[a] = append(own[a], s)
+		} else if a, ok := strings.CutPrefix(s, "app:"); ok {
+			v.apps = append(v.apps, a)
+		} else {
+			plain = append(plain, s)
+		}
+	}
+	v.rules = split("", plain)
+	for a, list := range own {
+		v.own[a] = split(a+": ", list)
+	}
+	v.base = len(v.apps) > 0 || v.rules.Acts() || len(own) == 0
+	return v
+}
+
+func (v *version1) decide(app string, f ruleset.Flow) string {
+	if slices.Contains(v.noApps, app) {
+		return "none"
+	}
+	var list []*ruleset.Rules
+	plain := v.base && (len(v.apps) == 0 || slices.Contains(v.apps, app))
+	if plain {
+		list = append(list, v.rules)
+	}
+	if o := v.own[app]; o != nil {
+		list = append(list, o)
+	}
+	if !v.base && len(v.apps) == 0 && len(list) > 0 && v.rules.Excludes() {
+		list = append(list, v.rules)
+	}
+	f.Sessions = ruleset.NewSessions()
+	switch a := ruleset.Match(1, list, f); {
+	case a.What == ruleset.Drop:
+		return "drop"
+	case a.What == ruleset.Leave:
+		return "none"
+	case a.What == ruleset.None && plain && len(v.apps) > 0 && !v.rules.Routes():
+		return "route"
+	case a.What == ruleset.None:
+		return "none"
+	case a.To != "":
+		return "redirect"
+	}
+	return "route"
+}
+
+func anyName(r *rand.Rand) string {
+	return pick(r, "", "", "a.", "b.", "a.b.", "ads-1.") + pick(r, "x.example", "y.example", "com", "ads.example", "z.test")
+}
+
+func anyPolicy(r *rand.Rand) (lines []string) {
+	form := func() string {
 		switch r.IntN(12) {
 		case 0:
-			return "=" + name()
+			return "=" + anyName(r)
 		case 1:
-			return pick(r, "*.", "**.", ".") + name()
+			return pick(r, "*.", "**.", ".") + anyName(r)
 		case 2:
 			return "~" + pick(r, "ads", "x", "b.y")
 		case 3:
-			return pick(r, "a?s-*.example", "**x**", "*", "**", "*.*", "ads-?."+name())
+			return pick(r, "a?s-*.example", "**x**", "*", "**", "*.*", "ads-?."+anyName(r))
 		case 4:
 			return pick(r, `re:^a\.`, `/s\.example$/`, "re:x|y")
 		case 5:
 			return "(" + pick(r, "a", "b.a", "x") + "|" + pick(r, "b", "ads", "y") + ")." + pick(r, "example", "x.example", "com")
 		case 6:
-			return "(" + name() + "|~ads)"
+			return "(" + anyName(r) + "|~ads)"
 		}
-		return name()
+		return anyName(r)
 	}
 	expr := func() string {
-		s := form(0)
+		s := form()
 		if r.IntN(3) > 0 {
 			return s
 		}
-		return pick(r, "or", "and") + ":(" + s + "," + pick(r, "", "not:") + form(0) + ")"
+		return pick(r, "or", "and") + ":(" + s + "," + pick(r, "", "not:") + form() + ")"
 	}
-	compared, routed := 0, 0
-	for range 3000 {
-		var lines []string
-		for range 1 + r.IntN(4) {
-			switch r.IntN(6) {
-			case 0:
-				lines = append(lines, "!"+form(0))
-			case 1, 2:
-				lines = append(lines, "drop"+pick(r, "", "[type=pretend]", "[blockDNS=true]")+":"+expr())
-			case 3:
-				lines = append(lines, "redirect:"+pick(r, "", "=")+name()+";to:other.example")
-			default:
-				lines = append(lines, form(0))
+	for range 1 + r.IntN(5) {
+		s := ""
+		switch r.IntN(9) {
+		case 0:
+			s = "!" + form()
+		case 1, 2:
+			s = "drop" + pick(r, "", "[type=pretend]", "[blockDNS=true]") + ":" + expr()
+		case 3:
+			s = "redirect:" + pick(r, "", "=") + anyName(r) + ";to:other.example"
+		case 4:
+			s = pick(r, "cidr:192.0.2.0/24", "!cidr:192.0.2.1/32", "drop:cidr:192.0.2.0/25", "cidr:192.0.2.1/32")
+		case 5:
+			s = pick(r, "session", "route", "drop") + "[ttl=10m]:" + form()
+		default:
+			s = form()
+		}
+		switch r.IntN(12) {
+		case 0:
+			s = "app:" + pick(r, "curl", "wget")
+		case 1:
+			if !strings.Contains(s, "ttl=10m]:") {
+				s = "app:(name:" + pick(r, "curl", "wget") + "):" + s
+			}
+		case 2:
+			s = "!app:" + pick(r, "curl", "nc")
+		case 3:
+			if len(lines) > 0 && !strings.Contains(lines[0], "app:") { // the same site once more
+				s = pick(r, "", "drop:", "session[ttl=10m]:", "route[ttl=5m]:") + strings.TrimPrefix(lines[0], "drop:")
 			}
 		}
-		old, errs := match.Compile(lines)
-		if len(errs) > 0 {
+		lines = append(lines, s)
+	}
+	return lines
+}
+
+func valid(lines []string) bool {
+	for _, s := range lines {
+		if _, a, ok := strings.Cut(s, "):"); ok && strings.HasPrefix(s, "app:(") {
+			s = a
+		}
+		if strings.HasPrefix(s, "app:") || strings.HasPrefix(s, "!app:") || strings.HasPrefix(s, "cidr:") || strings.HasPrefix(s, "!cidr:") {
 			continue
 		}
-		got := Policy(lines, Options{})
+		if _, errs := match.Compile([]string{s}); len(errs) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Lists of any rules decide the same after the conversion.
+func TestPolicyDecides(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	compared, some := 0, 0
+	for range 6000 {
+		lines := anyPolicy(r)
+		if !valid(lines) {
+			continue
+		}
+		old, got := compile1(lines), Policy(lines, Options{})
 		if slices.ContainsFunc(got.Notes, func(n Note) bool { return n.Lost }) {
 			t.Fatalf("%q: %+v", lines, got.Notes)
 		}
-		set, errs2 := hiss.Compile(got.Text, hiss.Connections)
-		if len(errs2) > 0 {
-			t.Fatalf("%q: %v", lines, errs2)
+		if slices.ContainsFunc(got.Notes, func(n Note) bool { return strings.Contains(n.Text, "for one lookup the last one counted") }) {
+			continue // that is what the note is for
 		}
-		for range 12 {
-			n := name()
-			want := "none"
-			if m := old.MatchAny(n); m.Excluded != "" {
-				want = "out"
-			} else if m.Drop {
-				want = "drop"
-			} else if _, ok := old.Redirect(n, netip.Addr{}); ok {
-				want = "redirect"
-			} else if m.Matched {
-				want = "route"
+		not := slices.ContainsFunc(got.Notes, func(n Note) bool { return strings.Contains(n.Text, "an alias of it") })
+		set, errs := hiss.Compile(got.Text, hiss.Connections)
+		if len(errs) > 0 {
+			t.Fatalf("%q: %v", lines, errs)
+		}
+		for range 10 {
+			app := pick(r, "curl", "wget", "nc", "other")
+			f := ruleset.Flow{Device: "d"}
+			if r.IntN(5) > 0 {
+				f.Names = append(f.Names, anyName(r))
+				if r.IntN(3) == 0 && !not {
+					f.Names = append(f.Names, anyName(r))
+				}
 			}
-			if says := says(set.Decide(&hiss.Case{Names: []string{n}})); says != want {
-				t.Fatalf("%s: %s, version 1 says %s\n%s\n%s", n, says, want, strings.Join(lines, "\n"), got.Text)
+			if len(f.Names) == 0 || r.IntN(2) == 0 {
+				f.Dst = netip.MustParseAddr(pick(r, "192.0.2.1", "192.0.2.200", "198.51.100.1"))
+			}
+			want := old.decide(app, f)
+			d := set.Decide(&hiss.Case{Names: f.Names, Addr: f.Dst, Ask: func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+				return hiss.Yes(in["name"].Value().Text == app), true
+			}})
+			if says := says(d); says != want {
+				t.Fatalf("%s %v %v: %s, version 1 says %s\n%s\n---\n%s", app, f.Names, f.Dst, says, want, strings.Join(lines, "\n"), got.Text)
 			}
 			compared++
 			if want != "none" {
-				routed++
+				some++
 			}
 		}
 	}
-	if compared < 20000 || routed < 5000 {
-		t.Error("too few were compared:", compared, routed)
+	if compared < 20000 || some < 5000 {
+		t.Error("too few were compared:", compared, some)
 	}
 }
 
-// The same for the MITM tab: which lines do something with a request.
+// The same for the MITM tab: which lines do something with a request, for a
+// policy with any rules.
 func TestInterceptionDecides(t *testing.T) {
 	r := rand.New(rand.NewPCG(3, 4))
 	site := func() string {
@@ -245,8 +392,8 @@ func TestInterceptionDecides(t *testing.T) {
 		return pick(r, "", "", "/ads", "/ads/*", "/a*", "/*/x", "/**/x", "/ads/", "/a%20b", "/*")
 	}
 	facts := []string{"request_url", "request_headers", "request_body", "response_headers", "response_body", "messages_sent", "messages_received"}
-	hits := 0
-	for range 4000 {
+	hits, only := 0, 0
+	for range 5000 {
 		var lines []string
 		for range 1 + r.IntN(3) {
 			var o []string
@@ -255,8 +402,11 @@ func TestInterceptionDecides(t *testing.T) {
 					o = append(o, s)
 				}
 			}
-			text := ""
-			if r.IntN(2) == 0 {
+			text, verb := "", pick(r, "record", "record", "drop", "fake", "rewrite")
+			switch {
+			case verb == "rewrite":
+				text = ";to:/new"
+			case r.IntN(2) == 0:
 				text = ";text:" + pick(r, "secret", "Key", `"a b"`)
 				if r.IntN(3) == 0 {
 					o = append(o, "part="+pick(r, "url", "headers", "body", "message"))
@@ -268,14 +418,21 @@ func TestInterceptionDecides(t *testing.T) {
 					o = append(o, "regex=true")
 				}
 			}
+			if verb == "fake" {
+				text += ";body:hi"
+			}
 			opts := ""
 			if len(o) > 0 {
 				opts = "[" + strings.Join(o, ";") + "]"
 			}
-			lines = append(lines, "record"+opts+":"+site()+path()+text)
+			s := opts + ":" + site() + path()
+			lines = append(lines, verb+s+text)
+			if r.IntN(6) == 0 {
+				lines = append(lines, "drop"+s)
+			}
 		}
 		if r.IntN(2) == 0 {
-			lines = append(lines, pick(r, "a.example", "!b.example", "**"))
+			lines = append(lines, pick(r, "a.example", "!b.example", "**", "*", "*"))
 		}
 		var read []sitelist.Line
 		for _, s := range lines {
@@ -283,26 +440,47 @@ func TestInterceptionDecides(t *testing.T) {
 				read = append(read, l)
 			}
 		}
-		if len(read) < len(lines) {
+		policy := anyPolicy(r)
+		if r.IntN(2) == 0 {
+			policy = []string{pick(r, "a.example", "~a", "b.example"), pick(r, "", "!", "drop:") + pick(r, "x.a.example", "a.example", "b.example")}
+		}
+		if len(read) < len(lines) || !valid(policy) {
 			continue
 		}
-		list := sitelist.Compile(nil, lines)
+		var sites []string // as config.NamedSites
+		for _, s := range policy {
+			if _, a, ok := strings.Cut(s, "):"); ok && strings.HasPrefix(s, "app:(") {
+				s = a
+			} else if strings.HasPrefix(s, "app:") || strings.HasPrefix(s, "!app:") {
+				continue
+			}
+			sites = append(sites, s)
+		}
+		list := sitelist.CompileFor(lines, sites)
 		got := Interception(lines, Options{})
-		lost := map[int]bool{}
 		for _, n := range got.Notes {
-			if n.Lost {
-				lost[n.Line] = true
-				if l := lines[n.Line-1]; !strings.Contains(n.Text, "no line opens one") {
-					t.Fatalf("%q: %s", l, n.Text)
-				}
+			if n.Lost && !strings.Contains(n.Text, "no line opens one") {
+				t.Fatalf("%q: %s", lines[n.Line-1], n.Text)
 			}
 		}
 		set, errs := hiss.Compile(got.Text, hiss.Interception)
 		if len(errs) > 0 {
 			t.Fatalf("%q: %v\n%s", lines, errs, got.Text)
 		}
+		if slices.Contains(sites, "**") || slices.Contains(sites, "*.*") {
+			continue // the note tells of it
+		}
+		taken := Policy(policy, Options{})
+		if len(taken.Notes) > 0 {
+			continue // what is blocked as a whole is no longer named
+		}
+		conns, errs := hiss.Compile(taken.Text, hiss.Connections)
+		if len(errs) > 0 {
+			t.Fatal(policy, errs)
+		}
+		set.Also = []*hiss.Set{conns}
 		for range 6 {
-			host := pick(r, "a.example", "b.example", "x.a.example", "c.test")
+			host := pick(r, "a.example", "b.example", "x.a.example", "c.test", anyName(r))
 			q := content.Request{Host: host, Path: pick(r, "/", "/ads", "/ads/1", "/abc", "/z/x", "/z/y/x", "/a b"), Method: pick(r, "GET", "POST"), Status: []int{200, 404, 500, 101}[r.IntN(4)], Header: http.Header{}, Answer: http.Header{}}
 			known := map[string]hiss.Value{"method": {Kind: hiss.Word, Text: q.Method}, "status": {Kind: hiss.Number, Num: float64(q.Status)}}
 			if r.IntN(2) == 0 {
@@ -318,21 +496,27 @@ func TestInterceptionDecides(t *testing.T) {
 				known["X-B"] = hiss.Value{Kind: hiss.Text, Text: "two"}
 			}
 			texts := map[string]string{}
+			var all []string
 			for _, f := range facts {
 				texts[f] = pick(r, "", "nothing", "a SECRET", "key", "a b")
 				known[f] = hiss.Value{Kind: hiss.Text, Text: texts[f]}
+				all = append(all, texts[f])
 			}
-			all := strings.Join([]string{texts[facts[0]], texts[facts[1]], texts[facts[2]], texts[facts[3]], texts[facts[4]], texts[facts[5]], texts[facts[6]]}, "\n")
-			known["anywhere"] = hiss.Value{Kind: hiss.Text, Text: all}
+			known["anywhere"] = hiss.Value{Kind: hiss.Text, Text: strings.Join(all, "\n")}
 			known["messages"] = hiss.Value{Kind: hiss.Text, Text: texts["messages_sent"] + "\n" + texts["messages_received"]}
-			want := 0
-			if list.Covers(host) {
-				for _, l := range read {
-					if l.Action != nil && slices.ContainsFunc(l.Action.Rules, func(x *content.Rule) bool {
-						return x.Applies(q) && (x.Where == content.Whole || x.Pattern == "^https?://" || finds(t, x, texts[spots[[2]string{x.Direction, x.Where}]]))
-					}) {
-						want++
-					}
+			opens, records, want := list.Covers(host), 0, "none"
+			rank := map[string]int{"none": 9, "drop": 1, "fake": 2, "rewrite": 3}
+			for i, l := range read {
+				if !opens || l.Action == nil || !slices.ContainsFunc(l.Action.Rules, func(x *content.Rule) bool {
+					return x.Applies(q) && (x.Where == content.Whole || x.Into != nil || x.Fake != nil && x.Fake.Always || x.Pattern == "^https?://" || finds(t, x, texts[spots[[2]string{x.Direction, x.Where}]]))
+				}) {
+					continue
+				}
+				verb := lines[i][:strings.IndexAny(lines[i], "[:")]
+				if verb == "record" {
+					records++
+				} else if rank[verb] < rank[want] {
+					want = verb
 				}
 			}
 			d := set.Decide(&hiss.Case{Names: []string{host}, Path: q.Path, Ask: func(f string, in map[string]*hiss.Node) (hiss.Value, bool) {
@@ -342,21 +526,25 @@ func TestInterceptionDecides(t *testing.T) {
 				return known[f], true
 			}})
 			n := 0
-			if d.Left == nil {
-				for _, x := range d.All {
-					if slices.ContainsFunc(x.Do, func(d *hiss.Do) bool { return d.Name == "record" }) {
-						n++
-					}
+			for _, x := range d.All {
+				if slices.ContainsFunc(x.Do, func(d *hiss.Do) bool { return d.Name == "record" }) {
+					n++
 				}
 			}
-			if n != want {
-				t.Fatalf("%+v %v: %d, version 1 says %d\n%s\n%s", q, texts, n, want, strings.Join(lines, "\n"), got.Text)
+			does := says(d)
+			if opened := d.Left == nil && (d.One != nil || len(d.All) > 0); opened && !opens {
+				t.Fatalf("%s is opened, and was not\n%s\n---\n%s\n---\n%s", host, strings.Join(lines, "\n"), got.Text, strings.Join(policy, "\n"))
 			}
-			hits += want
+			if n != records || does != want {
+				t.Fatalf("%+v %v: %d %s, version 1 says %d %s\n%s\n---\n%s\n---\n%s", q, texts, n, does, records, want, strings.Join(lines, "\n"), got.Text, strings.Join(policy, "\n"))
+			}
+			if hits += records; want != "none" {
+				only++
+			}
 		}
 	}
-	if hits < 1000 {
-		t.Error("too few hits:", hits)
+	if hits < 1000 || only < 1000 {
+		t.Error("too few hits:", hits, only)
 	}
 }
 

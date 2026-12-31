@@ -69,11 +69,7 @@ func TestSameAsVersion1(t *testing.T) {
 				} else if r.Matched {
 					want = "route"
 				}
-				names := all
-				if strings.HasPrefix(p[0], "redirect") {
-					names = all[:1] // a redirect goes by the name asked for alone
-				}
-				if got := says(s.Decide(&Case{Names: names})); got != want {
+				if got := says(s.Decide(&Case{Names: all})); got != want {
 					t.Errorf("%q for %v: %s, version 1 says %s", p[1], all, got, want)
 				}
 			}
@@ -329,7 +325,7 @@ func TestStars(t *testing.T) {
 	policy := must(t, "video.example\n!bank.video.example\n~cdn and not ok.example -> drop\n**.net -> drop\n** -> route", Connections)
 	mitm := must(t, "const mine = *\nfn only(s: site) = $s\nshop.example\nonly(*) -> record\n$mine and method == POST -> drop\n*/ads -> fake(\"\")\n!safe.shop.example", Interception)
 	mitm.Also = []*Set{policy}
-	for name, want := range map[string]int{"a.video.example": 1, "shop.example": 2, "my-cdn.org": 1, "a.net": 1, "other.example": 0, "ok.example": 0, "safe.shop.example": 0} {
+	for name, want := range map[string]int{"a.video.example": 1, "shop.example": 2, "my-cdn.org": 0, "a.net": 0, "other.example": 0, "ok.example": 0, "safe.shop.example": 0} {
 		if d := mitm.Decide(&Case{Names: []string{name}, Path: "/"}); len(d.All) != want {
 			t.Errorf("%s: %d rules, not %d", name, len(d.All), want)
 		}
@@ -563,4 +559,17 @@ func TestListOfHeaders(t *testing.T) {
 		}
 	}
 	must(t, `a.example -> replace("a", "b", in: response_headers)`, Interception)
+}
+
+// * is what version 1 makes of it in a MITM tab: what the policy takes.
+func TestNamed(t *testing.T) {
+	rules := "a.example\nb.example -> drop\napp('curl') and c.example -> drop\napp('curl') and d.example\ne.example -> redirect(x.example)\n!no.a.example\n!(app('curl') and app.a.example)\n!app('wget')\nif connected(f.example) {\n  g.example\n}\n!(app('x') or h.a.example)"
+	mitm := must(t, "*\nm.example/x -> drop", Interception)
+	mitm.Also = []*Set{must(t, rules, Connections)}
+	for name, want := range map[string]bool{"a.example": true, "www.a.example": true, "b.example": false, "c.example": false, "d.example": true, "e.example": true, "x.example": false,
+		"no.a.example": false, "app.a.example": false, "h.a.example": false, "f.example": false, "g.example": true, "m.example": true} {
+		if got := len(mitm.Decide(&Case{Names: []string{name}, Path: "/"}).All) > 0; got != want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
 }
