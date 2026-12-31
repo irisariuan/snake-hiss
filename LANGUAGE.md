@@ -343,7 +343,8 @@ shop.example and response_header("Content-Type") matches "text/html*"
   is for the sites that others open. A line with `!` and a path, or one that asks for
   the request, leaves the site open and those requests alone.
 - `!` and an app that is not known (an iPhone cannot tell it) leave the site closed.
-  A `drop` that asks for something not known does drop.
+  With a path the site is open, and for those requests only what blocks counts.
+  A `drop`, or a `run` with `on_fail: drop`, that asks for something not known counts.
 - A rule is asked about the request as the app sent it, whatever other rules make of
   it. If that decides already, it is done then, else with the answer:
   `method == GET or status == 404 -> drop`.
@@ -354,10 +355,13 @@ shop.example and response_header("Content-Type") matches "text/html*"
   end, so `not` does not go with it. `request_url`, `request_headers` and
   `response_headers` are known at once and go with everything.
 - `drop` and `record` for the same request are both done, whatever comes first. A
-  `set` is done once for each request, before the `drop`.
+  `set` is done once for each request and each message, before the `drop`.
 - What `$path` and the like put in is written with `%22` for a quotation mark, and
-  alike for `<`, `>` and spaces, so that a link cannot add tags of its own.
-- If a line with `!` has a mistake, no site is opened at all.
+  alike for `<`, `>` and spaces, so that a link cannot add tags of its own. So is
+  what `set($v, param("id"))` keeps. If an address, a path or a header made like
+  this is not allowed, the action is left out: `rewrite("/n$path")` for `/../x`.
+- If a line with `!` has a mistake, or stands in an `if` and it is not certain where
+  a block ends, no site is opened at all.
 
 ## Mistakes and limits
 

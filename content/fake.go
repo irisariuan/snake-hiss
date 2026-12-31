@@ -252,23 +252,27 @@ func vars(method, host string, u *url.URL, markup bool) *strings.Replacer {
 	return strings.NewReplacer("{url}", p["url"], "{host}", p["host"], "{path}", p["path"], "{query}", p["query"], "{method}", p["method"])
 }
 
+// Safe writes a text of a request so that it is safe in what is made of it, see
+// vars.
+func Safe(s string, markup bool) string {
+	var b strings.Builder
+	for i := range len(s) {
+		switch c := s[i]; {
+		case c == '&' && markup:
+			b.WriteString("&amp;")
+		case c <= ' ' || c >= 0x7f || strings.IndexByte("\"'<>\\`{}", c) >= 0:
+			fmt.Fprintf(&b, "%%%02X", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
 // Parts are url, host, path, query and method of a request, written so that
 // they are safe in what is made of them, see vars.
 func Parts(method, host string, u *url.URL, markup bool) map[string]string {
-	safe := func(s string) string {
-		var b strings.Builder
-		for i := range len(s) {
-			switch c := s[i]; {
-			case c == '&' && markup:
-				b.WriteString("&amp;")
-			case c <= ' ' || c >= 0x7f || strings.IndexByte("\"'<>\\`{}", c) >= 0:
-				fmt.Fprintf(&b, "%%%02X", c)
-			default:
-				b.WriteByte(c)
-			}
-		}
-		return b.String()
-	}
+	safe := func(s string) string { return Safe(s, markup) }
 	path := u.EscapedPath()
 	if path == "" {
 		path = "/"

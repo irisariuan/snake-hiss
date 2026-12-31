@@ -724,7 +724,7 @@ func (p *program) do(a *asked, steps []hiss.Step) {
 	var set []varSet
 	for _, st := range steps {
 		if st.Do.Name == "set" {
-			if x, ok := newVar(p.set, st.Do, &a.c, nil); ok {
+			if x, ok := newVar(p.set, st.Do, func(n *hiss.Node) (hiss.Value, bool) { return p.set.Eval(n, &a.c) }); ok {
 				set = append(set, x)
 			}
 		}
@@ -734,23 +734,22 @@ func (p *program) do(a *asked, steps []hiss.Step) {
 	}
 }
 
-// newVar is what set(...) says. text, if not nil, tells a text with $name in it.
-func newVar(rules *hiss.Set, do *hiss.Do, c *hiss.Case, text func(n *hiss.Node) (string, bool)) (x varSet, ok bool) {
+// newVar is what set(...) says. value works the new value out.
+func newVar(rules *hiss.Set, do *hiss.Do, value func(n *hiss.Node) (hiss.Value, bool)) (x varSet, ok bool) {
 	to := do.Arg("to")
 	x.name = do.Arg("var").Text
-	switch {
-	case turns(to):
+	if turns(to) {
 		// Worked out when it is set: two at once turn it twice.
 		x.v.Kind, x.turn = hiss.Bool, to
-	case to.Fills && text != nil:
-		s, ok := text(to)
-		if !ok {
+	} else {
+		if x.v, ok = value(to); !ok {
 			return x, false
 		}
-		x.v = hiss.Value{Kind: hiss.Text, Text: s}
-	default:
-		if x.v, ok = rules.Eval(to, c); !ok {
-			return x, false
+		if len(x.v.List) > 0 { // several headers with that name
+			x.v = x.v.List[0]
+		}
+		if x.v.Kind == "" { // there is none
+			x.v = hiss.Value{Kind: rules.Vars[x.name].Kind}
 		}
 	}
 	if n := do.Arg("for"); n != nil && n.Value().Num >= 0 {
@@ -778,9 +777,9 @@ func (v *Vars) Now() func(name string) (hiss.Value, bool) {
 	return func(name string) (hiss.Value, bool) { x, ok := now[name]; return x, ok }
 }
 
-// Do carries out a set(...). text tells what a text with $name in it is.
-func (v *Vars) Do(do *hiss.Do, c *hiss.Case, text func(n *hiss.Node) (string, bool)) {
-	if x, ok := newVar(v.set, do, c, text); ok {
+// Do carries out a set(...). value works the new value out.
+func (v *Vars) Do(do *hiss.Do, value func(n *hiss.Node) (hiss.Value, bool)) {
+	if x, ok := newVar(v.set, do, value); ok {
 		v.s.setVars(v.key, []varSet{x}, v.set)
 	}
 }

@@ -162,7 +162,8 @@ type Rule struct {
 type Set struct {
 	Rules []*Rule
 	Vars  map[string]Value
-	// Lost: a line with ! could not be read, so it is not known what is left out.
+	// Lost: a line with ! could not be read, or it is in an if and it is not
+	// certain where that ends. So it is not known what is left out.
 	Lost  bool
 	place *Place
 	index index
@@ -212,6 +213,7 @@ type checker struct {
 	made   map[made]*Node
 	lists  map[listed]Value
 	free   map[*Node]bool
+	outIf  bool                        // a line with ! is in an if
 	more   func(s *Set, r *Rule) error // Place.Check
 	late   bool                        // the arguments of an action: a text can wait for the request
 }
@@ -226,6 +228,7 @@ func Compile(src string, place *Place) (*Set, []error) {
 	if place.Check != nil {
 		c.more = place.Check()
 	}
+	broken := len(errs) > 0
 	// Names first: a rule can stand above what it uses.
 	c.names(stmts, true)
 	c.defined(stmts)
@@ -237,7 +240,7 @@ func Compile(src string, place *Place) (*Set, []error) {
 		}
 	}
 	c.set.outside = newIndex(c.set.leaving)
-	c.set.Lost = outs > len(c.set.leaving)
+	c.set.Lost = outs > len(c.set.leaving) || broken && c.outIf
 	return c.set, c.errs
 }
 
@@ -435,6 +438,7 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 				}
 				made = append(made, r)
 			}
+			c.outIf = c.outIf || st.out && cond != nil
 			for _, r := range made {
 				if x := c.tooEarly(r); x != nil {
 					c.fail(errAt(x.tok, "on %s nothing is known of %s yet: ask for it in a rule for connections", r.Trigger, x.Text))

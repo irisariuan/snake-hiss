@@ -46,6 +46,9 @@ type Request struct {
 	Method     string
 	// URL is the address that the app asked for. Only rules with Make need it.
 	URL *url.URL
+	// Done has what was done for the request, so that nothing is done twice at
+	// different places. nil: that is not kept. Only rules with Make need it.
+	Done *Done
 	// Query and Header are those that the app sent, whatever became of them.
 	Query  Query
 	Header http.Header
@@ -54,6 +57,39 @@ type Request struct {
 	Status int
 	// Answer is the headers that came with the Status.
 	Answer http.Header
+}
+
+// Done is what rules did for one request, by any key.
+type Done struct {
+	mu sync.Mutex
+	m  map[any]bool
+}
+
+// Add notes something, and says whether it is new.
+func (d *Done) Add(k any) bool {
+	if d == nil {
+		return true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.m[k] {
+		return false
+	}
+	if d.m == nil {
+		d.m = map[any]bool{}
+	}
+	d.m[k] = true
+	return true
+}
+
+// Has says whether it was noted.
+func (d *Done) Has(k any) bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.m[k]
 }
 
 // AnyStatus is a Request.Status not known yet.

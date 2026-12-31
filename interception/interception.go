@@ -115,6 +115,8 @@ type conn struct {
 	*Rules
 	Conn
 	vars *ruleset.Vars
+	mu   sync.Mutex
+	made map[*part]filled
 }
 
 func (d *Rules) of(c Conn) *conn {
@@ -234,7 +236,7 @@ func (d *Rules) For(c Conn) []*content.Rule {
 			for j, w := range p.rules {
 				w := *w
 				w.Host, w.Index, w.Name = func(site string) bool { return site == c.Site || d.near(r, site) }, r.index, r.label
-				w.Some, w.Late = r.some || len(d.outs) > 0, r.late
+				w.Some, w.Late = r.some || len(d.outs) > 0, r.heads
 				w.Make = func(q content.Request) *content.Rule { return x.make(r, p, j, &w, q) }
 				if w.Action == Set {
 					set = append(set, &w)
@@ -257,60 +259,102 @@ func (d *Rules) near(r *rule, site string) bool {
 // make is Rule.Make: w is the rule as it is written, the one at j of the part.
 func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request) *content.Rule {
 	x := c.ask(&q, q.Host)
-	if len(c.outs) > 0 {
-		for _, o := range c.outs {
-			if c.set.Fits(o, x) == hiss.YesSure {
-				return nil
-			}
+	// What blocks counts also if it is not known whether it is for this one.
+	blocks := p.do.Name == "drop" || p.do.Name == "run" && p.do.Arg("on_fail") != nil
+	for _, o := range c.outs {
+		if is := c.set.Fits(o, x); is == hiss.YesSure || is == hiss.Maybe && !blocks {
+			return nil
 		}
 	}
-	when := func(target *hiss.Node, status int) bool {
-		x := x
-		if status != q.Status {
-			before := q
-			before.Status = status
-			x = c.ask(&before, q.Host)
+	switch c.set.Fits(&hiss.Rule{Target: p.target}, x) {
+	case hiss.No:
+		return nil
+	case hiss.Maybe:
+		// It waits for the answer, or a fact is missing.
+		if q.Status != content.AnyStatus && (!blocks || r.late && q.Status == 0) {
+			return nil
 		}
-		switch c.set.Fits(&hiss.Rule{Target: target}, x) {
-		case hiss.YesSure:
-			return true
-		case hiss.No:
-			return false
-		}
-		// Not known: it waits for the answer, or a fact is missing.
-		return status == content.AnyStatus || (!r.late || status > 0) && p.do.Name == "drop"
 	}
-	switch {
-	case !when(p.target, q.Status):
-		return nil
-	case p.after && when(p.target, 0): // it was done with the request
-		return nil
-	case p.atom != nil && p.whole != nil && when(p.whole, q.Status): // so is this, whatever is in there
+	// A drop is asked at each place, as what it goes by may have changed. The
+	// others are done once for a request, and for each message.
+	once := p.do.Name == "record" || p.do.Name == "set"
+	if once && w.Where != content.InMessage && q.Done.Has(p.do) {
 		return nil
 	}
 	text := func(n *hiss.Node) (string, bool) { return c.text(n, x, w, &q) }
 	out := *w
-	out.Make, out.Some, out.Late = nil, false, false
 	if fills(p.do) {
-		now, _, err := p.make(c.set, text)
-		if err != nil || j >= len(now) {
+		now := c.filled(p, text)
+		if j >= len(now) {
 			return nil // what came of it is no such text, header or path
 		}
 		out = *now[j]
-		out.Host, out.Index, out.Name = w.Host, w.Index, w.Name
+		out.Host, out.Index, out.Name, out.Late = w.Host, w.Index, w.Name, w.Late
 		out.Spare = spare()
 	}
-	if out.Action == Set {
-		var once sync.Once
+	out.Make, out.Some = nil, false
+	if once {
+		done := q.Done
+		if done == nil || w.Where == content.InMessage {
+			done = &content.Done{}
+		}
 		out.Did = func() {
-			once.Do(func() {
-				if c.vars != nil {
-					c.vars.Do(p.do, x, text)
-				}
-			})
+			if done.Add(p.do) && out.Action == Set && c.vars != nil {
+				c.vars.Do(p.do, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, x, text) })
+			}
 		}
 	}
 	return &out
+}
+
+// value is what a variable becomes. What is from the request or the answer is
+// written as $path is: the variable can be put into a page later.
+func (c *conn) value(n *hiss.Node, x *hiss.Case, text func(n *hiss.Node) (string, bool)) (v hiss.Value, ok bool) {
+	if n.Fills {
+		s, ok := text(n)
+		return hiss.Value{Kind: hiss.Text, Text: s}, ok
+	}
+	if v, ok = c.set.Eval(n, x); n.Op != hiss.OpFact {
+		return v, ok
+	}
+	if len(v.List) > 0 {
+		v = v.List[0]
+	}
+	if v.Kind == hiss.Text {
+		v.Text = content.Safe(v.Text, true)
+	}
+	return v, ok
+}
+
+// filled are the rules of a part with what "$name" stands for now. Those of the
+// time before are kept, as each place of a request asks for the same.
+func (c *conn) filled(p *part, text func(n *hiss.Node) (string, bool)) []*content.Rule {
+	var key strings.Builder
+	for _, a := range p.do.Args {
+		for _, n := range append([]*hiss.Node{a.Value}, a.Value.Kids...) {
+			if later(n) && n.Op != hiss.OpList {
+				s, _ := text(n)
+				key.WriteString(s + "\x00")
+			}
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	was, had := c.made[p]
+	if !had || was.key != key.String() {
+		was.key = key.String()
+		was.rules, _, _ = p.make(c.set, text)
+		if c.made == nil {
+			c.made = map[*part]filled{}
+		}
+		c.made[p] = was
+	}
+	return was.rules
+}
+
+type filled struct {
+	key   string
+	rules []*content.Rule
 }
 
 // text is an argument for a request. Its parts are written so that they cannot

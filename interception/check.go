@@ -51,6 +51,7 @@ var (
 type asks struct {
 	texts               []*hiss.Node // compares of what is inside
 	late, path, request bool
+	heads               bool // of the answer
 }
 
 func (a *asks) of(n *hiss.Node) error {
@@ -105,6 +106,7 @@ func (a *asks) of(n *hiss.Node) error {
 			return errText
 		}
 		a.late = a.late || slices.Contains(late, n.Text)
+		a.heads = a.heads || strings.HasPrefix(n.Text, "response_header")
 		a.request = a.request || slices.Contains(ofReq, n.Text)
 	case hiss.OpCompare:
 		if !slices.Contains(inside, n.Kids[0].Text) || n.Kids[0].Op != hiss.OpFact {
@@ -128,7 +130,7 @@ func (a *asks) of(n *hiss.Node) error {
 
 func (a *asks) add(x asks) {
 	a.texts = append(a.texts, x.texts...)
-	a.late, a.path, a.request = a.late || x.late, a.path || x.path, a.request || x.request
+	a.late, a.path, a.request, a.heads = a.late || x.late, a.path || x.path, a.request || x.request, a.heads || x.heads
 }
 
 var (
@@ -174,7 +176,6 @@ type part struct {
 	do     *hiss.Do
 	rules  []*content.Rule // without Make; what depends on the request is made anew then
 	target *hiss.Node      // when
-	whole  *hiss.Node      // of one with an atom: when it is done whatever is found
 	atom   *atom
 	path   string
 	// after: it is done with the answer, if it was not with the request.
@@ -271,7 +272,7 @@ func (x *rule) does(s *hiss.Set, d *hiss.Do) (out []part, err error) {
 				}
 				a.in = "" // fake: is for requests anyhow
 			}
-			if err := add(part{target: without(x.Target, n), atom: &a, whole: without(x.Target, nil)}); err != nil {
+			if err := add(part{target: without(x.Target, n), atom: &a}); err != nil {
 				return nil, err
 			}
 		}

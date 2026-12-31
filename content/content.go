@@ -105,8 +105,8 @@ type Rule struct {
 	// nil if it is not for that one. It is asked at each place and changes
 	// nothing: that is up to Did.
 	Make func(q Request) *Rule
-	// Some, with Make: it may be for some of the requests only. Late: it goes by
-	// the answer.
+	// Some, with Make: it may be for some of the requests only. Late: it asks
+	// for a header of the answer.
 	Some, Late bool
 	// Did, if set, is to be called by whoever is told of a hit.
 	Did func()

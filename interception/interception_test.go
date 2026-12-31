@@ -44,7 +44,7 @@ func (e exchange) run(t *testing.T, rules []*content.Rule) string {
 	}
 	host := u.Hostname()
 	asked := *u
-	q := content.Request{Host: host, Path: u.Path, Method: e.method, URL: &asked, Query: content.ParseQuery(u.RawQuery), Header: e.head.Clone()}
+	q := content.Request{Host: host, Path: u.Path, Method: e.method, URL: &asked, Query: content.ParseQuery(u.RawQuery), Header: e.head.Clone(), Done: &content.Done{}}
 	if q.Path == "" {
 		q.Path = "/"
 	}
@@ -195,6 +195,9 @@ func TestDoes(t *testing.T) {
 		{"a.example and app('curl') -> record", get, "!record"},
 		{"a.example and status == 200 and app('curl') -> drop", get, "drop answer"},
 		{"if method == GET { a.example -> drop } else { a.example -> record }", post, "record"},
+		{"!(a.example/shop and app('bank'))\na.example -> record", get, "!record"}, // nor is this
+		{"!(a.example/shop and app('bank'))\na.example -> drop", get, "drop request"},
+		{"a.example and app('curl') -> run('guard', on_fail: drop), run('other')", get, "run up guard true;/shop"},
 		{"(method == POST and app('x')) or a.example -> drop", get, "drop request"},
 	} {
 		d := compiled(t, x.rules)
@@ -246,6 +249,7 @@ func TestOpens(t *testing.T) {
 		{"* -> record\nb.example", "b.example", false, true},
 		{"**", "b.example", false, true},
 		{"**\n!b.example", "b.example", false, false},
+		{"**\nif method == GET { !b.example }", "b.example", false, true},
 		{"**\n!b.example/private", "b.example", false, true},
 		{"**\n!(b.example and method == POST)", "b.example", false, true},
 		{"**\n!(b.example and app('curl'))", "b.example", true, false},
@@ -269,7 +273,8 @@ func TestOpens(t *testing.T) {
 			t.Errorf("%q %s: opens %v", x.rules, x.site, got)
 		}
 	}
-	for _, s := range []string{"**\n!b.example -> x", "**\n!(b.example", "**\nif foo { !b.example }", "**\n!b.example and status == 404"} {
+	for _, s := range []string{"**\n!b.example -> x", "**\n!(b.example", "**\nif foo { !b.example }", "**\n!b.example and status == 404",
+		"**\nif method == GET { a.example -> drop\n!b.example", "**\nif method == GET { #a.example -> drop }\n!b.example\n}}", "**\nif method == GET { {a.example -> drop }\n!b.example"} {
 		if d, errs := Compile(s, nil); len(errs) == 0 || d.Opens(Conn{Site: "a.example"}) {
 			t.Errorf("%q: %v, and it opens", s, errs)
 		}
@@ -361,6 +366,50 @@ a.example/x -> fake("$last")`)
 	step("/x", 200, "\r\n\r\n/on")
 	step("/body", 200, "") // three times found, once done
 	step("/x", 200, "drop")
+}
+
+func TestVarsChange(t *testing.T) {
+	get := exchange{method: "GET", url: "https://a.example/s?id=abc&z='onclick='x<b>", head: http.Header{"X-Q": {"<i>", "2"}}, status: 200, got: "old", msgSent: "old", msgGot: "old"}
+	for _, x := range []struct{ rules, first, second string }{
+		// What was not dropped at once is with the answer.
+		{"var n = false\na.example -> set($n, true)\na.example and ($n or status == 200) -> drop", "drop answer", "drop request"},
+		{"var n = false\na.example -> set($n, true)\na.example and ($n or response_body contains 'old') -> drop", "drop got", "drop request"},
+		{"var n = false\na.example and (request_url contains 'id' or response_body contains 'old') -> set($n, not $n)\na.example and $n -> append('1')", "old1", "old;"},
+		{"var v = ''\na.example -> set($v, request_url)\na.example -> append(\"$v\")", "z=%27onclick=%27x%3Cb%3E", ""},
+		{"var v = ''\na.example -> set($v, param('id'))\na.example -> append(\"$v\")", "oldabc", "oldabc"},
+		{"var v = 'x'\na.example -> set($v, param('no'))\na.example -> append(\"$v.\")", "old.", "old."},
+		{"var v = ''\na.example -> set($v, request_header('X-Q'))\na.example -> append(\"$v\")", "old%3Ci%3E", ""},
+		{"var n = 0\na.example -> set($n, status)\na.example and status == 200 -> set($n, status)\na.example -> append(\"$n\")", "old200", ""},
+	} {
+		d, s := compiled(t, x.rules), ruleset.NewSessions()
+		for i, want := range []string{x.first, x.second} {
+			if got := get.run(t, d.For(Conn{Site: "a.example", Sessions: s})); !strings.Contains(got, want) {
+				t.Errorf("%s, time %d: %q, want %q", x.rules, i+1, got, want)
+			}
+		}
+	}
+}
+
+// What is asked of the site before its answer is known.
+func TestAsk(t *testing.T) {
+	for rules, want := range map[string][2]string{
+		"a.example and (status == 404 or response_body contains 'old') -> drop":  {"identity", "x"},
+		"a.example and response_header('Content-Type') matches 'text/*' -> drop": {"gzip", ""},
+		"a.example and status == 304 -> record":                                  {"gzip", "x"},
+	} {
+		list := compiled(t, rules).For(Conn{Site: "a.example"})
+		req, _ := http.NewRequest("GET", "https://a.example/", nil)
+		req.Header = http.Header{"If-None-Match": {"x"}, "Range": {"bytes=5-"}, "Accept-Encoding": {"gzip"}}
+		q := content.Request{Host: "a.example", Path: "/", Method: "GET", URL: req.URL, Header: req.Header, Status: content.AnyStatus}
+		var all []*content.Rule
+		for _, where := range []string{content.Headers, content.Body, content.Whole} {
+			all = append(all, content.Pick(list, q, content.Download, where)...)
+		}
+		content.Ask(all, req)
+		if got := [2]string{req.Header.Get("Accept-Encoding"), req.Header.Get("If-None-Match")}; got != want {
+			t.Errorf("%s: %q, want %q", rules, got, want)
+		}
+	}
 }
 
 // Many rules for one site, each asked for several things.
