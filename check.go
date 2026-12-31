@@ -111,7 +111,8 @@ const (
 	// conditions that all rules have together, with those of the ifs around them.
 	maxSteps  = 1 << 18
 	maxAsked  = 1 << 21
-	maxSite   = 4096 // letters of a site with its path
+	maxSite   = 4096    // letters of a site with its path
+	maxPaths  = 1 << 16 // letters of all paths with a *: each is compared with each request
 	maxNested = 100
 )
 
@@ -119,6 +120,7 @@ const (
 type matcher struct {
 	site  match.Pattern
 	path  string // of a site; "": any
+	two   bool   // there are both * and ** in it
 	named *Set   // it is *: the sites that the policy of these rules names
 	key   string
 	size  int
@@ -175,6 +177,7 @@ type checker struct {
 	set    *Set
 	errs   []error
 	nodes  int
+	paths  int
 	src    string
 	seen   map[string]*Rule
 	texts  int
@@ -917,12 +920,13 @@ func (c *checker) inside(text string, in *scope, t token, depth int) (string, er
 		if err != nil {
 			return ""
 		}
-		if size += len(n.Text); size > maxSite {
-			err = errAt(t, "this is too long for a site")
+		if size += len(n.Text); size > maxSite || c.texts+size > maxTexts {
+			err = errAt(t, "this is too long for a site, or all names filled in are too long together")
 			return ""
 		}
 		return n.Text
 	})
+	c.texts += size
 	return out, err
 }
 
@@ -1339,6 +1343,13 @@ func (c *checker) site(text string, t token) (*Node, error) {
 			return nil, errAt(t, "a policy does not see the path, as it is encrypted: write %s, or put this rule in the MITM tab", host)
 		}
 		n.m.path = strings.TrimRight(path, "/")
+		n.m.two = twoStars(n.m.path)
+		if strings.Contains(n.m.path, "*") {
+			if c.paths+len(n.m.path) > maxPaths {
+				return nil, errAt(t, "the paths with a * are too long together")
+			}
+			c.paths += len(n.m.path)
+		}
 	}
 	return n, nil
 }
@@ -1346,9 +1357,6 @@ func (c *checker) site(text string, t token) (*Node, error) {
 // inPath: * is any text up to the next /, at the end any text; ** any text. A
 // path without a * at its end also has all that is below it.
 func inPath(p, path string) bool {
-	if strings.Contains(p, "**") && strings.Contains(strings.ReplaceAll(p, "**", ""), "*") {
-		return inPathOf2(p, path)
-	}
 	type back struct{ p, i int } // where to go on when one more letter is under the star
 	var one, all back
 	i, j := 0, 0
@@ -1386,6 +1394,11 @@ func inPath(p, path string) bool {
 			return false
 		}
 	}
+}
+
+// twoStars: both * and ** are in a path.
+func twoStars(p string) bool {
+	return strings.Contains(p, "**") && strings.Contains(strings.ReplaceAll(p, "**", ""), "*")
 }
 
 // inPathOf2 is inPath for * and ** in one path: trying each place of the one

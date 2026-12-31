@@ -270,6 +270,12 @@ func TestInPath(t *testing.T) {
 		b.WriteString("(?:/.*)?$")
 		return regexp.MustCompile(b.String())
 	}
+	fits := func(p, s string) bool {
+		if twoStars(p) {
+			return inPathOf2(p, s)
+		}
+		return inPath(p, s)
+	}
 	r := rand.New(rand.NewPCG(1, 2))
 	word := func(letters string, n int) string {
 		b := []byte("/")
@@ -283,13 +289,10 @@ func TestInPath(t *testing.T) {
 		if p == "" {
 			continue
 		}
-		if inPathOf2(p, "/a/b") != inPath(p, "/a/b") {
-			t.Fatal(p)
-		}
 		re := slow(p)
 		for range 5 {
-			if s := word("aab/", 10); inPath(p, s) != re.MatchString(s) {
-				t.Fatalf("%s in %s: %v", s, p, inPath(p, s))
+			if s := word("aab/", 10); fits(p, s) != re.MatchString(s) {
+				t.Fatalf("%s in %s: %v", s, p, fits(p, s))
 			}
 		}
 	}
@@ -297,7 +300,7 @@ func TestInPath(t *testing.T) {
 
 func TestLongPath(t *testing.T) {
 	begun := time.Now()
-	inPath("/**a*"+strings.Repeat("a", 4000)+"b", "/"+strings.Repeat("a", 8000))
+	inPathOf2("/**a*"+strings.Repeat("a", 4000)+"b", "/"+strings.Repeat("a", 8000))
 	inPath("/**"+strings.Repeat("a", 4000)+"b", "/"+strings.Repeat("a", 8000))
 	if d := time.Since(begun); d > time.Second {
 		t.Error(d)
@@ -315,5 +318,22 @@ func TestLineIsDoneOnce(t *testing.T) {
 	d = s.Decide(c)
 	if after := s.Steps(&d, before...); len(before) != 1 || len(after) != 0 {
 		t.Errorf("first %v, then %v", before, after)
+	}
+}
+
+func TestPathsTogether(t *testing.T) {
+	src := "const a = '*" + strings.Repeat("a", 4000) + "b'\n" + strings.Repeat("**/$a -> drop\n", 400) + "c.example/x/* -> drop\nc.example/y"
+	s, errs := Compile(src, Interception)
+	if n := len(s.Rules); n != 18 || len(errs) == 0 {
+		t.Errorf("%d rules, %d mistakes", n, len(errs))
+	}
+	begun := time.Now()
+	s.Decide(&Case{Names: []string{"a.example"}, Path: "/" + strings.Repeat("a", 8000)})
+	if d := time.Since(begun); d > 2*time.Second {
+		t.Error(d)
+	}
+	s, _ = Compile("const a = '"+strings.Repeat("a", 4000)+"'\n"+strings.Repeat("h.example/$a -> drop\n", 100000), Interception)
+	if n := len(s.Rules); n > 2200 {
+		t.Errorf("%d rules", n)
 	}
 }

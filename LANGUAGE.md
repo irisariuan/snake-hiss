@@ -284,14 +284,17 @@ is an `if`, all in its `{ }` is left out with it, as those rules would
 otherwise count without their condition. If a quotation mark or a `{` is
 missing and it cannot be told where a block ends, all that could be in the
 block is left out, up to the `}` that is then one too many. The message at that
-`}` says from which line on.
+`}` says from which line on. A `}` too many without another mistake is only told
+of: the rules between the end of the block and that `}` count as they stand,
+without the condition.
 
 | What | At most |
 |---|---|
 | levels of `{ }` and `( )` | 100; each `else if` is one more |
 | functions and names that use each other | 16 levels |
 | a site with its path | 4,096 letters |
-| a text once its names are filled in | 1 MB; all together 8 MB |
+| paths with a `*` in them | about 65,000 letters together |
+| a text once its names are filled in | 1 MB; all together, with the names in sites, 8 MB |
 | regular expressions | about 260,000 steps together; `[a-z]{30}` has 120 |
 | what names and functions stand for | about 260,000 parts together; what is the same in each call counts once |
 | conditions | about 2 million parts together, those of an `if` counted again for each rule in it |

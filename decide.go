@@ -154,7 +154,7 @@ func (s *Set) is(n *Node, c *Case, name string, neg bool) Sure {
 		case c.Path == "":
 			return Maybe
 		}
-		return sure(inPath(n.m.path, c.Path))
+		return sure((n.m.two && inPathOf2(n.m.path, c.Path) || !n.m.two && inPath(n.m.path, c.Path)))
 	case OpAddr:
 		if !c.Addr.IsValid() {
 			return Maybe
