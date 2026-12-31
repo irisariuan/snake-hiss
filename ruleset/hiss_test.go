@@ -328,6 +328,26 @@ func TestHissKeptApart(t *testing.T) {
 	}
 }
 
+// A program that routes by address has one session for it: a drop takes the
+// place of another site's route, and no route that of a drop.
+func TestHissByAddress(t *testing.T) {
+	at := netip.MustParseAddr("192.0.2.1")
+	d := inHiss(t, "a.example -> route(for: 10m)\non lookup(b.example) -> drop(for: 10m)")
+	for _, first := range []string{"a.example", "b.example"} {
+		s := NewSessions()
+		s.ByAddress = true
+		for range 2 {
+			f := Flow{Names: []string{first}, Dst: at, Sessions: s, Opening: true}
+			d.Looked(1, f, []netip.Addr{at})
+			Match(1, []*Rules{d}, f)
+			first = map[string]string{"a.example": "b.example", "b.example": "a.example"}[first]
+		}
+		if x, ok := s.At(1, "", at); !ok || !x.Drop {
+			t.Errorf("%s first: %+v", first, x)
+		}
+	}
+}
+
 // An extension is asked whatever the way is that leads to it.
 func TestHissAsksAll(t *testing.T) {
 	at, lead := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("10.0.0.1")

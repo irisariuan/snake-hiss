@@ -573,8 +573,8 @@ func (s *Sessions) before(policy int, f Flow, fits func(x session) bool) (at dev
 
 // keep keeps what a rule in Hiss decided for the flow. Each rule has a session of
 // its own, so that one for an app does not end what another says of others. With
-// ByAddress there is only one: it stays while it lasts, if it is for others. s.mu
-// is held.
+// ByAddress there is only one: a drop takes the place of a route, else one that is for
+// others stays while it lasts. s.mu is held.
 func (s *Sessions) keep(p *program, policy int, f Flow, act action, fits func(x session) bool) {
 	id := s.siteOf(policy, f.Names, act.rule)
 	for _, k := range [2]devAddr{{f.Device, f.Dst.Unmap()}, {everyone, f.Dst.Unmap()}} {
@@ -583,7 +583,7 @@ func (s *Sessions) keep(p *program, policy int, f Flow, act action, fits func(x 
 		}
 		var cur *session
 		if x, had := s.m[k][id]; had && s.alive(k, x) {
-			if !fits(x) && p.steps.rules[x.rule] {
+			if !fits(x) && p.steps.rules[x.rule] && (x.drop || !act.drop) {
 				continue
 			}
 			x, _ = s.seen(k, x)
@@ -629,6 +629,8 @@ func (p *program) stillFit(a *asked, f Flow) func(x session) bool {
 		names := f.Names
 		if len(names) == 0 {
 			names = []string{x.name}
+		} else if x.name != names[0] && !f.Sessions.ByAddress {
+			continue // of another site there, see before
 		}
 		c := a.whom(names)
 		if k.theirs {

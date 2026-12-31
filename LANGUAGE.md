@@ -134,6 +134,7 @@ and one that has no form in Hiss stays as a comment. What is not the same:
 | a rule for a session that does not say how long: the settings do | counts while it fits, or `-session 10m` writes the time |
 | of several `if:`, `route:` and `drop[ttl=...]:` rules for one lookup the last counts | `drop` comes before `route` |
 | `ttl=-1`: from the first lookup on for ever | always counts; with `set=toggle` a `var` that a lookup switches; none in an `if:` |
+| `route[ttl=10m]:`, `drop[ttl=10m]:`: from the lookup on | from the first connection on; written with `on lookup(...)` from the lookup on |
 | `set=off`, `ttl=-1` with `share=` | no form |
 | apps and sites in one policy: those sites from those apps | `if app(...) { ... }` around the sites |
 | two rules for the very same: the stronger one counts | the other one is a comment, as Hiss takes it for a mistake |
