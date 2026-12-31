@@ -645,3 +645,37 @@ func TestNaming(t *testing.T) {
 		t.Error("the wrong sites")
 	}
 }
+
+func TestRenameExtensions(t *testing.T) {
+	to := func(name string) string {
+		return map[string]string{"pick": "pick-2", "Guard": "Guard's", "": "none"}[name]
+	}
+	keep := func(name string) string {
+		if now := to(name); now != "" {
+			return now
+		}
+		return name
+	}
+	for in, want := range map[string]string{
+		"extension(on_fail:drop, 'pick') == 'x' -> route":                                           `extension(on_fail:drop, "pick-2") == 'x' -> route`,
+		"const p = 'pick'\nconst p = 'q'\nextension($p) == 'x' -> route":                            "const p = 'pick'\nconst p = 'q'\nextension(\"pick-2\") == 'x' -> route",
+		"extension('pick') == 'pick' -> route # pick":                                               `extension("pick-2") == 'pick' -> route # pick`,
+		"extension(on_fail: drop, name:\"pick\") == 'x' -> route\nextension('own') == 'y' -> route": "extension(on_fail: drop, name:\"pick-2\") == 'x' -> route\nextension('own') == 'y' -> route",
+		"const p = 'pick'\nextension($p) and a.example\ndevice($p) -> drop":                         "const p = 'pick'\nextension(\"pick-2\") and a.example\ndevice($p) -> drop",
+		"const p = 'pick'\nextension(name:$p)":                                                      "const p = 'pick'\nextension(name:\"pick-2\")",
+		"fn ask(n: text) = extension($n) == 'x'\nask('pick') and a.example":                         "fn ask(n: text) = extension(\"none\") == 'x'\nask('pick') and a.example",
+		"fn ask(n:text) = extension(\"a$n\") == 'x'\nask('b')\nextension('c')":                      "fn ask(n:text) = extension(\"a$n\") == 'x'\nask('b')\nextension('c')",
+		"extension('Guard')":    `extension("Guard's")`,
+		"a.example\nextension(": "a.example\nextension(",
+	} {
+		got := RenameExtensions("@rules 2\n"+in, keep)
+		if got != "@rules 2\n"+want {
+			t.Errorf("%s\n got %s\nwant %s", in, got, want)
+		}
+		a, bad := Compile("@rules 2\n"+in, Connections)
+		b, now := Compile(got, Connections)
+		if len(bad) != len(now) || len(a.Rules) != len(b.Rules) {
+			t.Errorf("%s: %v, %v", got, bad, now)
+		}
+	}
+}

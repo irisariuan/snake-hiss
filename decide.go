@@ -279,7 +279,7 @@ func (p *Place) names(r *Rule) bool {
 
 // Naming is what of the rules says which sites * stands for, for the Also of
 // other sets. It takes less room than all of them: a policy can have long lists
-// of what it blocks.
+// of what it blocks. (With * in a rule that stays, all of them stay in memory.)
 func (s *Set) Naming() *Set {
 	out := &Set{place: s.place}
 	for _, r := range s.Rules {
