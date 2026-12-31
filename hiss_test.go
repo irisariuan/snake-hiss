@@ -576,3 +576,49 @@ func TestNamed(t *testing.T) {
 		}
 	}
 }
+
+func TestClock(t *testing.T) {
+	ok := func(text string) *Set {
+		t.Helper()
+		s, errs := Compile(text, Connections)
+		if len(errs) > 0 {
+			t.Fatalf("%s: %v", text, errs)
+		}
+		return s
+	}
+	for text, minute := range map[string]int{
+		`on time(22:00) -> turn_on("Work")`: 22 * 60,
+		"const late = 07:05\non time($late) and weekday == sat -> turn_off(\"Work\"), turn_on(\"Home\")": 7*60 + 5,
+		"var n = 0\non time(00:00) -> set($n, 1)":                                                        0,
+		"fn off(p: text) = -> turn_off($p)\non time(01:00) -> off(\"a\")":                                60,
+	} {
+		if r := ok(text).Rules[0]; r.Trigger != "time" || r.Minute != minute {
+			t.Errorf("%s: %+v", text, r)
+		}
+	}
+	for text, want := range map[string]string{
+		`on time -> turn_on("a")`:                                                        "say when",
+		`on time(22:00..23:00) -> turn_on("a")`:                                          "one time of day",
+		`on time(22) -> turn_on("a")`:                                                    "one time of day",
+		`on time("22:00") -> turn_on("a")`:                                               "one time of day",
+		`on time(22:00) -> drop`:                                                         "nothing to drop",
+		`on time(22:00) and port == 5 -> turn_on("a")`:                                   "nothing is known of port",
+		"var v = 'a'\non time(22:00) -> turn_on(\"$v\")":                                 "known when saving",
+		`on time(22:00) -> turn_on("")`:                                                  "write its name",
+		`on time(22:00) and a.example -> turn_on("a")`:                                   "no connection",
+		`if a.example { on time(22:00) -> turn_on("a") }`:                                "no connection",
+		"on time(22:00) -> turn_on('a')\non time(22:00) -> turn_off('a')":                "an earlier line",
+		"on time(22:00) -> turn_on('a'), turn_off('b')\non time(22:00) -> turn_off('a')": "an earlier line",
+		`on time(22:00) -> turn_on`:                                                      "policy",
+		`on time(22:00) and connected(a.example) -> turn_on("a")`:                        "nothing is known of connected",
+		`on time(22:00) -> turn_on("a"), turn_off("a")`:                                  "on and off",
+		`a.example -> turn_on("a")`:                                                      "only the clock",
+		`on lookup(a.example) -> turn_off("a")`:                                          "nothing to turn_off",
+		`on join("Home") -> turn_off("a")`:                                               "nothing to turn_off",
+		"fn off(p: text) = -> turn_off($p)\na.example -> off(\"a\")":                     "only the clock",
+	} {
+		if _, errs := Compile(text, Connections); len(errs) == 0 || !strings.Contains(errs[0].Error(), want) {
+			t.Errorf("%s: %v", text, errs)
+		}
+	}
+}

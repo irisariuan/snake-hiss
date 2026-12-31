@@ -12,6 +12,7 @@ type Known struct {
 	Sites      []string // seen lately, newest first
 	Extensions []string
 	Networks   []string
+	Policies   []string // for turn_on and turn_off
 	Devices    []string
 }
 
@@ -146,8 +147,13 @@ func (c *completer) operators(all bool) {
 }
 
 func (c *completer) actions() {
+	on := c.triggers()
 	for _, a := range c.place.Actions {
-		c.add("keyword", a.Name, a.Doc)
+		if !slices.ContainsFunc(on, func(t Trigger) bool {
+			return t.Actions != nil && !slices.Contains(t.Actions, a.Name) || a.On != nil && !slices.Contains(a.On, t.Name)
+		}) {
+			c.add("keyword", a.Name, a.Doc)
+		}
 	}
 	for _, d := range c.names {
 		if d.Kind == "fn" && d.does {
@@ -156,7 +162,37 @@ func (c *completer) actions() {
 	}
 }
 
+// triggers are those of the line.
+func (c *completer) triggers() (out []Trigger) {
+	toks, _ := lex(c.src[:c.w.prev.end])
+	if c.w.first.text == "fn" { // it is for wherever it is used
+		return nil
+	}
+	for i := len(toks) - 1; i > 0 && toks[i-1].pos >= c.w.first.pos; i-- {
+		if toks[i].kind == tWord && toks[i-1].kind == tWord && toks[i-1].text == "on" {
+			if t := find(c.place.Triggers, toks[i].text, func(t Trigger) string { return t.Name }); t != nil {
+				out = append(out, *t)
+			}
+		}
+	}
+	if out == nil {
+		out = c.place.Triggers[:1]
+	}
+	return out
+}
+
 func (c *completer) conditions(begin bool) {
+	if n := len(c.w.calls); n > 0 && c.w.prev.text == "(" {
+		if t := find(c.place.Triggers, c.w.calls[n-1].text, func(t Trigger) string { return t.Name }); t != nil && t.Of == Time {
+			c.add("value", "22:00", "")
+			for _, d := range c.names {
+				if d.Kind == "const" {
+					c.add("name", "$"+d.Name, d.Line)
+				}
+			}
+			return
+		}
+	}
 	if begin {
 		for _, k := range [][2]string{{"on", "what starts the rule"}, {"if", "rules that count only while something is so"}, {"const", "a name for what is used more than once"}, {"var", "remembers a value for each device"}, {"fn", "a name with parameters"}} {
 			c.add("keyword", k[0], k[1])
@@ -288,7 +324,7 @@ func (c *completer) inText(from, cursor int) (int, string) {
 	if len(c.w.calls) > 0 {
 		call = c.w.calls[len(c.w.calls)-1].text
 	}
-	lists := map[string][]string{"extension": c.known.Extensions, "run": c.known.Extensions, "network": c.known.Networks, "join": c.known.Networks, "leave": c.known.Networks, "device": c.known.Devices}
+	lists := map[string][]string{"extension": c.known.Extensions, "run": c.known.Extensions, "network": c.known.Networks, "join": c.known.Networks, "leave": c.known.Networks, "device": c.known.Devices, "turn_on": c.known.Policies, "turn_off": c.known.Policies}
 	for _, v := range lists[call] {
 		if !strings.ContainsAny(v, "'\"\\$\n") {
 			c.add("name", in[:1]+v+in[:1], "")

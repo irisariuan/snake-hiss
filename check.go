@@ -67,6 +67,9 @@ type Action struct {
 	// Asked: only the name that was asked for counts, not those it is an alias
 	// of.
 	Asked bool
+	// On are the only triggers that it goes with; nil: all that have it among
+	// their Actions.
+	On []string
 }
 
 // Trigger is what starts a rule. The first of a place goes without saying:
@@ -74,8 +77,8 @@ type Action struct {
 type Trigger struct {
 	Name string
 	Doc  string
-	// Of is what it takes in its parentheses: Target, Site, or Text for the
-	// value of the fact Fact.
+	// Of is what it takes in its parentheses: Target, Site, Text for the
+	// value of the fact Fact, or Time for when that begins to be so.
 	Of   Kind
 	Fact string
 	// Actions that make sense then; nil: all. Lasting: they need for:, as
@@ -148,6 +151,7 @@ type matcher struct {
 // Rule is a rule ready for use.
 type Rule struct {
 	Trigger string
+	Minute  int // of the day, for on time(...)
 	Target  *Node
 	Out     bool
 	Do      []*Do
@@ -422,6 +426,27 @@ func (c *checker) tooEarly(r *Rule) *Node {
 	return in(r.Target)
 }
 
+// noSite finds a site or address in a rule whose trigger has none.
+func (c *checker) noSite(r *Rule) *Node {
+	t := find(c.place.Triggers, r.Trigger, func(t Trigger) string { return t.Name })
+	if t == nil || t.Of != Text && t.Of != Time || r.Out {
+		return nil
+	}
+	var in func(n *Node) *Node
+	in = func(n *Node) *Node {
+		if n.Op == OpSite || n.Op == OpAddr || n.Op == OpNet {
+			return n
+		}
+		for _, k := range n.Kids {
+			if x := in(k); x != nil {
+				return x
+			}
+		}
+		return nil
+	}
+	return in(r.Target)
+}
+
 func (c *checker) fact(name string) *Fact {
 	if i := slices.IndexFunc(c.place.Facts, func(f Fact) bool { return f.Name == name }); i >= 0 {
 		return &c.place.Facts[i]
@@ -515,6 +540,9 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 	} else {
 		return nil, errAt(q.tok, "the rules ask too much, with the conditions of the ifs around them")
 	}
+	if x := c.noSite(r); x != nil {
+		return nil, errAt(x.tok, "on %s there is no connection, so nothing goes to %s", r.Trigger, x)
+	}
 	if err := c.actions(r, st.do); err != nil {
 		return nil, err
 	}
@@ -533,6 +561,17 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 // the two never counts. A redirect and a route are no such two: for an alias of
 // another name only the route counts.
 func (c *checker) same(r *Rule) {
+	for _, d := range r.Do {
+		if a := c.action(d.Name); a == nil || a.On == nil {
+			continue
+		}
+		k := r.Trigger + " " + key(r.Target) + " turns " + key(d.Args[0].Value)
+		if o := c.seen[k]; o == nil {
+			c.seen[k] = r
+		} else if !slices.ContainsFunc(o.Do, func(x *Do) bool { return c.text([]*Do{x}) == c.text([]*Do{d}) }) {
+			c.fail(&Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
+		}
+	}
 	if r.Out || r.rank == 1<<30 {
 		return
 	}
@@ -742,6 +781,18 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 			return nil, errAt(d.tok, "on %s there is no connection yet: say how long, as in %s(for: 10m)", t.Name, d.Name)
 		}
 	}
+	if t.Of == Time {
+		at, err := c.minute(t, on)
+		if err != nil {
+			return nil, err
+		}
+		r.Minute = at
+		is, err := c.expand(&Node{Op: OpCompare, Text: "==", Kids: []*Node{{Op: OpFact, Text: t.Fact, tok: on.of.tok}, on.of}, tok: on.of.tok}, c.consts, 0)
+		if err != nil {
+			return nil, err
+		}
+		return both(is, n), nil
+	}
 	if on.of == nil {
 		return n, nil
 	}
@@ -760,6 +811,22 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 		return nil, errAt(on.of.tok, "in the parentheses of %s go only sites: conditions go behind it with and", t.Name)
 	}
 	return both(of, n), nil
+}
+
+// minute is the time of day in the parentheses of a trigger.
+func (c *checker) minute(t Trigger, on *trigger) (int, error) {
+	if on.of == nil {
+		return 0, errAt(on.tok, "say when, as in on %s(07:30)", t.Name)
+	}
+	n, err := c.expandValue(on.of, c.consts, 0)
+	if err != nil {
+		return 0, err
+	}
+	at, err := c.value(n, nil)
+	if err != nil || at.Kind != Time || at.Range || at.List != nil {
+		return 0, errAt(on.of.tok, "in the parentheses of %s goes one time of day, as in on %s(07:30)", t.Name, t.Name)
+	}
+	return int(at.Num), nil
 }
 
 // done are the actions with those in functions.
@@ -852,6 +919,21 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		c.late = false
 		if err != nil {
 			return err
+		}
+		if a.On != nil && r.Trigger != "" && !slices.Contains(a.On, r.Trigger) { // "": a fn by itself
+			return errAt(d.tok, "only the clock does %s: begin the line with on %s(07:30)", d.Name, a.On[0])
+		}
+		if a.On != nil && r.Trigger != "" {
+			if v, err := c.value(args[0].Value, nil); err != nil {
+				return err
+			} else if v.Text == "" {
+				return errAt(args[0].Value.tok, "write its name")
+			}
+		}
+		if a.On != nil && slices.ContainsFunc(r.Do, func(o *Do) bool {
+			return o.Name != d.Name && c.action(o.Name).On != nil && key(o.Args[0].Value) == key(args[0].Value)
+		}) {
+			return errAt(d.tok, "one line cannot turn the same policy on and off")
 		}
 		if d.Name == "set" {
 			if v, k := c.set.Vars[args[0].Value.Text], c.kind(args[1].Value); v.Kind != k || !single(args[1].Value) {

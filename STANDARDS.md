@@ -20,7 +20,7 @@ it does not, names the form that would.
 | 12 | **Same everywhere.** | it works on every platform, or is refused with the reason where it cannot | it is accepted and does nothing there |
 | 13 | **Never changes under a saved rule.** | what is saved means the same after an update | it does not: then it goes in the next version of the language |
 | 14 | **In the table.** Triggers, facts and actions are lines in `places.go`. | suggestions, colours, help and checks come from there, for every app | an app has its own list or its own parser |
-| 15 | **Passive.** What a rule does is triggered by the person or their traffic. A function only works out an answer. | it acts when traffic matches; memory that starts so (`var`, `for: 10m`) fits too | it starts by itself, repeats, fetches or stores something: that is for an extension, which a rule can ask |
+| 15 | **Passive.** What a rule does is triggered by the person, their traffic, or a time of day that they wrote down. A function only works out an answer. | it acts when traffic matches; memory that starts so (`var`, `for: 10m`) fits too. By the clock: something simple that the person could do with one tap and take back, as turning a policy on | it repeats in short steps, fetches or stores something: that is for an extension, which a rule can ask. By the clock: anything that blocks, sends or deletes by itself |
 
 A request that breaks 2, 5, 6, 8, 9, 13 or 15 is not built in that form. For the
 others the person can decide on an exception, which is written down here.
