@@ -330,17 +330,64 @@ func each(lines []string) []string {
 	return strings.Split(strings.Join(lines, "\n"), "\n")
 }
 
-// newer: a site or an app of version 1 reads as a rule in Hiss. Version 1 leaves
-// out what follows a path, so that example.com/ads -> drop would open the site.
-func newer(s string) bool {
-	s = match.StripComment(s)
-	// The name of an app may well have an "and" in it.
-	return strings.Contains(s, "->") || !appRe.MatchString(s) && newerRe.MatchString(s)
+// already finds the lines that are Hiss already, without @rules 2 above them.
+// Version 1 leaves out what follows a path, so that example.com/ads -> drop would
+// open the site. A text that is Hiss as a whole is so in every line; otherwise
+// those with an arrow, "and" or "or", and what belongs to them. command: a line is
+// one of version 1 that may well have these in a value.
+func (c *converter) already(lines []string, command func(i int) bool) []bool {
+	is := make([]bool, len(lines))
+	some, next, depth, before := false, false, 0, -1
+	for i, s := range lines {
+		s = strings.TrimSpace(s)
+		if s == "" || s[0] == '#' || command(i) {
+			continue
+		}
+		if at := commentRe.FindStringIndex(s); at != nil {
+			s = s[:at[0]]
+		}
+		if appRe.MatchString(s) { // its name may have an "and" in it
+			is[i] = strings.Contains(s, " -> ")
+		} else {
+			is[i] = newerRe.MatchString(s)
+		}
+		goesOn := goesOnRe.MatchString(s)
+		is[i] = is[i] || next || depth > 0 || goesOn
+		if goesOn && before >= 0 {
+			for k := before; k >= 0 && !is[k]; k-- {
+				if t := strings.TrimSpace(lines[k]); t != "" && t[0] != '#' {
+					is[k] = !command(k)
+					break
+				}
+			}
+		}
+		if strings.HasPrefix(s, ")") || strings.HasPrefix(s, "}") {
+			depth = max(depth-1, 0)
+		}
+		if strings.HasSuffix(s, "(") || strings.HasSuffix(s, "{") {
+			depth++
+		}
+		next = nextRe.MatchString(s)
+		some, before = some || is[i], i
+	}
+	if !some {
+		return is
+	}
+	if _, errs := hiss.Compile("@rules 2\n"+strings.Join(lines, "\n"), c.place); len(errs) == 0 {
+		for i, s := range lines {
+			s = strings.TrimSpace(s)
+			is[i] = s != "" && s[0] != '#'
+		}
+	}
+	return is
 }
 
 var (
-	newerRe  = regexp.MustCompile(`\s(and|or)\s`)
-	errNewer = errors.New("this is a rule of version 2 (Hiss) already, but the first line does not say @rules 2: version 1 read only the name in it")
+	commentRe = regexp.MustCompile(`\s#`)
+	newerRe   = regexp.MustCompile(`->|\s(and|or)([\s(]|$)`)
+	goesOnRe  = regexp.MustCompile(`^(->|(and|or)([\s(]|$)|[)}])`)
+	nextRe    = regexp.MustCompile(`(,|->|\s(and|or))$`)
+	errNewer  = errors.New("this is a rule of version 2 (Hiss) already, but the first line does not say @rules 2")
 )
 
 // text writes a text in quotation marks.
