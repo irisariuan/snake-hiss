@@ -25,6 +25,7 @@ func Policy(lines []string, o Options) Result {
 	for _, l := range groups {
 		c.findFirst(strings.TrimSpace(l.Text))
 	}
+	c.early()
 	for _, l := range groups {
 		r := &rule{line: l.First + 1, old: strings.TrimSpace(l.Text)}
 		c.rules = append(c.rules, r)
@@ -432,38 +433,89 @@ func under(p match.Pattern) string {
 	return ""
 }
 
-// apart: no site fits both.
-func apart(a, b match.Pattern) bool {
-	x, y := under(a), under(b)
-	return x != "" && y != "" && !strings.HasSuffix("."+x, "."+y) && !strings.HasSuffix("."+y, "."+x)
+// early are the sites that come before what an if: blocks, to be found by name.
+type early struct {
+	all  []string         // each once
+	wide []string         // those that can be anywhere, as ~word
+	at   map[string][]int // by under
+	in   map[string][]int // by each name that they are at or below
+	name string           // of a const for all of them; "": not needed
+}
+
+// early sorts the sites that c.before has.
+func (c *converter) early() {
+	e := &c.first
+	e.at, e.in = map[string][]int{}, map[string][]int{}
+	seen := map[string]bool{}
+	for _, p := range c.before {
+		s, err := c.target(p)
+		if err != nil || seen[s] { // a rule with a mistake is lost itself
+			continue
+		}
+		seen[s] = true
+		e.all = append(e.all, s)
+		u, n := under(p), len(e.all)-1
+		if u == "" {
+			e.wide = append(e.wide, s)
+			continue
+		}
+		e.at[u] = append(e.at[u], n)
+		for ok := true; ok; _, u, ok = strings.Cut(u, ".") {
+			e.in[u] = append(e.in[u], n)
+		}
+	}
+}
+
+// maxOut is how many sites a rule leaves out by itself: more are a const.
+const maxOut = 5
+
+// near are the sites that can also fit x; more: there are more than maxOut.
+func (e *early) near(x *match.Expr) (list []string, more bool) {
+	atoms := x.Positive()
+	if nameless(x) || slices.ContainsFunc(atoms, func(a *match.Expr) bool { return under(*a.Atom) == "" }) {
+		return e.all, len(e.all) > maxOut
+	}
+	list = slices.Clone(e.wide[:min(len(e.wide), maxOut+1)])
+	add := func(at []int) {
+		for _, n := range at {
+			if len(list) > maxOut {
+				return
+			}
+			if !slices.Contains(list, e.all[n]) {
+				list = append(list, e.all[n])
+			}
+		}
+	}
+	for _, a := range atoms {
+		u := under(*a.Atom)
+		add(e.in[u])
+		for _, u, ok := strings.Cut(u, "."); ok; _, u, ok = strings.Cut(u, ".") {
+			add(e.at[u])
+		}
+	}
+	return list, len(list) > maxOut
 }
 
 // but leaves the sites out of a drop in an if: that come before it.
-func (c *converter) but(target string, x *match.Expr) (string, error) {
-	var list []string
-	for _, p := range c.before {
-		if !nameless(x) && !slices.ContainsFunc(x.Positive(), func(a *match.Expr) bool { return !apart(*a.Atom, p) }) {
-			continue
-		}
-		s, err := c.target(p)
-		if err != nil {
-			return "", err
-		}
-		if !slices.Contains(list, s) {
-			list = append(list, s)
-		}
-	}
+func (c *converter) but(target string, x *match.Expr) string {
+	list, more := c.first.near(x)
 	if len(list) == 0 {
-		return target, nil
+		return target
 	}
-	not := strings.Join(list, " or ")
-	if strings.Contains(not, " ") {
+	not := strings.Join(list[:min(len(list), maxOut)], " or ")
+	if more {
+		if c.first.name == "" {
+			c.first.name = c.free("asked")
+			c.vars = append(c.vars, &rule{defines: true, line: 1, new: []string{"const " + c.first.name + " = " + strings.Join(c.first.all, " or ")}})
+		}
+		not = "$" + c.first.name
+	} else if strings.Contains(not, " ") {
 		not = "(" + not + ")"
 	}
 	if strings.Contains(target, " or ") {
 		target = "(" + target + ")"
 	}
-	return target + " and not " + not, nil
+	return target + " and not " + not
 }
 
 // route converts if: and route: rules.
@@ -512,9 +564,7 @@ func (c *converter) route(r *rule, kinds map[string]int) error {
 		}
 		if a.Kind == match.ActDrop {
 			c.once(r.line, "a site that an if: asks about came before what an if: blocks, also as an alias of a blocked site: now the block counts for such an alias")
-			if target, err = c.but(target, a.Expr); err != nil {
-				return nil, err
-			}
+			target = c.but(target, a.Expr)
 		}
 		if a.Opts.Permanent() {
 			return nil, errors.New("what holds for ever (ttl=-1) once an if: began it has no form in version 2")

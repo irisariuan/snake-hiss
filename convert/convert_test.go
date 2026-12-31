@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -579,6 +580,39 @@ func finds(t *testing.T, x *content.Rule, text string) bool {
 		t.Fatal(err)
 	}
 	return re.MatchString(text)
+}
+
+// Long lists take no more than their length: with the square of it these would
+// be minutes and gigabytes.
+func TestLongLists(t *testing.T) {
+	for name, x := range map[string]struct {
+		n, most int // lines, and bytes for each in the new text
+		line    string
+	}{
+		"plain ifs":   {10000, 120, "if:a%d.example;then:drop[ttl=5m]:b%d.example"},
+		"below":       {1000, 160, "if:a%d.x.example;then:drop[ttl=5m]:x.example"},
+		"keyword ifs": {1000, 160, "if:~a%dz;then:drop[ttl=5m]:b%d.example"},
+		"switches":    {3000, 200, "route[ttl=-1;set=toggle]:a%d.example"},
+		"same":        {10000, 90, "drop:a.example"},
+	} {
+		var lines []string
+		for i := range x.n {
+			lines = append(lines, strings.ReplaceAll(x.line, "%d", strconv.Itoa(i)))
+		}
+		begin := time.Now()
+		r := Policy(lines, Options{})
+		if took := time.Since(begin); took > 8*time.Second || len(r.Text) > x.n*x.most {
+			t.Errorf("%s: %v, %d bytes", name, took, len(r.Text))
+		} else {
+			t.Log(name, took, len(r.Text))
+		}
+		for _, n := range r.Notes {
+			if n.Lost {
+				t.Errorf("%s: %+v", name, n)
+				break
+			}
+		}
+	}
 }
 
 func FuzzConvert(f *testing.F) {

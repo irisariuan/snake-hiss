@@ -139,7 +139,7 @@ and one that has no form in Hiss stays as a comment. What is not the same:
 | an `if:` also takes the sites that it asks about | a line of its own for each, so a lone `*` in the MITM tab has them too; they are left out of what a `drop` in an `if` blocks, but for aliases |
 | `finally:` | in both parts of the `if`, but for sites that the part before has |
 | `*` behind a command of the MITM tab: the sites that other lines open | `const opened = ...`, as `*` is also what the policy takes |
-| a lone `*` in the MITM tab of a policy that has `**` or `*.*` in its rules: every website | those name no site: write `**` in the MITM tab too |
+| a lone `*` in the MITM tab of a policy that has `**`, `*.*` or `not:x.example` alone in its rules: every website, or all but that | those name no site: write `**` in the MITM tab too |
 | `not:` in `route:` and `if:` rules goes by each name of a site by itself | leaves out a site if one of its names, also an alias, fits |
 | a lone `*` in a policy's rules: names without a dot | `/^[^.]*$/` |
 | `part=message` of an extension | no form |

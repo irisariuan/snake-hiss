@@ -95,6 +95,7 @@ type converter struct {
 	who string
 	// before are sites that come before what an if: blocks.
 	before []match.Pattern
+	first  early
 }
 
 func (c *converter) note(line int, format string, a ...any) {
