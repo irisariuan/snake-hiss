@@ -164,8 +164,9 @@ and cannot be defined anew. Inside a name or a path a star is a wildcard.
 | `*` | every site that this policy names, in its rules or in its MITM tab |
 
 `*` has this one value everywhere. What `!` leaves out stays left out, and `**`
-in another rule names nothing. It differs from version 1 behind a command: there
-`*` is only what other MITM lines open. `**` is every website in both.
+in another rule names nothing. In version 1 it has two values: alone on a line
+of the MITM tab it is what the policy's own rules take or lead elsewhere, not what
+they block or only ask about, and behind a command what other MITM lines open. `**` is every website in both.
 
 <!-- check: interception -->
 
