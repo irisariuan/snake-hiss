@@ -526,6 +526,20 @@ func TestInsideAGroup(t *testing.T) {
 			t.Errorf("%s: %v", src, c.Items)
 		}
 	}
+	for _, src := range []string{"const g =(port == 1)", "fn f(x: site) =(port == 1)"} {
+		if a, b := Spans(src, Interception), Spans(strings.Replace(src, "=(", "= (", 1), Interception); len(a) != len(b) {
+			t.Errorf("%s: %v, %v", src, a, b)
+		} else {
+			for i := range a {
+				if a[i].Kind != b[i].Kind {
+					t.Errorf("%s: %q is a %s", src, src[a[i].Start:a[i].End], a[i].Kind)
+				}
+			}
+		}
+	}
+	if src := "const g =("; len(Complete(src, len(src), Interception, Known{}).Items) == 0 {
+		t.Error("nothing behind " + src)
+	}
 	if c := Complete("(", 1, Interception, Known{}); len(c.Items) == 0 {
 		t.Error("nothing in ( )")
 	}

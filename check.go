@@ -115,7 +115,8 @@ const (
 	maxName   = 512     // letters of a site: a name has at most 253
 	maxSite   = 4096    // letters of a site with its path
 	maxPaths  = 1 << 16 // letters of all paths with a * before the end: each is compared with each request
-	maxGlobs  = 1 << 17 // names with a * or ?
+	maxGlobs  = 1 << 18 // names with a * or ?
+	maxStars  = 1 << 21 // their letters times stars, of those with more than one
 	maxNested = 100
 )
 
@@ -182,6 +183,7 @@ type checker struct {
 	nodes  int
 	paths  int
 	globs  int
+	stars  int
 	src    string
 	seen   map[string]*Rule
 	texts  int
@@ -1348,9 +1350,19 @@ func (c *checker) site(text string, t token) (*Node, error) {
 		return nil, errAt(t, "a group goes outside of the text, as in (a.com|b.com)/news")
 	}
 	if p.Kind == match.Glob {
-		if c.globs++; c.globs > maxGlobs {
-			return nil, errAt(t, "there are too many names with a * or ?")
+		stars, letters := strings.Count(strings.ReplaceAll(p.Value, "**", "*"), "*"), len(p.Value)-strings.Count(p.Value, "*")
+		if letters > 253 {
+			return nil, errAt(t, "no name has that many letters")
 		}
+		long := 0
+		if stars > 1 || strings.Contains(p.Value, "?") { // else globMatch is quick
+			long = len(p.Value) * max(1, stars)
+		}
+		if c.globs == maxGlobs || c.stars+long > maxStars {
+			return nil, errAt(t, "there are too many names with a * or ?, or they are too long together")
+		}
+		c.globs++
+		c.stars += long
 		// What it was compiled to takes kilobytes: globMatch does without.
 		p = match.Pattern{Raw: p.Raw, Kind: p.Kind, Value: p.Value, Base: p.Base}
 	}
@@ -1429,8 +1441,16 @@ func (m *matcher) has(name string) bool {
 // globMatch is what a name with stars means in match: * is any text up to the
 // next dot, ** any text but none, ? one letter but a dot.
 func globMatch(p, name string) bool {
-	if end := p[strings.LastIndexAny(p, "*?")+1:]; !strings.HasSuffix(name, end) || !strings.HasPrefix(name, p[:strings.IndexAny(p, "*?")]) {
+	first, last := strings.IndexAny(p, "*?"), strings.LastIndexAny(p, "*?")
+	begin, end := p[:first], p[last+1:]
+	if len(name) < len(begin)+len(end) || !strings.HasPrefix(name, begin) || !strings.HasSuffix(name, end) {
 		return false
+	}
+	switch p[first : last+1] {
+	case "*":
+		return strings.IndexByte(name[len(begin):len(name)-len(end)], '.') < 0
+	case "**":
+		return len(name) > len(begin)+len(end)
 	}
 	var a, b [128]bool // on: the places in p that fit what was read of the name
 	on, next := a[:], b[:]

@@ -25,6 +25,7 @@ type Case struct {
 	// Trigger is what happened; "": what the place's rules mean without one.
 	Trigger string
 	// Names of the destination: the one asked for, then those it is an alias of.
+	// In small letters, others than a to z as xn--.
 	Names []string
 	Addr  netip.Addr
 	// Path of the request, without escapes such as %20; "": not known yet.

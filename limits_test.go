@@ -402,10 +402,10 @@ func TestGlobsAreSmall(t *testing.T) {
 	var a, b runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&a)
-	s, errs := Compile(src(1400), Interception)
+	s, errs := Compile(src(2700), Interception)
 	runtime.GC()
 	runtime.ReadMemStats(&b)
-	if mb := (int64(b.HeapAlloc) - int64(a.HeapAlloc)) >> 20; mb > 150 {
+	if mb := (int64(b.HeapAlloc) - int64(a.HeapAlloc)) >> 20; mb > 250 {
 		t.Errorf("%d MB held", mb)
 	} else {
 		t.Logf("%d MB held", mb)
@@ -417,7 +417,33 @@ func TestGlobsAreSmall(t *testing.T) {
 	} else {
 		t.Log(d)
 	}
-	if n := len(s.Rules); n != 1310 || len(errs) != 90 {
+	if n := len(s.Rules); n != 2621 || len(errs) != 79 {
 		t.Errorf("%d rules, %d mistakes", n, len(errs))
+	}
+}
+
+func TestGlobsAreQuick(t *testing.T) {
+	many := func(s string, n int) string { return strings.Repeat(s, n) }
+	hundred := "(x0"
+	for i := range 99 {
+		hundred += fmt.Sprintf("|x%d", i+1)
+	}
+	hundred += ")"
+	for _, x := range []string{"**a" + many("**a", 149) + "**" + hundred + ".*h%d*", many("**a", 7) + "**" + hundred + ".**h%d**",
+		many("*a", 9) + "*" + hundred + ".*h%d*", "**" + many("a", 200) + "**" + hundred + "h%d*"} {
+		var b strings.Builder
+		for i := range 1300 {
+			fmt.Fprintf(&b, x+" -> drop\n", i)
+		}
+		begun := time.Now()
+		s, _ := Compile(b.String(), Interception)
+		made := time.Since(begun)
+		begun = time.Now()
+		s.Decide(&Case{Names: []string{many("a", 253)}})
+		asked := time.Since(begun)
+		t.Logf("%.20s: %d rules, %v, then %v", x, len(s.Rules), made, asked)
+		if made > 5*time.Second || asked > time.Second {
+			t.Error("too slow")
+		}
 	}
 }
