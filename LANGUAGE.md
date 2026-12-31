@@ -106,7 +106,8 @@ ads.example, track.example and port == 443, on lookup(cdn.example)
   connection on `join`, `leave` and `time`: a rule that asks for it there is refused.
 - When two triggers of a line fit the same connection, the line is done once.
 - When another line decides the connection instead, the line's `set` is still done.
-- `!` takes one site or group: `!(a.example|b.example)`.
+- `!` takes one site or group: `!(a.example|b.example)`. With a name that has to be exactly
+  the same it is `!=nas`.
 
 ## Version 1 and 2 side by side
 
@@ -204,9 +205,10 @@ rule when it is saved, and never leaves a part of one out.
 | `const`, `fn`, `if` and `else` | yes, around all of these |
 | `port`, `protocol`, `app(...)`, `network(...)` | no: the router does not see it |
 | `device(...)`, `group(...)` | no: choose the devices in the policy |
-| `time`, `weekday`, `var`, `set`, `on time(...)` | not yet |
+| `time`, `weekday`, `on time(...)` | not yet |
+| `var`, `set` | in the MITM tab; not yet in a policy's rules |
 | `*` alone in a policy's rules | no |
-| everything in the MITM tab but `app(...)` and `network(...)` | yes |
+| everything else in the MITM tab, but not `connected(...)` | yes |
 
 A device's site can be an alias of another one. There version 1 goes on as it did: in a
 `route` with `for:` or `connected(...)` each name counts by itself, so an alias of what

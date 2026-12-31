@@ -279,7 +279,7 @@ func (c *converter) target(p match.Pattern) (string, error) {
 
 // leave writes a line that leaves a target out.
 func leave(target string) string {
-	if strings.Contains(target, " ") || target[0] == '=' { // != is a sign of its own
+	if strings.Contains(target, " ") {
 		target = "(" + target + ")"
 	}
 	return "!" + target
