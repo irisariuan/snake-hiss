@@ -45,7 +45,7 @@ type Rules struct {
 func Compile(text string, policy *hiss.Set) (*Rules, []error) {
 	s, errs := hiss.Compile(text, hiss.Interception)
 	if policy != nil {
-		s.Also = []*hiss.Set{policy}
+		s.Also = []*hiss.Set{policy.Naming()}
 	}
 	d := &Rules{set: s, asks: map[*hiss.Rule]bool{}, shut: s.Lost}
 	for _, r := range s.Rules {
