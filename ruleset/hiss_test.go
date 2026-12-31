@@ -2,6 +2,7 @@ package ruleset
 
 import (
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -547,5 +548,88 @@ func TestRoutesByLookup(t *testing.T) {
 		if got := d.RoutesByLookup(1, f); got != x.want {
 			t.Errorf("%s: %v", x.rules, got)
 		}
+	}
+}
+
+func TestClock(t *testing.T) {
+	d, errs := CompileHiss(`var night = false
+on time(22:00) -> set($night, true), turn_on("Work")
+on time(07:00) and weekday == sat -> turn_off("Work")
+on time(02:30) and network("Home") -> turn_on("Home")
+on time(03:30) -> turn_off("Late")
+$night and a.example -> drop`, nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skip(err)
+	}
+	s := NewSessions()
+	home := true
+	facts := func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+		return hiss.Yes(in["name"].Value().Text == "Home"), fact == "network" && home
+	}
+	run := func(from, to time.Time) (out []Turn) {
+		for _, at := range d.Due(from, to) {
+			out = append(out, d.Clock(s, 1, at, facts)...)
+		}
+		return out
+	}
+	on := func(day, h, m, sec int) time.Time { return time.Date(2026, 3, day, h, m, sec, 0, berlin) }
+	work, off, atHome, late := Turn{"Work", true}, Turn{"Work", false}, Turn{"Home", true}, Turn{"Late", false}
+	for _, x := range []struct {
+		from, to time.Time
+		want     []Turn
+	}{
+		{on(5, 21, 59, 30), on(5, 22, 0, 0), []Turn{work}},
+		{on(5, 22, 0, 0), on(5, 22, 0, 59), nil}, // each time once
+		{on(5, 22, 30, 0), on(6, 9, 0, 0), []Turn{atHome, late}},
+		{on(6, 6, 0, 0), on(7, 7, 30, 0), []Turn{work, atHome, late, off}[0:]}, // a day at most, Friday's 7:00 is no Saturday
+		{on(1, 6, 0, 0), on(7, 7, 30, 0), []Turn{work, atHome, late, off}},
+		{on(7, 9, 0, 0), on(7, 8, 0, 0), nil},                                                        // the clock was put back
+		{on(29, 1, 0, 0), on(29, 4, 0, 0), []Turn{atHome, late}},                                     // 2:30 is not there
+		{on(29, 1, 0, 0).AddDate(0, 7, -4), on(29, 4, 0, 0).AddDate(0, 7, -4), []Turn{atHome, late}}, // there twice
+	} {
+		if got := run(x.from, x.to); !slices.Equal(got, x.want) {
+			t.Errorf("%v to %v: %v", x.from, x.to, got)
+		}
+	}
+	if v := s.varsOf(varKey{policy: 1}, d.hiss.set.Vars); v["night"].Num != 1 {
+		t.Error(v)
+	}
+	// It counts for each device, until that sets the variable itself.
+	now := on(5, 22, 0, 0)
+	s.Now = func() time.Time { return now }
+	d, _ = CompileHiss("var night = false\non time(22:00) -> set($night, true, for: 2h)\nday.example -> set($night, false)\nif $night { a.example -> drop }", nil)
+	drops := func(device string) bool {
+		v := s.varsOf(varKey{policy: 2, device: device}, d.hiss.set.Vars)
+		return v["night"].Num == 1
+	}
+	d.Clock(s, 2, now, facts)
+	if !drops("") || !drops("tv") {
+		t.Error("the clock is for all")
+	}
+	now = now.Add(time.Minute)
+	s.setVars(varKey{policy: 2, device: "tv"}, []varSet{{name: "night", v: hiss.Yes(false)}}, d.hiss.set, now)
+	if !drops("") || drops("tv") {
+		t.Error("the TV has its own")
+	}
+	if now = now.Add(2 * time.Hour); drops("") {
+		t.Error("for: is over")
+	}
+	d.Clock(s, 2, on(5, 22, 0, 0).AddDate(0, 0, 1), facts)
+	if now = on(6, 22, 1, 0); !drops("tv") {
+		t.Error("the clock was later")
+	}
+	d, _ = CompileHiss("on time(02:30) and network(\"Home\") -> turn_on(\"Home\")\non time(02:30) and not network(\"x\") -> turn_on(\"No\")\non time(02:30) -> turn_on(\"Work\")", nil)
+	if home = false; !slices.Equal(run(on(5, 2, 0, 0), on(5, 3, 0, 0)), []Turn{work}) {
+		t.Error("it is not known where")
+	}
+	if got := Turns(d.Set()); !slices.Equal(got, []string{"Home", "No", "Work"}) {
+		t.Error(got)
+	}
+	if none, _ := CompileHiss("a.example", nil); none.Timed() || none.Due(on(1, 0, 0, 0), on(2, 0, 0, 0)) != nil {
+		t.Error("no rule has a time")
 	}
 }

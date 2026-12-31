@@ -36,6 +36,12 @@ func lasting(more ...Param) []Param {
 		Param{Name: "share", Doc: "who else it holds for", Kind: Any, Named: true})
 }
 
+// turns are the actions that only the clock starts: simple ones, that a person
+// does with one tap and can take back.
+func turns(name, doc string) Action {
+	return Action{Name: name, Doc: doc, All: true, On: []string{"time"}, Params: []Param{{Name: "policy", Doc: "the name of the policy", Kind: Text, Must: true}}}
+}
+
 // noConnection are the facts that only a connection has.
 var noConnection = []string{"app", "device", "group", "port", "protocol", "extension"}
 
@@ -48,6 +54,7 @@ var Connections = &Place{
 		{Name: "lookup", Doc: "an app looks the name up", Of: Site, Actions: []string{"route", "drop", "set"}, Lasting: []string{"route", "drop"}, Without: []string{"port", "protocol", "extension"}},
 		{Name: "join", Doc: "the device comes onto a network", Of: Text, Fact: "network", Actions: []string{"set"}, Without: noConnection},
 		{Name: "leave", Doc: "the device leaves a network", Of: Text, Fact: "network", Actions: []string{"set"}, Without: noConnection},
+		{Name: "time", Doc: "the clock comes to a time of day, as 22:00", Of: Time, Fact: "time", Actions: []string{"set", "turn_on", "turn_off"}, Without: append([]string{"connected"}, noConnection...)},
 	},
 	Facts: append([]Fact{{Name: "extension", Doc: "what an extension answers", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}}}, connectionFacts...),
 	Actions: []Action{
@@ -55,6 +62,8 @@ var Connections = &Place{
 		{Name: "redirect", Doc: "connects to another site or address instead", Rank: 2, Asked: true, Params: []Param{{Name: "to", Doc: "the site or address", Kind: Target, Must: true}}},
 		{Name: "route", Doc: "sends it through this policy", Rank: 3, Params: lasting(Param{Name: "reverse_dns", Doc: "an address counts by its own name too", Kind: Bool, Named: true})},
 		set,
+		turns("turn_on", "turns a policy on"),
+		turns("turn_off", "turns a policy off"),
 	},
 }
 

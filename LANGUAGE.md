@@ -27,13 +27,14 @@ MITM tab opens it. `!` in front of a line leaves the site out, for every trigger
 
 | Trigger | It starts when | What can be done |
 |---|---|---|
-| `on connect(SITE)` | an app connects; meant when a policy rule names none | everything |
+| `on connect(SITE)` | an app connects; meant when a policy rule names none | everything but `turn_on` and `turn_off` |
 | `on lookup(SITE)` | an app looks the name up | `set`; `route` and `drop` with `for:` |
+| `on time(22:00)` | the clock comes to this time of day | `set`, `turn_on` and `turn_off` |
 | `on join("NAME")`, `on leave("NAME")` | the device changes its network; without a name: any network | `set` |
 | `on request(SITE)` | a request is sent; meant when a MITM rule names none | everything in the MITM tab |
 
 An answer has no trigger of its own: a rule that asks for `status` or
-`response_body` waits for it. A trigger by the clock is not decided yet.
+`response_body` waits for it.
 
 <!-- check: connections -->
 
@@ -46,6 +47,36 @@ on leave("Home") -> set($home, false)
 on lookup(cdn.example) -> route(for: 10m)
 on connect(nas.example) and not $home -> drop
 ```
+
+### By the clock
+
+<!-- check: connections -->
+
+```
+var night = false
+
+on time(22:00) -> set($night, true), turn_on("Work VPN")
+on time(07:00) -> set($night, false)
+on time(08:30) and weekday in [sat, sun] and network("Home") -> turn_off("Work VPN")
+
+$night and games.example -> drop
+```
+
+- `turn_on("NAME")` and `turn_off("NAME")` do what the switch of a policy in the app
+  does, and it stays so until someone or another rule changes it. Only the clock can
+  start them, and they stand in a policy's own rules, not in a rule list.
+- The rules of a policy that is off do nothing, so a policy cannot turn itself on
+  again. Put such lines in another one that stays on.
+- To have rules count at some times only, `time in 22:00..07:00` is simpler: it needs
+  no variable, and is right from the first moment.
+- A time that passes while the device sleeps is caught up on when it wakes, for a day
+  at most, in the right order. While Snake is not running nothing is noted: what
+  passes then is left out.
+- The time of day is that of the device. When the clocks change, a time that is left
+  out comes an hour earlier or later, and one that comes twice counts once.
+- What `set` changes by the clock counts for every device, until one of them sets the
+  variable itself.
+- Nothing repeats every few minutes: write each time down.
 
 ### Several triggers, several actions
 
@@ -67,7 +98,7 @@ ads.example, track.example and port == 443, on lookup(cdn.example)
 - The actions are done from left to right. Two that cannot both be done, such as
   `drop` and `route`, are refused when saving.
 - No `port`, `protocol` or `extension(...)` is known on a lookup, and nothing of a
-  connection on `join` and `leave`: a rule that asks for it there is refused.
+  connection on `join`, `leave` and `time`: a rule that asks for it there is refused.
 - When two triggers of a line fit the same connection, the line is done once.
 - When another line decides the connection instead, the line's `set` is still done.
 - `!` takes one site or group: `!(a.example|b.example)`.

@@ -62,7 +62,7 @@ x.example -> redirect('it) # no
 }
 
 func TestComplete(t *testing.T) {
-	k := Known{Sites: []string{"seen.example"}, Extensions: []string{"pick"}, Networks: []string{"Home"}}
+	k := Known{Sites: []string{"seen.example"}, Extensions: []string{"pick"}, Networks: []string{"Home"}, Policies: []string{"Work"}}
 	for _, x := range []struct {
 		src       string // | is the cursor
 		mitm      bool
@@ -87,6 +87,11 @@ func TestComplete(t *testing.T) {
 		{"fn q() = -> drop\nfn w() = a.example\nb.example -> |", false, "q", "w", ""},
 		{"fn q() = -> drop\nfn w() = a.example\n|", false, "w", "q", ""},
 		{`network("|`, false, `"Home"`, "port", `"`},
+		{"on time(|", false, "22:00", "port seen.example", ""},
+		{"on time(22:00) -> |", false, "set turn_on turn_off", "drop route", ""},
+		{"a.example, on lookup(b.example) -> |", false, "drop route set", "redirect turn_on", ""},
+		{"a.example -> |", false, "drop redirect", "turn_on", ""},
+		{`on time(22:00) -> turn_on("|`, false, `"Work"`, "drop", `"`},
 		{`extension('pi|`, false, `'pick'`, "port", `'pi`},
 		{"const who = 'x'\na.example -> fake(\"hi $|", true, "$path $who", "drop", "$"},
 		{"a.example and method == |", true, "GET POST", "port", ""},

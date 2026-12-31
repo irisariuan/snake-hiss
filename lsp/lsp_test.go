@@ -63,7 +63,7 @@ func TestTalk(t *testing.T) {
 	}
 	for i, want := range []string{
 		`-32002`, `"hoverProvider":true`,
-		`"message":"\"dorp\" is nothing that can be done here (drop, redirect, route, set)","range":{"end":{"character":10,"line":2},"start":{"character":6,"line":2}}`,
+		`"message":"\"dorp\" is nothing that can be done here (drop, redirect, route, set, turn_on, turn_off)","range":{"end":{"character":10,"line":2},"start":{"character":6,"line":2}}`,
 		"```hiss\\nconst a = b.example\\n```",
 		`"range":{"end":{"character":7,"line":1},"start":{"character":6,"line":1}}`,
 		`"newText":"drop","range":{"end":{"character":7,"line":2},"start":{"character":6,"line":2}}`,

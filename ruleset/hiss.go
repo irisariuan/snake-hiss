@@ -36,8 +36,9 @@ type program struct {
 	lasts      map[string][]*hiss.Rule
 	extensions []string
 	shares     []string
-	dns        bool // a rule refuses lookups
-	lookups    bool // a rule starts with a lookup
+	dns        bool  // a rule refuses lookups
+	lookups    bool  // a rule starts with a lookup
+	minutes    []int // of the day, at which a rule starts
 }
 
 // whom are the facts that say who connects.
@@ -91,6 +92,9 @@ func CompileHissAll(texts []string, asn ASNPrefixes) (d *Rules, errs []error) {
 	for _, r := range p.set.Rules {
 		d.routes = d.routes || r.Does("route") != nil || r.Does("redirect") != nil
 		p.lookups = p.lookups || r.Trigger == "lookup"
+		if r.Trigger == "time" && !slices.Contains(p.minutes, r.Minute) {
+			p.minutes = append(p.minutes, r.Minute)
+		}
 		for _, do := range r.Do {
 			if do.Name == "set" {
 				continue
@@ -571,7 +575,7 @@ func (s *Sessions) before(policy int, f Flow, fits func(x session) bool) (at dev
 			at, by, best, ok = k, id, x, true
 		}
 	}
-	for _, k := range [2]devAddr{{f.Device, addr}, {everyone, addr}} {
+	for _, k := range [2]devAddr{{f.Device, addr}, {clockSets, addr}} {
 		for id, x := range s.m[k] {
 			look(k, id, x)
 		}
@@ -586,8 +590,8 @@ func (s *Sessions) before(policy int, f Flow, fits func(x session) bool) (at dev
 // others stays while it lasts. s.mu is held.
 func (s *Sessions) keep(p *program, policy int, f Flow, act action, fits func(x session) bool) {
 	id := s.siteOf(policy, f.Names, act.rule)
-	for _, k := range [2]devAddr{{f.Device, f.Dst.Unmap()}, {everyone, f.Dst.Unmap()}} {
-		if k.device == everyone && (s.ByAddress || !slices.Contains(act.opts.Share, match.ShareGlobal)) {
+	for _, k := range [2]devAddr{{f.Device, f.Dst.Unmap()}, {clockSets, f.Dst.Unmap()}} {
+		if k.device == clockSets && (s.ByAddress || !slices.Contains(act.opts.Share, match.ShareGlobal)) {
 			continue
 		}
 		var cur *session
@@ -663,7 +667,7 @@ func (s *Sessions) at(policy int, device string, addr netip.Addr) (out []session
 		}
 	}
 	add(device)
-	add(everyone)
+	add(clockSets)
 	for other := range s.named[addr] {
 		if other != device {
 			add(other)
@@ -741,7 +745,7 @@ func (p *program) do(a *asked, steps []hiss.Step) {
 		}
 	}
 	if len(set) > 0 && a.f.Sessions != nil && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
-		a.f.Sessions.setVars(varKey{policy: a.policy, device: a.f.Device}, set, p.set)
+		a.f.Sessions.setVars(varKey{policy: a.policy, device: a.f.Device}, set, p.set, a.now)
 	}
 }
 
@@ -791,7 +795,7 @@ func (v *Vars) Now() func(name string) (hiss.Value, bool) {
 // Do carries out a set(...). value works the new value out.
 func (v *Vars) Do(do *hiss.Do, value func(n *hiss.Node) (hiss.Value, bool)) {
 	if x, ok := newVar(v.set, do, value); ok {
-		v.s.setVars(v.key, []varSet{x}, v.set)
+		v.s.setVars(v.key, []varSet{x}, v.set, v.s.Now())
 	}
 }
 
@@ -882,6 +886,99 @@ func (d *Rules) Joined(s *Sessions, policy int, network string, on bool) {
 	d.hiss.do(a, d.hiss.set.Steps(&x))
 }
 
+// Turn is a policy, by its name, that the clock turns on or off.
+type Turn struct {
+	Policy string
+	On     bool
+}
+
+// maxAsleep is how far back rules for the clock are caught up on.
+const maxAsleep = 24 * time.Hour
+
+// Due are the moments after from and not after to at which on time(...) of rules
+// in Hiss starts, in order, each once. It goes back a day at most. A time of day
+// that the clocks leave out in spring comes an hour later or earlier.
+func (d *Rules) Due(from, to time.Time) (out []time.Time) {
+	if d == nil || d.hiss == nil || len(d.hiss.minutes) == 0 {
+		return nil
+	}
+	// The wall clock counts, also while the device slept.
+	from, to = from.Round(0), to.Round(0)
+	if to.Sub(from) > maxAsleep {
+		from = to.Add(-maxAsleep)
+	}
+	from = from.In(to.Location())
+	for day := time.Date(from.Year(), from.Month(), from.Day(), 12, 0, 0, 0, to.Location()); ; day = day.AddDate(0, 0, 1) {
+		for _, m := range d.hiss.minutes {
+			if at := minuteOf(day, m); at.After(from) && !at.After(to) {
+				out = append(out, at)
+			}
+		}
+		if day.After(to) {
+			break
+		}
+	}
+	slices.SortFunc(out, time.Time.Compare)
+	return slices.CompactFunc(out, time.Time.Equal)
+}
+
+func minuteOf(day time.Time, m int) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day(), m/60, m%60, 0, 0, day.Location())
+}
+
+// Timed reports whether some rule starts by the clock.
+func (d *Rules) Timed() bool { return d != nil && d.hiss != nil && len(d.hiss.minutes) > 0 }
+
+// Clock tells rules in Hiss that a moment of Due is there: they set their
+// variables, and what they turn on or off is given back, in order.
+func (d *Rules) Clock(s *Sessions, policy int, at time.Time, facts func(fact string, in map[string]*hiss.Node) (hiss.Value, bool)) (out []Turn) {
+	if !d.Timed() {
+		return nil
+	}
+	p := d.hiss
+	for _, m := range p.minutes {
+		if !minuteOf(at, m).Equal(at) {
+			continue
+		}
+		a := p.ask(policy, Flow{Device: clockSets, Sessions: s, Facts: facts})
+		a.now = at // for: counts from then
+		a.c.Trigger = "time"
+		ask := a.c.Ask
+		a.c.Ask = func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+			switch fact {
+			case "time":
+				return hiss.Value{Kind: hiss.Time, Num: float64(m)}, true
+			case "weekday":
+				return clock(at, fact)
+			}
+			return ask(fact, in)
+		}
+		x := p.set.Decide(&a.c)
+		steps := p.set.Steps(&x)
+		p.do(a, steps)
+		for _, st := range steps {
+			if on := st.Do.Name == "turn_on"; on || st.Do.Name == "turn_off" {
+				out = append(out, Turn{st.Do.Arg("policy").Text, on})
+			}
+		}
+	}
+	return out
+}
+
+// Turns are the names of the policies that rules in Hiss turn on or off.
+func Turns(s *hiss.Set) (out []string) {
+	for _, r := range s.Rules {
+		for _, do := range r.Do {
+			if do.Name == "turn_on" || do.Name == "turn_off" {
+				if n := do.Arg("policy").Text; !slices.Contains(out, n) {
+					out = append(out, n)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // RoutesByLookup reports whether the lookup of f.Names[0] itself would, by a rule
 // in Hiss with on lookup and for:, have the connections that follow go by the
 // policy (Looked). What only may be so does not count. The
@@ -951,29 +1048,45 @@ func (s *Sessions) varsOf(k varKey, vars map[string]hiss.Value) map[string]hiss.
 	now := s.Now()
 	out := map[string]hiss.Value{}
 	for name, was := range vars {
-		k.name = name
-		x, ok := s.vars[k]
-		switch {
-		case !ok:
-		case !x.until.IsZero() && !now.Before(x.until):
-			delete(s.vars, k)
-		case x.v.Kind == was.Kind:
-			out[name] = x.v
+		if v, ok := s.held(k, name, was.Kind, now); ok {
+			out[name] = v
 		}
 	}
 	return out
 }
 
+// clockSets is the device of what the clock sets: it counts for each device, until
+// one sets the variable itself.
+const clockSets = "\x00"
+
+// held is what a variable was set to and still holds: the newer of what the device
+// set and what the clock did.
+func (s *Sessions) held(k varKey, name string, kind hiss.Kind, now time.Time) (v hiss.Value, ok bool) {
+	k.name = name
+	var at time.Time
+	for _, k.device = range []string{k.device, clockSets} {
+		x, had := s.vars[k]
+		switch {
+		case !had:
+		case !x.until.IsZero() && !now.Before(x.until):
+			delete(s.vars, k)
+		case x.v.Kind == kind && (!ok || x.at.After(at)):
+			v, at, ok = x.v, x.at, true
+		}
+	}
+	return v, ok
+}
+
 // maxVars bounds the variables of all devices together.
 const maxVars = 1 << 14
 
-func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set) {
+// setVars gives variables their values, as of now.
+func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.vars == nil {
 		s.vars = map[varKey]varValue{}
 	}
-	now := s.Now()
 	if len(s.vars) >= maxVars { // those set longest ago go, a quarter
 		var at []time.Time
 		for _, v := range s.vars {
@@ -988,9 +1101,8 @@ func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set) {
 	}
 	was := map[string]hiss.Value{}
 	for name, w := range rules.Vars {
-		k.name = name
-		if v, ok := s.vars[k]; ok && v.v.Kind == w.Kind && (v.until.IsZero() || now.Before(v.until)) {
-			was[name] = v.v
+		if v, ok := s.held(k, name, w.Kind, now); ok {
+			was[name] = v
 		}
 	}
 	for _, x := range set {
