@@ -100,6 +100,9 @@ type Place struct {
 	// Names are the actions whose rules name the sites that * stands for; nil:
 	// all.
 	Names []string
+	// Check begins the check of a text by what carries its rules out, as how
+	// long a text to look for can be; what it refuses is left out. nil: none.
+	Check func() func(s *Set, r *Rule) error
 }
 
 // KindOf is what a fact is; "": there is no such fact.
@@ -159,6 +162,9 @@ type Rule struct {
 type Set struct {
 	Rules []*Rule
 	Vars  map[string]Value
+	// Lost: a line with ! could not be read, or it is in an if and it is not
+	// certain where that ends. So it is not known what is left out.
+	Lost  bool
 	place *Place
 	index index
 	// leaving are the rules with !, found by outside.
@@ -207,16 +213,22 @@ type checker struct {
 	made   map[made]*Node
 	lists  map[listed]Value
 	free   map[*Node]bool
-	late   bool // the arguments of an action: a text can wait for the request
+	outIf  bool                        // a line with ! is in an if
+	more   func(s *Set, r *Rule) error // Place.Check
+	late   bool                        // the arguments of an action: a text can wait for the request
 }
 
 // Compile reads a text. A line that cannot be right is left out, with what
 // stands in its { }, and told of. One that never counts, as an earlier line
 // says something else about the same, is told of too, and stays.
 func Compile(src string, place *Place) (*Set, []error) {
-	stmts, errs := parse(src)
+	stmts, outs, errs := parse(src)
 	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, Vars: map[string]Value{}}}
+	if place.Check != nil {
+		c.more = place.Check()
+	}
+	broken := len(errs) > 0
 	// Names first: a rule can stand above what it uses.
 	c.names(stmts, true)
 	c.defined(stmts)
@@ -228,6 +240,7 @@ func Compile(src string, place *Place) (*Set, []error) {
 		}
 	}
 	c.set.outside = newIndex(c.set.leaving)
+	c.set.Lost = outs > len(c.set.leaving) || broken && c.outIf
 	return c.set, c.errs
 }
 
@@ -425,6 +438,7 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 				}
 				made = append(made, r)
 			}
+			c.outIf = c.outIf || st.out && cond != nil
 			for _, r := range made {
 				if x := c.tooEarly(r); x != nil {
 					c.fail(errAt(x.tok, "on %s nothing is known of %s yet: ask for it in a rule for connections", r.Trigger, x.Text))
@@ -472,6 +486,11 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 	}
 	if (&so{up: around}).add(n) {
 		return nil, errAt(q.tok, "this can never be: no site fits all of it")
+	}
+	if c.more != nil {
+		if err := c.more(c.set, r); err != nil {
+			return nil, errAt(q.tok, "%v", err)
+		}
 	}
 	return r, nil
 }

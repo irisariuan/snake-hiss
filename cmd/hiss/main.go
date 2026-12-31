@@ -16,6 +16,7 @@ import (
 
 	hiss "github.com/irisariuan/snake-hiss"
 	"github.com/irisariuan/snake-hiss/convert"
+	_ "github.com/irisariuan/snake-hiss/interception" // what a MITM rule can be
 	"github.com/irisariuan/snake-hiss/lsp"
 )
 

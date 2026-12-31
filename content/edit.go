@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -43,6 +44,11 @@ const Whole = "whole"
 type Request struct {
 	Host, Path string // the path as in the request, without the query
 	Method     string
+	// URL is the address that the app asked for. Only rules with Make need it.
+	URL *url.URL
+	// Done has what was done for the request, so that nothing is done twice at
+	// different places. nil: that is not kept. Only rules with Make need it.
+	Done *Done
 	// Query and Header are those that the app sent, whatever became of them.
 	Query  Query
 	Header http.Header
@@ -53,6 +59,39 @@ type Request struct {
 	Answer http.Header
 }
 
+// Done is what rules did for one request, by any key.
+type Done struct {
+	mu sync.Mutex
+	m  map[any]bool
+}
+
+// Add notes something, and says whether it is new.
+func (d *Done) Add(k any) bool {
+	if d == nil {
+		return true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.m[k] {
+		return false
+	}
+	if d.m == nil {
+		d.m = map[any]bool{}
+	}
+	d.m[k] = true
+	return true
+}
+
+// Has says whether it was noted.
+func (d *Done) Has(k any) bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.m[k]
+}
+
 // AnyStatus is a Request.Status not known yet.
 const AnyStatus = -1
 
@@ -60,7 +99,18 @@ const AnyStatus = -1
 type Range struct{ From, To int }
 
 // Applies reports whether the rule is for a request, whatever is in it.
-func (r *Rule) Applies(q Request) bool { return r.covers(q) }
+func (r *Rule) Applies(q Request) bool { return r.of(q) != nil }
+
+// of is the rule for a request; nil: it is not for it.
+func (r *Rule) of(q Request) *Rule {
+	switch {
+	case !r.covers(q):
+		return nil
+	case r.Make != nil:
+		return r.Make(q)
+	}
+	return r
+}
 
 // covers reports whether the rule is for a request.
 func (r *Rule) covers(q Request) bool {

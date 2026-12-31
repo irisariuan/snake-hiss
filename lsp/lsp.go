@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	hiss "github.com/irisariuan/snake-hiss"
+	_ "github.com/irisariuan/snake-hiss/interception" // what a MITM rule can be
 	"github.com/irisariuan/snake-hiss/suggest"
 )
 

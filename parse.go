@@ -173,16 +173,23 @@ func (p *parser) nested(t token) error {
 	return nil
 }
 
-func parse(src string) ([]*stmt, []error) {
+// parse reads the lines. outs is how many ! it saw, each of which is to be a
+// line that leaves something out.
+func parse(src string) (out []*stmt, outs int, errs []error) {
 	toks, errs := lex(src)
+	for _, t := range toks {
+		if t.kind == tPunct && t.text == "!" || t.kind == tBad && strings.Contains(src[t.pos:t.end], "!") {
+			outs++
+		}
+	}
 	p := &parser{toks: toks, src: src}
 	if t := p.cur(); t.kind == tHead {
 		if p.next(); strings.Fields(t.text)[1] != "2" {
-			return nil, append(errs, errAt(t, "these rules are not in version 2 of the language"))
+			return nil, outs, append(errs, errAt(t, "these rules are not in version 2 of the language"))
 		}
 	}
-	out := p.lines(false, &errs)
-	return out, errs
+	out = p.lines(false, &errs)
+	return out, outs, errs
 }
 
 func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {

@@ -579,7 +579,7 @@ func Ask(rules []*Rule, req *http.Request) {
 		return // in others, conditions guard what is stored at the site
 	}
 	h := req.Header
-	if slices.ContainsFunc(rules, func(r *Rule) bool { return len(r.Answered) > 0 }) {
+	if slices.ContainsFunc(rules, (*Rule).AsksHeaders) {
 		// That nothing has changed is said without most of the headers.
 		h.Del("If-None-Match")
 		h.Del("If-Modified-Since")

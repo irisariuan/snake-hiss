@@ -101,6 +101,16 @@ type Rule struct {
 	// texts it found; those after that stay as they are, and it is below 0.
 	Spare *atomic.Int64
 
+	// Make, if set, gives the rule for a request that has all of the above, or
+	// nil if it is not for that one. It is asked at each place and changes
+	// nothing: that is up to Did.
+	Make func(q Request) *Rule
+	// Some, with Make: it may be for some of the requests only. Late: it asks
+	// for a header of the answer.
+	Some, Late bool
+	// Did, if set, is to be called by whoever is told of a hit.
+	Did func()
+
 	re    *regexp.Regexp
 	parts []string       // of Path, if it has a * in front of its end
 	path  *regexp.Regexp // the same, to find what the stars stand for
@@ -281,8 +291,10 @@ func pathUnder(pat, path string) bool {
 func Pick(rules []*Rule, q Request, direction, where string) []*Rule {
 	var out []*Rule
 	for _, r := range rules {
-		if r.Direction == direction && r.Where == where && r.Action != Fake && r.covers(q) {
-			out = append(out, r)
+		if r.Direction == direction && r.Where == where && r.Action != Fake {
+			if r = r.of(q); r != nil {
+				out = append(out, r)
+			}
 		}
 	}
 	return out

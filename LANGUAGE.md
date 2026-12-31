@@ -145,6 +145,8 @@ and one that has no form in Hiss stays as a comment. What is not the same:
 | a lone `*` in the MITM tab of a policy that has `**`, `*.*` or `not:x.example` alone in its rules: every website, or all but that | those name no site: write `**` in the MITM tab too |
 | `not:` in `route:` and `if:` rules goes by each name of a site by itself | leaves out a site if one of its names, also an alias, fits |
 | a lone `*` in a policy's rules: names without a dot | `/^[^.]*$/` |
+| `part=url` and `part=headers` go by what rules above made of the request | they go by the request as the app sent it |
+| of a `record:` and a `drop:` the one that finds something first ends it | both are done |
 | `part=message` of an extension | no form |
 
 ## Sites
@@ -335,6 +337,32 @@ shop.example and response_header("Content-Type") matches "text/html*"
   that a line with `!` leaves out.
 - `AS13335` fits nothing until its list of addresses is loaded; the app says so.
 
+## What MITM rules see
+
+- A site is opened if a line names it: `app("curl") -> record` alone opens none, it
+  is for the sites that others open. A line with `!` and a path, or one that asks for
+  the request, leaves the site open and those requests alone.
+- `!` and an app that is not known (an iPhone cannot tell it) leave the site closed.
+  With a path the site is open, and for those requests only what blocks counts.
+  A `drop`, or a `run` with `on_fail: drop`, that asks for something not known counts.
+- A rule is asked about the request as the app sent it, whatever other rules make of
+  it. If that decides already, it is done then, else with the answer:
+  `method == GET or status == 404 -> drop`.
+- What passes by is looked through for one text for each rule, with `contains` or
+  `matches /.../`: in `request_body`, `response_body`, `messages` or `anywhere`. Of
+  each body this is the first 1 MB, if it is text. Such a rule can `drop`, `record`,
+  `set` or, for a request, `fake`. That a text is not in there is known only at the
+  end, so `not` does not go with it. `request_url`, `request_headers` and
+  `response_headers` are known at once and go with everything.
+- `drop` and `record` for the same request are both done, whatever comes first. A
+  `set` is done once for each request and each message, before the `drop`.
+- What `$path` and the like put in is written with `%22` for a quotation mark, and
+  alike for `<`, `>` and spaces, so that a link cannot add tags of its own. So is
+  what `set($v, param("id"))` keeps. If an address, a path or a header made like
+  this is not allowed, the action is left out: `rewrite("/n$path")` for `/../x`.
+- If a line with `!` has a mistake, or stands in an `if` and it is not certain where
+  a block ends, no site is opened at all.
+
 ## Mistakes and limits
 
 A line with a mistake is left out and told of; the lines around it stay. If it
@@ -354,6 +382,9 @@ without the condition.
 | names with a `*` or `?` | about 260,000, or 100,000 with two stars and 10 letters |
 | paths with a `*` before their end | about 65,000 letters together |
 | a text once its names are filled in | 1 MB; all together, with the names in sites, 8 MB |
+| rules in the MITM tab that do more than to open a site | 256 |
+| a text to look for in the contents | 1,024 letters |
+| a text to put there | 65,536 letters |
 | regular expressions | about 260,000 steps together; `[a-z]{30}` has 120 |
 | what names and functions stand for | about 260,000 parts together; what is the same in each call counts once |
 | conditions | about 2 million parts together, those of an `if` counted again for each rule in it |
