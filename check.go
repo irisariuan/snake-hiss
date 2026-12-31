@@ -568,7 +568,7 @@ func (c *checker) same(r *Rule) {
 		k := r.Trigger + " " + key(r.Target) + " turns " + key(d.Args[0].Value)
 		if o := c.seen[k]; o == nil {
 			c.seen[k] = r
-		} else if o.Does(d.Name) == nil {
+		} else if !slices.ContainsFunc(o.Do, func(x *Do) bool { return c.text([]*Do{x}) == c.text([]*Do{d}) }) {
 			c.fail(&Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
 		}
 	}

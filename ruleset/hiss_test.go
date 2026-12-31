@@ -678,3 +678,18 @@ func TestSharedKept(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// In the hour that is left out, the earlier time is first, whatever the order.
+func TestClockLeftOut(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skip(err)
+	}
+	at := time.Date(2026, 3, 29, 4, 0, 0, 0, berlin)
+	for _, text := range []string{"on time(02:30) -> turn_on('A')\non time(03:30) -> turn_off('A')", "on time(03:30) -> turn_off('A')\non time(02:30) -> turn_on('A')"} {
+		d := inHiss(t, text)
+		if due := d.Due(at.Add(-3*time.Hour), at); len(due) != 2 || due[0].Minute != 150 || due[1].Minute != 210 {
+			t.Error(due)
+		}
+	}
+}

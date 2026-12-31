@@ -902,6 +902,12 @@ type Moment struct {
 	Minute int       // of that day, as the rule says it
 }
 
+// Compare orders moments: of two at once, as when the clocks go forward, the one
+// that is earlier by the rules is first.
+func (m Moment) Compare(o Moment) int {
+	return cmp.Or(m.At.Compare(o.At), m.Day.Compare(o.Day), m.Minute-o.Minute)
+}
+
 // Due are the moments after from and not after to at which on time(...) of rules
 // in Hiss starts, in order, each once. It goes back a day at most. A time of day
 // that the clocks leave out in spring comes an hour later or earlier.
@@ -923,7 +929,7 @@ func (d *Rules) Due(from, to time.Time) (out []Moment) {
 			}
 		}
 	}
-	slices.SortStableFunc(out, func(a, b Moment) int { return a.At.Compare(b.At) })
+	slices.SortStableFunc(out, func(a, b Moment) int { return a.Compare(b) })
 	return out
 }
 
