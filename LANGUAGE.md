@@ -360,6 +360,9 @@ shop.example and response_header("Content-Type") matches "text/html*"
   alike for `<`, `>` and spaces, so that a link cannot add tags of its own. So is
   what `set($v, param("id"))` keeps. If an address, a path or a header made like
   this is not allowed, the action is left out: `rewrite("/n$path")` for `/../x`.
+  So for `?id=a%20b` it is `$v == "a%20b"` that fits, not `$v == "a b"`.
+- `set($code, status)` waits for the answer, as `set($k, response_header("X-Kind"))`
+  does: what is sent before that still has the value from before.
 - If a line with `!` has a mistake, or stands in an `if` and it is not certain where
   a block ends, no site is opened at all.
 
@@ -406,7 +409,14 @@ one of them fits; for `redirect` it is the name that was asked for.
 ## Versions
 
 - Each policy has a version, for its rules and its MITM tab together. Each rule
-  list has its own, so a policy in version 2 can use a list in version 1.
+  list has its own, so a policy in version 2 can use a list in version 1. One in
+  version 1 cannot use a list in version 2.
+- The rules of a policy and of its lists decide together, the policy's own first.
+  `*` has the sites of all of them. Each text has its own `const` and `fn`; a `var`
+  needs a name that none of the others has.
+- Where the settings let you choose apps for a policy, its rules are asked for those
+  apps only. If none of them has `route` or `redirect`, the policy takes all else of
+  the apps too, as in version 1.
 - What is saved today stays in version 1 and is never rewritten by itself.
 - Both versions are read into the same rules, which one engine decides.
 - A text file says it in its first line: `@rules 2`. Without it, it is version 1.

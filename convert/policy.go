@@ -685,12 +685,15 @@ func (c *converter) findTags(lines []string) {
 
 // free is a name that nothing has yet.
 func (c *converter) free(name string) string {
-	for base := name; c.names[name]; {
+	if c.last == nil {
+		c.last = map[string]int{}
+	}
+	for base := name; c.names[name] || slices.Contains(c.Taken, name); {
 		c.last[base]++
 		name = fmt.Sprintf("%s_%d", base, c.last[base]+1)
 	}
 	if c.names == nil {
-		c.names, c.last = map[string]bool{}, map[string]int{}
+		c.names = map[string]bool{}
 	}
 	c.names[name] = true
 	return name

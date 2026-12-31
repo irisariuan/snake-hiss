@@ -323,6 +323,7 @@ func TestRefuses(t *testing.T) {
 		"a.example -> set_field('a..b', 1)":                                              "field",
 		"a.example -> set_field('a', '{', json: true)":                                   "no JSON",
 		"a.example -> append('')":                                                        "write the text",
+		"var n = 0\na.example and request_body contains 'a' -> set($n, status)":          "gone before",
 	} {
 		_, errs := hiss.Compile(rule, hiss.Interception)
 		if len(errs) == 0 || !strings.Contains(errs[0].Error(), want) {
@@ -366,6 +367,25 @@ a.example/x -> fake("$last")`)
 	step("/x", 200, "\r\n\r\n/on")
 	step("/body", 200, "") // three times found, once done
 	step("/x", 200, "drop")
+}
+
+// What a variable keeps of an answer waits for it.
+func TestVarsOfAnswer(t *testing.T) {
+	d := compiled(t, `var code = 0
+var kind = ""
+a.example/x -> set($code, status), set($kind, response_header("X-Kind"))
+a.example/y and $code == 404 and $kind == "tea" -> drop`)
+	s := ruleset.NewSessions()
+	at := func(path string) string {
+		return exchange{method: "GET", url: "https://a.example" + path, status: 404, answer: http.Header{"X-Kind": {"tea"}}}.run(t, d.For(Conn{Site: "a.example", Device: "d", Policy: 1, Sessions: s}))
+	}
+	if got := at("/y"); strings.Contains(got, "drop") {
+		t.Error("before:", got)
+	}
+	at("/x")
+	if got := at("/y"); !strings.Contains(got, "drop") {
+		t.Error("after:", got)
+	}
 }
 
 func TestVarsChange(t *testing.T) {

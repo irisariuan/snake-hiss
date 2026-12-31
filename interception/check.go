@@ -254,18 +254,32 @@ func (x *rule) does(s *hiss.Set, d *hiss.Do) (out []part, err error) {
 		if d.Name == "fake" && x.late {
 			return nil, errLate
 		}
-		if whole := without(x.Target, nil); !never(whole) {
-			if err := add(part{target: whole}); err != nil {
+		// A variable that keeps something of the answer waits for it.
+		var keeps asks
+		if d.Name == "set" {
+			if err := keeps.of(d.Arg("to")); err != nil {
 				return nil, err
 			}
-			if x.late {
+			x.heads = x.heads || keeps.heads
+		}
+		late := x.late || keeps.late
+		if whole := without(x.Target, nil); !never(whole) {
+			if !keeps.late {
+				if err := add(part{target: whole}); err != nil {
+					return nil, err
+				}
+			}
+			if late {
 				if err := add(part{target: whole, after: true, in: content.Download}); err != nil {
 					return nil, err
 				}
 			}
 		}
 		for _, n := range x.texts {
-			a := atomOf(n, x.late)
+			a := atomOf(n, late)
+			if keeps.late && a.in == content.Upload && a.at == content.Body {
+				return nil, errSent
+			}
 			if d.Name == "fake" {
 				if a.in == content.Download || a.at == content.InMessage {
 					return nil, errLate

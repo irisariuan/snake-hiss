@@ -24,6 +24,9 @@ type Options struct {
 	// Session is how long a session lasts that does not say it, as the settings
 	// have it. 0: the rule then does not say how long, and a Note says so.
 	Session time.Duration
+	// Taken are names that the text is not to use for its own const and var, as
+	// those of the policy that a rule list is for (hiss.Join).
+	Taken []string
 }
 
 // Note is something to know about a line.

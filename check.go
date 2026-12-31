@@ -151,8 +151,10 @@ type Rule struct {
 	Target  *Node
 	Out     bool
 	Do      []*Do
-	// Pos and End are where it stands in the text.
+	// Pos and End are where it stands in the text, and Part is which of the
+	// texts that is (Join).
 	Pos, End int
+	Part     int
 	rank     int
 	all      bool
 	asked    bool // Action.Asked
@@ -170,6 +172,8 @@ type Set struct {
 	// leaving are the rules with !, found by outside.
 	leaving []*Rule
 	outside index
+	// whole is the set that these rules were joined to.
+	whole *Set
 	// Also are the policy's other rules, those of its other places: * has the
 	// sites that they name too. Set it before the first Decide.
 	Also  []*Set
@@ -242,6 +246,36 @@ func Compile(src string, place *Place) (*Set, []error) {
 	c.set.outside = newIndex(c.set.leaving)
 	c.set.Lost = outs > len(c.set.leaving) || broken && c.outIf
 	return c.set, c.errs
+}
+
+// Join makes one set of those of several texts for the same place, as of a policy
+// and the rule lists that it uses. The rules decide together, those of the first
+// text before those of the second, and * has the sites of all. Each text has its
+// own const and fn. A var is kept by its name, so two texts cannot have the same
+// one: that is told of, and the set is not to be used. The given sets belong to the
+// new one.
+func Join(sets ...*Set) (*Set, error) {
+	if len(sets) == 1 {
+		return sets[0], nil
+	}
+	out := &Set{Vars: map[string]Value{}}
+	var err error
+	for i, s := range sets {
+		out.place, out.Lost = s.place, out.Lost || s.Lost
+		for _, r := range s.Rules {
+			r.Part = i
+		}
+		out.Rules, out.leaving = append(out.Rules, s.Rules...), append(out.leaving, s.leaving...)
+		for name, v := range s.Vars {
+			if _, had := out.Vars[name]; had && err == nil {
+				err = fmt.Errorf("two of the texts have a var %s: give one of them another name", name)
+			}
+			out.Vars[name] = v
+		}
+		s.whole = out
+	}
+	out.index, out.outside = newIndex(out.Rules), newIndex(out.leaving)
+	return out, err
 }
 
 func (c *checker) fail(err error) { c.errs = append(c.errs, err) }
