@@ -1,0 +1,98 @@
+package hiss
+
+// The two places that have rules today. A new command or condition is a line
+// here, and what carries it out.
+
+var directions = []string{"request_url", "request_headers", "request_body", "response_headers", "response_body", "messages", "messages_sent", "messages_received"}
+
+var appParams = []Param{
+	{Name: "name", Doc: "its name", Kind: Text}, {Name: "id", Doc: "its id, as com.apple.Safari", Kind: Text, Named: true}, {Name: "folder", Doc: "every app in this folder", Kind: Text, Named: true},
+	{Name: "exact", Doc: "only this name or path, capital letters count", Kind: Text, Named: true}, {Name: "where", Doc: "the folder it stands in", Kind: Text, Named: true}, {Name: "pid", Doc: "the number of the process", Kind: Number, Named: true},
+	{Name: "children", Doc: "also what the app starts", Kind: Any, Named: true},
+}
+
+var connectionFacts = []Fact{
+	{Name: "app", Doc: "the app that connects", Kind: Bool, Params: appParams},
+	{Name: "device", Doc: "the device that connects", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
+	{Name: "network", Doc: "the Wi-Fi or other network the device is on", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
+	{Name: "port", Doc: "the port of the connection", Kind: Number},
+	{Name: "protocol", Doc: "how it connects", Kind: Word, Words: []string{"tcp", "udp", "quic"}},
+	{Name: "time", Doc: "the time of day on the device", Kind: Time},
+	{Name: "weekday", Doc: "the day of the week on the device", Kind: Word, Words: []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}},
+	{Name: "connected", Doc: "the device has a connection to that site now", Kind: Bool, Params: []Param{{Name: "to", Doc: "the site", Kind: Site, Must: true}}},
+}
+
+// parts of the request that "..." can have in it. No text gives these names to
+// something else.
+var parts = []string{"url", "host", "path", "query", "method"}
+
+var set = Action{Name: "set", Doc: "gives a variable a value", All: true, Params: []Param{
+	{Name: "var", Doc: "the variable", Kind: Var, Must: true}, {Name: "to", Doc: "its new value", Kind: Any, Must: true}, {Name: "for", Doc: "how long it holds", Kind: Long, Named: true}}}
+
+func lasting(more ...Param) []Param {
+	return append(more,
+		Param{Name: "for", Doc: "how long it holds", Kind: Long, Named: true},
+		Param{Name: "share", Doc: "who else it holds for", Kind: Any, Named: true})
+}
+
+// Connections are the rules of a policy.
+var Connections = &Place{
+	Name: "connections", Default: "route",
+	Triggers: []Trigger{
+		{Name: "connect", Doc: "an app connects", Of: Target},
+		{Name: "lookup", Doc: "an app looks the name up", Of: Site, Actions: []string{"route", "drop", "set"}, Lasting: []string{"route", "drop"}},
+		{Name: "join", Doc: "the device comes onto a network", Of: Text, Fact: "network", Actions: []string{"set"}},
+		{Name: "leave", Doc: "the device leaves a network", Of: Text, Fact: "network", Actions: []string{"set"}},
+	},
+	Facts: append([]Fact{{Name: "extension", Doc: "what an extension answers", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}}}, connectionFacts...),
+	Actions: []Action{
+		{Name: "drop", Doc: "blocks it", Rank: 1, Params: lasting(Param{Name: "reply", Doc: "what the app sees: refuse, or pretend that nothing answers", Kind: Word, Named: true, Words: []string{"refuse", "pretend"}}, Param{Name: "dns", Doc: "lookups of the name are blocked too", Kind: Bool, Named: true})},
+		{Name: "redirect", Doc: "connects to another site or address instead", Rank: 2, Params: []Param{{Name: "to", Doc: "the site or address", Kind: Target, Must: true}}},
+		{Name: "route", Doc: "sends it through this policy", Rank: 3, Params: lasting(Param{Name: "reverse_dns", Doc: "an address counts by its own name too", Kind: Bool, Named: true})},
+		set,
+	},
+}
+
+func where(must Kind, words []string, name string) Param {
+	return Param{Name: name, Doc: "where", Kind: must, Words: words, Named: true}
+}
+
+// Interception are the rules for what is inside of a site's traffic.
+var Interception = &Place{
+	Name: "interception", Default: "inspect",
+	Parts: parts,
+	// What the site answers starts nothing of its own: status, response_body
+	// and the like say that a rule waits for it.
+	Triggers: []Trigger{{Name: "request", Doc: "a request is sent", Of: Target}},
+	Facts: append([]Fact{
+		{Name: "method", Doc: "the method of the request, as GET", Kind: Word},
+		{Name: "status", Doc: "the status of the answer, as 404", Kind: Number},
+		{Name: "param", Doc: "a parameter of the address, behind the ?", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
+		{Name: "request_header", Doc: "a header of the request", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
+		{Name: "response_header", Doc: "a header of the answer", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
+		{Name: "anywhere", Doc: "all of the request and the answer", Kind: Text},
+		{Name: "request_url", Doc: "the whole address asked for", Kind: Text}, {Name: "request_headers", Doc: "all headers of the request", Kind: Text}, {Name: "request_body", Doc: "what is sent", Kind: Text},
+		{Name: "response_headers", Doc: "all headers of the answer", Kind: Text}, {Name: "response_body", Doc: "what is answered", Kind: Text},
+		{Name: "messages", Doc: "WebSocket messages, both ways", Kind: Text}, {Name: "messages_sent", Doc: "WebSocket messages that are sent", Kind: Text}, {Name: "messages_received", Doc: "WebSocket messages that come back", Kind: Text},
+	}, connectionFacts...),
+	Actions: []Action{
+		{Name: "drop", Doc: "blocks it", Rank: 1},
+		{Name: "fake", Doc: "answers in place of the site", Rank: 2, Params: []Param{{Name: "body", Doc: "what is answered", Kind: Text}, {Name: "status", Doc: "the status, as 404", Kind: Number, Named: true}, {Name: "type", Doc: "the content type, as text/html", Kind: Text, Named: true},
+			{Name: "header", Doc: "a header of the answer, as \"Server: x\"", Kind: Text, Named: true}, {Name: "delay", Doc: "how long it waits first", Kind: Long, Named: true}, {Name: "encoding", Doc: "how the body is written here", Kind: Word, Words: []string{"text", "base64"}, Named: true}}},
+		{Name: "rewrite", Doc: "asks for another address instead", Rank: 3, Params: []Param{{Name: "to", Doc: "the address or path to ask for", Kind: Any, Must: true}}},
+		{Name: "inspect", Doc: "opens the site for the MITM rules", All: true},
+		{Name: "record", Doc: "keeps the request and the answer in Activity", All: true},
+		{Name: "replace", Doc: "puts another text in place of one", All: true, Params: []Param{{Name: "text", Doc: "the text to look for", Kind: Text, Must: true}, {Name: "to", Doc: "the text to put there", Kind: Text, Must: true}, where(Word, directions, "in")}},
+		{Name: "remove", Doc: "takes a text out", All: true, Params: []Param{{Name: "text", Doc: "the text to look for", Kind: Text, Must: true}, where(Word, directions, "in")}},
+		{Name: "append", Doc: "adds a text at the end", All: true, Params: []Param{{Name: "text", Doc: "the text to add", Kind: Text, Must: true}, where(Word, directions, "in")}},
+		{Name: "set_header", Doc: "gives a header this value", All: true, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Text, Must: true}, where(Word, []string{"request", "response"}, "in")}},
+		{Name: "add_header", Doc: "adds a header beside those there are", All: true, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Text, Must: true}, where(Word, []string{"request", "response"}, "in")}},
+		{Name: "remove_header", Doc: "takes a header out", All: true, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, where(Word, []string{"request", "response"}, "in")}},
+		{Name: "set_field", Doc: "changes a field of JSON or Protobuf", All: true, Params: []Param{{Name: "field", Doc: "the path of the field, as user.name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Any, Must: true}, where(Word, []string{"request", "response"}, "in")}},
+		{Name: "append_field", Doc: "adds to a list in JSON or Protobuf", All: true, Params: []Param{{Name: "field", Doc: "the path of the field, as user.name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Any, Must: true}, where(Word, []string{"request", "response"}, "in")}},
+		{Name: "remove_field", Doc: "takes a field of JSON or Protobuf out", All: true, Params: []Param{{Name: "field", Doc: "the path of the field, as user.name", Kind: Text, Must: true}, where(Word, []string{"request", "response"}, "in")}},
+		{Name: "slow", Doc: "delays or slows it", All: true, Params: []Param{{Name: "delay", Doc: "how long it waits first", Kind: Long, Named: true}, {Name: "speed", Doc: "how fast at most, as 50KB a second", Kind: Speed, Named: true}}},
+		{Name: "run", Doc: "lets an extension change it", All: true, Params: []Param{{Name: "extension", Doc: "the name of the extension", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}},
+		set,
+	},
+}

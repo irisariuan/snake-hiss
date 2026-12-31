@@ -1,0 +1,268 @@
+package hiss
+
+import "strings"
+
+// Span is a part of a text and what it is, for its colour. Start and End are
+// bytes.
+type Span struct {
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+	Kind  string `json:"kind"`
+}
+
+// Kinds of a Span. An editor gives each a colour; one it does not know it
+// leaves plain.
+const (
+	SpanComment  = "comment"
+	SpanKeyword  = "keyword"  // const, if, and, on, ...
+	SpanSign     = "sign"     // -> ( ) , == !
+	SpanSite     = "site"     // example.com, **, ~ads
+	SpanAddress  = "address"  // 203.0.113.0/24, AS13335
+	SpanRegex    = "regex"    // /^cdn/
+	SpanValue    = "value"    // 443, 10m, POST, true
+	SpanText     = "text"     // "..."
+	SpanEscape   = "escape"   // \n
+	SpanName     = "name"     // $guests, and where it is made
+	SpanFunction = "function" // ads_of( )
+	SpanType     = "type"     // site, text
+	SpanTrigger  = "trigger"  // connect
+	SpanFact     = "fact"     // port
+	SpanAction   = "action"   // drop
+	SpanArgument = "argument" // for:
+	SpanMistake  = "mistake"  // what cannot be read at all
+)
+
+// Spans are the parts of a text, in order and without overlap. A text with
+// mistakes has them too.
+func Spans(src string, place *Place) []Span {
+	toks, _ := lex(src)
+	out := make([]Span, 0, len(toks))
+	at := 0
+	add := func(from, to int, kind string) {
+		if to > from {
+			out = append(out, Span{from, to, kind})
+		}
+	}
+	w := words{place: place}
+	for i, t := range toks {
+		gap(src, at, t.pos, func(from, to int) { add(from, to, SpanComment) })
+		at = max(at, t.end)
+		switch t.kind {
+		case tString:
+			inText(src, t, add)
+		case tRegex:
+			add(t.pos, t.end, SpanRegex)
+		case tBad:
+			add(t.pos, t.end, SpanMistake)
+		case tPunct:
+			add(t.pos, t.end, SpanSign)
+		case tWord:
+			from := t.pos
+			if n := w.argument(toks, i); n > 0 {
+				add(from, from+n, SpanArgument)
+				from += n
+			}
+			if from < t.end {
+				add(from, t.end, w.kind(toks, i, src[from:t.end]))
+			}
+		}
+		w.pass(t)
+	}
+	return out
+}
+
+// gap finds the comments between two tokens.
+func gap(src string, from, to int, f func(from, to int)) {
+	for from < to {
+		i := strings.IndexByte(src[from:to], '#')
+		if i < 0 {
+			return
+		}
+		from += i
+		end := to
+		if n := strings.IndexByte(src[from:to], '\n'); n >= 0 {
+			end = from + n
+		}
+		f(from, end)
+		from = end
+	}
+}
+
+// inText cuts a "..." at its escapes and at $name.
+func inText(src string, t token, add func(int, int, string)) {
+	if src[t.pos] == '\'' {
+		add(t.pos, t.end, SpanText)
+		return
+	}
+	from := t.pos
+	for i := t.pos + 1; i < t.end-1; {
+		n, kind := 0, SpanEscape
+		switch src[i] {
+		case '\\':
+			n = 2
+		case '$':
+			if m := insideRe.FindStringIndex(src[i:t.end]); m != nil && m[0] == 0 && src[i+1] != '$' {
+				n, kind = m[1], SpanName
+			}
+		}
+		if n == 0 {
+			i++
+			continue
+		}
+		add(from, i, SpanText)
+		add(i, i+n, kind)
+		i += n
+		from = i
+	}
+	add(from, t.end, SpanText)
+}
+
+// words tells what a word is by where it stands. It does not need the text to
+// be right.
+type words struct {
+	place *Place
+	first token // of the rule
+	prev  token
+	depth int
+	do    bool // behind ->
+	begun bool
+	equal bool    // behind the = of a definition
+	calls []token // the name in front of each ( that is open
+}
+
+func (w *words) pass(t token) {
+	if t.kind == tNewline {
+		*w = words{place: w.place}
+		return
+	}
+	if !w.begun {
+		w.begun, w.first = true, t
+	}
+	if t.kind == tPunct {
+		switch t.text {
+		case "(", "[":
+			w.depth++
+			call := token{}
+			if t.text == "(" && w.prev.kind == tWord {
+				call = w.prev
+			}
+			w.calls = append(w.calls, call)
+		case ")", "]":
+			if w.depth--; w.depth < 0 {
+				w.depth = 0
+			}
+			w.calls = w.calls[:min(len(w.calls), w.depth)]
+		case "->":
+			w.do = true
+		case "=":
+			w.equal = w.equal || w.depth == 0
+		case "{", "}":
+			*w = words{place: w.place}
+			return
+		}
+	}
+	w.prev = t
+}
+
+// header: between the parentheses of fn name( ).
+func (w *words) header() bool { return w.first.text == "fn" && !w.equal && w.depth > 0 }
+
+// argument is the length of NAME: at the start of a word in parentheses.
+func (w *words) argument(toks []token, i int) int {
+	t := toks[i]
+	if w.depth == 0 || w.prev.kind != tPunct || w.prev.text != "(" && w.prev.text != "," {
+		return 0
+	}
+	name, _, ok := strings.Cut(t.text, ":")
+	if _, addr := isAddress(t.text); !ok || addr || !nameRe.MatchString(name) {
+		return 0
+	}
+	return len(name) + 1
+}
+
+func (w *words) kind(toks []token, i int, text string) string {
+	next := toks[min(i+1, len(toks)-1)]
+	call := next.kind == tPunct && next.text == "(" && next.glued
+	name := nameRe.MatchString(text)
+	_, addr := isAddress(text)
+	switch {
+	case w.header() && samples[text] != nil && w.prev.kind == tWord || w.header() && samples[text] != nil && text != toks[i].text:
+		return SpanType
+	case text == "true" || text == "false":
+		return SpanValue
+	case reserved[text]:
+		return SpanKeyword
+	case w.prev.kind == tWord && w.prev.text == "on":
+		return SpanTrigger
+	case w.prev.kind == tWord && w.prev.text == "fn":
+		return SpanFunction
+	case w.prev.kind == tWord && (w.prev.text == "const" || w.prev.text == "var") && !w.equal:
+		return SpanName
+	case w.compared():
+		if text[0] == '$' {
+			return SpanName
+		}
+		return SpanValue
+	case text[0] == '$' && nameRe.MatchString(strings.Trim(text[1:], "{}")):
+		return SpanName
+	case addr || asnRe.MatchString(text):
+		return SpanAddress
+	case w.do && w.depth == 0:
+		if find(w.place.Actions, text, func(a Action) string { return a.Name }) != nil {
+			return SpanAction
+		}
+		return SpanFunction
+	case w.do && strings.HasPrefix(text, "$"):
+		return SpanName
+	case w.do && w.depth > 0 && (name || wordValue(text)):
+		if call {
+			return SpanFunction
+		}
+		if find(w.place.Facts, text, func(f Fact) string { return f.Name }) != nil && !w.inAction() {
+			return SpanFact
+		}
+		return SpanValue
+	case wordValue(text):
+		return SpanValue
+	case name && find(w.place.Facts, text, func(f Fact) string { return f.Name }) != nil:
+		return SpanFact
+	case name && call:
+		return SpanFunction
+	case name && w.depth == 0 && !strings.ContainsAny(text, "."):
+		return SpanValue
+	}
+	return SpanSite
+}
+
+// compared: behind == and the like, or in the list there.
+func (w *words) compared() bool {
+	p := w.prev
+	if len(w.calls) > 0 && w.calls[len(w.calls)-1].text == "" && w.calls[len(w.calls)-1].kind == 0 && p.kind == tPunct && (p.text == "[" || p.text == ",") {
+		return w.first.kind == tWord || p.text == "["
+	}
+	return p.kind == tPunct && strings.Contains(" == != < <= > >= ", " "+p.text+" ") || p.kind == tWord && (p.text == "in" || p.text == "contains" || p.text == "matches")
+}
+
+func (w *words) inAction() bool {
+	return len(w.calls) > 0 && find(w.place.Actions, w.calls[len(w.calls)-1].text, func(a Action) string { return a.Name }) != nil
+}
+
+// wordValue: a number, a length of time, a speed, a time of day or a range.
+func wordValue(s string) bool {
+	if a, b, ok := strings.Cut(s, ".."); ok && a != "" && b != "" {
+		return wordValue(a) && wordValue(b)
+	}
+	if longRe.MatchString(s) || speedRe.MatchString(s) || timeRe.MatchString(s) {
+		return true
+	}
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+func find[T any](list []T, name string, of func(T) string) *T {
+	for i := range list {
+		if of(list[i]) == name {
+			return &list[i]
+		}
+	}
+	return nil
+}

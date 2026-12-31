@@ -1,0 +1,430 @@
+package hiss
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/irisariuan/snake-hiss/suggest"
+)
+
+// Known is what an editor can suggest beyond the language itself.
+type Known struct {
+	Sites      []string // seen lately, newest first
+	Extensions []string
+	Networks   []string
+	Devices    []string
+}
+
+const maxItems = 50
+
+// Complete is what can go at the cursor, a byte of the text.
+func Complete(src string, cursor int, place *Place, k Known) *suggest.Completion {
+	cursor = max(0, min(cursor, len(src)))
+	toks, _ := lex(src[:cursor])
+	w := words{place: place}
+	start, last, text := cursor, token{}, false
+	for _, t := range toks {
+		if t.kind == tEOF || t.kind == tNewline && t.pos == cursor {
+			break
+		}
+		if t.kind == tBad && strings.IndexByte("\"'", src[t.pos]) >= 0 {
+			start, last, text = t.pos, t, true
+			break
+		}
+		if t.end == cursor && t.kind == tWord {
+			start, last = t.pos, t
+			break
+		}
+		w.pass(t)
+	}
+	c := completer{w: w, src: src, place: place, known: k, names: definitions(src)}
+	if commented(src[:cursor], start) {
+		return &suggest.Completion{Start: suggest.Units(src[:cursor]), End: suggest.Units(src[:cursor]), Items: []suggest.Item{}}
+	}
+	typed := src[start:cursor]
+	if text {
+		start, typed = c.inText(start, cursor)
+	} else {
+		if n := w.argument([]token{last}, 0); last.kind == tWord && n > 0 {
+			start, typed, c.arg = start+n, typed[n:], typed[:n-1]
+		}
+		c.all()
+	}
+	items := make([]suggest.Item, 0, len(c.items))
+	seen := map[string]bool{}
+	for _, exact := range []bool{true, false} { // what begins so first
+		for _, it := range c.items {
+			begins := strings.HasPrefix(strings.ToLower(it.Text), strings.ToLower(typed))
+			if begins == exact && (begins || len(typed) > 1 && strings.Contains(strings.ToLower(it.Text), strings.ToLower(typed))) && it.Text != typed && !seen[it.Text] && len(items) < maxItems {
+				seen[it.Text] = true
+				items = append(items, it)
+			}
+		}
+	}
+	return &suggest.Completion{Start: suggest.Units(src[:start]), End: suggest.Units(src[:cursor]), Items: items}
+}
+
+// commented: the end of s is in a comment.
+func commented(s string, from int) bool {
+	at := 0
+	toks, _ := lex(s)
+	for _, t := range toks {
+		if t.kind != tEOF && t.kind != tNewline && t.end <= from {
+			at = max(at, t.end)
+		}
+	}
+	end := 0
+	gap(s, at, from, func(_, to int) { end = to })
+	return end > 0 && end == len(s)
+}
+
+type completer struct {
+	w     words
+	arg   string // NAME of NAME: in front of the cursor
+	src   string
+	place *Place
+	known Known
+	names []Definition
+	items []suggest.Item
+}
+
+func (c *completer) add(kind, text, detail string) {
+	c.items = append(c.items, suggest.Item{Text: text, Detail: detail, Kind: kind})
+}
+
+func (c *completer) all() {
+	w, p := &c.w, c.w.prev
+	is := func(s string) bool { return (p.kind == tPunct || p.kind == tWord) && p.text == s }
+	switch {
+	case w.header():
+		if !is("(") && !is(",") {
+			for _, t := range strings.Split(typeNames, ", ") {
+				c.add("value", t, "")
+			}
+		}
+	case w.begun && is("on"):
+		for _, t := range c.place.Triggers {
+			c.add("keyword", t.Name, t.Doc)
+		}
+	case is("const"), is("var"), is("fn"):
+	case w.compared():
+		c.compared()
+	case w.do && w.depth == 0 && (is("->") || is(",")):
+		c.actions()
+	case w.depth > 0 && c.call() != nil && (is("(") || is(",") || c.arg != "" || p.kind == tWord && strings.HasSuffix(p.text, ":")):
+		c.arguments(c.call(), p)
+	case !w.begun || is("(") || is("|") || is(",") || is("and") || is("or") || is("not") || is("if") || is("!") || is("="):
+		c.conditions(!w.begun)
+	case p.kind == tWord && find(c.place.Facts, p.text, func(f Fact) string { return f.Name }) != nil && !w.do:
+		c.operators(true)
+		c.goesOn()
+	case !w.do:
+		if is(")") {
+			c.operators(false)
+		}
+		c.goesOn()
+	}
+}
+
+func (c *completer) goesOn() {
+	if c.w.depth == 0 && c.w.first.text != "if" {
+		c.add("keyword", "->", "what to do")
+	}
+	c.add("keyword", "and", "both have to fit")
+	c.add("keyword", "or", "one of them has to fit")
+}
+
+func (c *completer) operators(all bool) {
+	for _, o := range [][2]string{{"==", "is"}, {"!=", "is not"}, {"in", "one of a list, or in a range: in [GET, POST], in 400..499"}, {"contains", "has this text in it"}, {"matches", "a text with *, or a /regular expression/"}} {
+		c.add("keyword", o[0], o[1])
+	}
+	if all {
+		c.add("keyword", "<", "less than")
+		c.add("keyword", ">", "more than")
+	}
+}
+
+func (c *completer) actions() {
+	for _, a := range c.place.Actions {
+		c.add("keyword", a.Name, a.Doc)
+	}
+	for _, d := range c.names {
+		if d.Kind == "fn" && d.does {
+			c.add("name", d.Name, d.Line)
+		}
+	}
+}
+
+func (c *completer) conditions(begin bool) {
+	if begin {
+		for _, k := range [][2]string{{"on", "what starts the rule"}, {"if", "rules that count only while something is so"}, {"const", "a name for what is used more than once"}, {"var", "remembers a value for each device"}, {"fn", "a name with parameters"}} {
+			c.add("keyword", k[0], k[1])
+		}
+	} else {
+		c.add("keyword", "not", "everything but")
+	}
+	for _, d := range c.names {
+		switch {
+		case d.Kind == "fn" && !d.does:
+			c.add("name", d.Name, d.Line)
+		case d.Kind != "fn":
+			c.add("name", "$"+d.Name, d.Line)
+		}
+	}
+	for _, f := range c.place.Facts {
+		c.add("keyword", f.Name, f.Doc)
+	}
+	c.sites()
+}
+
+func (c *completer) sites() {
+	for _, s := range c.known.Sites {
+		c.add("recent", s, "")
+	}
+	c.add("value", "**", "every website")
+	c.add("value", "*", "every site this policy names")
+}
+
+// compared: values of the fact on the left.
+func (c *completer) compared() {
+	toks, _ := lex(c.src[:c.w.prev.end])
+	for i := len(toks) - 1; i >= 0 && toks[i].pos >= c.w.first.pos; i-- {
+		if f := find(c.place.Facts, toks[i].text, func(f Fact) string { return f.Name }); f != nil && toks[i].kind == tWord {
+			c.values(f.Kind, f.Words)
+			if f.Name == "method" {
+				for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
+					c.add("value", m, "")
+				}
+			}
+			return
+		}
+	}
+}
+
+func (c *completer) values(k Kind, list []string) {
+	for _, w := range list {
+		c.add("value", w, "")
+	}
+	examples := map[Kind][]string{Bool: {"true", "false"}, Long: {"10m", "1h", "1d"}, Speed: {"50KB", "1MB"}, Time: {"22:00..07:00"}}
+	for _, e := range examples[k] {
+		c.add("value", e, "")
+	}
+	if k == Site || k == Target {
+		c.sites()
+	}
+	for _, d := range c.names {
+		if k == Var && d.Kind == "var" || k != Var && d.Kind != "fn" {
+			c.add("name", "$"+d.Name, d.Line)
+		}
+	}
+}
+
+// call is what the open ( belongs to.
+func (c *completer) call() []Param {
+	if len(c.w.calls) == 0 {
+		return nil
+	}
+	return params(c.place, c.w.calls[len(c.w.calls)-1].text, c.w.do && c.w.depth == 1)
+}
+
+func params(p *Place, name string, action bool) []Param {
+	if a := find(p.Actions, name, func(a Action) string { return a.Name }); a != nil && action {
+		return a.Params
+	}
+	if f := find(p.Facts, name, func(f Fact) string { return f.Name }); f != nil {
+		return f.Params
+	}
+	return nil
+}
+
+func (c *completer) arguments(list []Param, prev token) {
+	if name := c.arg; name != "" || prev.kind == tWord && strings.HasSuffix(prev.text, ":") {
+		if name == "" {
+			name = strings.TrimSuffix(prev.text, ":")
+		}
+		if q := find(list, name, func(q Param) string { return q.Name }); q != nil {
+			c.values(q.Kind, q.Words)
+		}
+		return
+	}
+	open := c.w.calls[len(c.w.calls)-1]
+	used := c.src[open.pos:c.w.prev.end]
+	n := 0 // how many stand there without a name
+	if c.w.prev.text == "," {
+		n = strings.Count(used, ",")
+	}
+	at := 0
+	for _, q := range list {
+		if strings.Contains(used, "("+q.Name+":") || strings.Contains(used, " "+q.Name+":") || strings.Contains(used, ","+q.Name+":") {
+			continue
+		}
+		if q.Named {
+			c.add("keyword", q.Name+":", q.Doc)
+			continue
+		}
+		if at == n {
+			c.values(q.Kind, q.Words)
+		}
+		at++
+	}
+}
+
+// inText suggests names behind a $, and values for the whole text.
+func (c *completer) inText(from, cursor int) (int, string) {
+	in := c.src[from:cursor]
+	if i := strings.LastIndexByte(in, '$'); i > 0 && in[0] == '"' && (nameRe.MatchString(in[i+1:]) || in[i+1:] == "") {
+		for _, p := range c.place.Parts {
+			c.add("value", "$"+p, "of the request")
+		}
+		for _, d := range c.names {
+			if d.Kind != "fn" {
+				c.add("name", "$"+d.Name, d.Line)
+			}
+		}
+		return from + i, in[i:]
+	}
+	call := ""
+	if len(c.w.calls) > 0 {
+		call = c.w.calls[len(c.w.calls)-1].text
+	}
+	lists := map[string][]string{"extension": c.known.Extensions, "run": c.known.Extensions, "network": c.known.Networks, "join": c.known.Networks, "leave": c.known.Networks, "device": c.known.Devices}
+	for _, v := range lists[call] {
+		if !strings.ContainsAny(v, "'\"\\$\n") {
+			c.add("name", in[:1]+v+in[:1], "")
+		}
+	}
+	return from, in
+}
+
+// Definition is a name that a text gives to something.
+type Definition struct {
+	Name  string
+	Kind  string // const, var, fn
+	Start int    // of the name, in bytes
+	End   int
+	Line  string // as it is written
+	does  bool   // a fn that is an action
+}
+
+func definitions(src string) (out []Definition) {
+	toks, _ := lex(src)
+	for i := 0; i+1 < len(toks); i++ {
+		t, n := toks[i], toks[i+1]
+		if t.kind != tWord || t.text != "const" && t.text != "var" && t.text != "fn" || i > 0 && toks[i-1].kind != tNewline || n.kind != tWord || !nameRe.MatchString(n.text) {
+			continue
+		}
+		d := Definition{Name: n.text, Kind: t.text, Start: n.pos, End: n.end}
+		j := i
+		for ; toks[j].kind != tNewline && toks[j].kind != tEOF; j++ {
+			d.does = d.does || toks[j].kind == tPunct && toks[j].text == "->"
+		}
+		d.Line = strings.Join(strings.Fields(src[t.pos:toks[j-1].end]), " ")
+		out = append(out, d)
+	}
+	return out
+}
+
+// Definitions are the names a text defines, in order.
+func Definitions(src string) []Definition { return definitions(src) }
+
+// Info is what is known of the word at a place in a text.
+type Info struct {
+	Start, End int
+	Text       string // what it is, as code
+	Doc        string // and in words
+	Defined    *Definition
+}
+
+// At tells of the word at a byte of the text; nil: there is nothing to say.
+func At(src string, at int, place *Place) *Info {
+	spans := Spans(src, place)
+	i := slices.IndexFunc(spans, func(s Span) bool { return s.Start <= at && at < s.End })
+	if i < 0 {
+		return nil
+	}
+	s := spans[i]
+	word := src[s.Start:s.End]
+	info := &Info{Start: s.Start, End: s.End}
+	switch s.Kind {
+	case SpanFact:
+		f := find(place.Facts, word, func(f Fact) string { return f.Name })
+		info.Text, info.Doc = f.Name+list(f.Params)+": "+typeOf(f.Kind, f.Words), f.Doc
+	case SpanAction:
+		a := find(place.Actions, word, func(a Action) string { return a.Name })
+		info.Text, info.Doc = a.Name+list(a.Params), a.Doc
+	case SpanTrigger:
+		t := find(place.Triggers, word, func(t Trigger) string { return t.Name })
+		if t == nil {
+			return nil
+		}
+		info.Text, info.Doc = "on "+t.Name, t.Doc
+	case SpanArgument:
+		q := argument(src, s.Start, strings.TrimSuffix(word, ":"), place)
+		if q == nil {
+			return nil
+		}
+		info.Text, info.Doc = q.Name+": "+typeOf(q.Kind, q.Words), q.Doc
+	case SpanName, SpanFunction:
+		name := strings.Trim(word, "${}")
+		for _, d := range definitions(src) {
+			if d.Name == name && (d.Kind == "fn") == (s.Kind == SpanFunction) {
+				info.Text, info.Defined = d.Line, &d
+				return info
+			}
+		}
+		if !slices.Contains(place.Parts, name) {
+			return nil
+		}
+		info.Text, info.Doc = "$"+name, "of the request"
+	case SpanSite:
+		switch word {
+		case "**":
+			info.Text, info.Doc = "**", "every website"
+		case "*":
+			info.Text, info.Doc = "*", "every site this policy names"
+		default:
+			return nil
+		}
+	default:
+		return nil
+	}
+	return info
+}
+
+// argument finds the parameter behind NAME: at a place in a text.
+func argument(src string, at int, name string, place *Place) *Param {
+	toks, _ := lex(src)
+	w := words{place: place}
+	for _, t := range toks {
+		if t.pos >= at {
+			break
+		}
+		w.pass(t)
+	}
+	c := completer{w: w, place: place}
+	return find(c.call(), name, func(q Param) string { return q.Name })
+}
+
+func typeOf(k Kind, words []string) string {
+	if len(words) > 0 {
+		return strings.Join(words, " | ")
+	}
+	return string(k)
+}
+
+func list(ps []Param) string {
+	if len(ps) == 0 {
+		return ""
+	}
+	return "(" + join(ps, func(q Param) string {
+		s := q.Name
+		if q.Named {
+			s += ": "
+			s += typeOf(q.Kind, q.Words)
+		}
+		if !q.Must {
+			s += "?"
+		}
+		return s
+	}) + ")"
+}
