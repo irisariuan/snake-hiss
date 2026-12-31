@@ -342,6 +342,11 @@ type Step struct {
 	Do   *Do
 }
 
+// same: each trigger of a line has a rule of its own, but the line is done once.
+func (s Step) same(o Step) bool {
+	return s.Rule.Pos == o.Rule.Pos && slices.Index(s.Rule.Do, s.Do) == slices.Index(o.Rule.Do, o.Do)
+}
+
 // Steps are all that is to be done, from top to bottom and in a line from left
 // to right. Of a rule that another one beats, what does not exclude the other
 // is still done: a.example -> drop, set($seen, true). Nothing, while the
@@ -359,7 +364,7 @@ func (s *Set) Steps(d *Decision, before ...Step) (out []Step) {
 	slices.SortStableFunc(rules, func(a, b *Rule) int { return a.Pos - b.Pos })
 	for _, r := range rules {
 		for _, a := range r.Do {
-			if x := find(s.place.Actions, a.Name, func(x Action) string { return x.Name }); (r == d.One || x != nil && x.All) && !slices.Contains(before, Step{r, a}) {
+			if x := find(s.place.Actions, a.Name, func(x Action) string { return x.Name }); (r == d.One || x != nil && x.All) && !slices.ContainsFunc(before, Step{r, a}.same) {
 				out = append(out, Step{r, a})
 			}
 		}

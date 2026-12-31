@@ -281,8 +281,10 @@ shop.example and response_header("Content-Type") matches "text/html*"
 
 A line with a mistake is left out and told of; the lines around it stay. If it
 is an `if`, all in its `{ }` is left out with it, as those rules would
-otherwise count without their condition. If a quotation mark is missing and it
-cannot be told where a block ends, the whole block is left out.
+otherwise count without their condition. If a quotation mark or a `{` is
+missing and it cannot be told where a block ends, all that could be in the
+block is left out, up to the `}` that is then one too many. The message at that
+`}` says from which line on.
 
 | What | At most |
 |---|---|
@@ -290,10 +292,13 @@ cannot be told where a block ends, the whole block is left out.
 | functions and names that use each other | 16 levels |
 | a site with its path | 4,096 letters |
 | a text once its names are filled in | 1 MB; all together 8 MB |
-| regular expressions | about 260,000 steps together; `[a-z]{30}` has about 90 |
+| regular expressions | about 260,000 steps together; `[a-z]{30}` has 120 |
+| what names and functions stand for | about 260,000 parts together; what is the same in each call counts once |
 | conditions | about 2 million parts together, those of an `if` counted again for each rule in it |
 
-A line that does not fit any more is refused by itself.
+A line that does not fit any more is refused by itself. The exception is what
+names and functions stand for: once that is used up, the later lines that use a
+`$name` or a function are refused too. Plain lines stay.
 
 ## Which rule wins
 

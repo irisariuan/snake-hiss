@@ -104,7 +104,7 @@ func (p *Place) KindOf(fact string) Kind {
 // Limits of what a text can grow to.
 const (
 	maxDepth = 16
-	maxNodes = 1 << 17 // that names stand for
+	maxNodes = 1 << 18 // that names stand for
 	maxText  = 1 << 20 // of one text once its names are filled in
 	maxTexts = 8 << 20 // and of all
 	// The steps of all regular expressions, about 40 bytes each, and the
@@ -182,6 +182,7 @@ type checker struct {
 	asked  int
 	made   map[made]*Node
 	lists  map[listed]Value
+	free   map[*Node]bool
 	late   bool // the arguments of an action: a text can wait for the request
 }
 
@@ -190,7 +191,7 @@ type checker struct {
 // says something else about the same, is told of too, and stays.
 func Compile(src string, place *Place) (*Set, []error) {
 	stmts, errs := parse(src)
-	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{},
+	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, Vars: map[string]Value{}}}
 	// Names first: a rule can stand above what it uses.
 	c.names(stmts, true)
@@ -929,7 +930,10 @@ func (c *checker) inside(text string, in *scope, t token, depth int) (string, er
 // stays: a var, or a part of the request.
 func (c *checker) filled(n *Node, in *scope, depth int) (*Node, error) {
 	var err error
-	late, size := false, 0
+	late, size := false, len(n.Text)
+	if c.texts+size > maxTexts {
+		return nil, errAt(n.tok, "all texts together are too long once their names are filled in")
+	}
 	out := insideRe.ReplaceAllStringFunc(n.Text, func(m string) string {
 		if err != nil || m == "$$" {
 			return m
@@ -966,8 +970,8 @@ func (c *checker) filled(n *Node, in *scope, depth int) (*Node, error) {
 // named is the one name, word or text that $name stands for; nil: that is only
 // known when the rule is used.
 func (c *checker) named(name string, in *scope, t token, depth int) (*Node, error) {
-	if c.nodes++; c.nodes > maxNodes {
-		return nil, errAt(t, "the rules are too large once their names are filled in")
+	if err := c.grow(1, t); err != nil {
+		return nil, err
 	}
 	n, at, ok := in.get(name)
 	if !ok {
@@ -999,7 +1003,14 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 		return c.filled(n, in, depth)
 	case n.Op == OpText || n.Op == OpWord || n.Op == OpRegex:
 		return n, nil
+	case n.Op == OpList && in != c.consts && c.fixed(n):
+		return c.once(n, c.consts, depth, true)
 	case n.Op == OpList:
+		if depth > 0 {
+			if err := c.grow(len(n.Kids), n.tok); err != nil {
+				return nil, err
+			}
+		}
 		out := *n
 		out.Kids = slices.Clone(n.Kids)
 		for i, k := range n.Kids {
@@ -1042,6 +1053,34 @@ func (c *checker) once(n *Node, at *scope, depth int, value bool) (*Node, error)
 	return x, err
 }
 
+// fixed: there is no $name in it, so a part of a function is the same in each
+// call.
+func (c *checker) fixed(n *Node) bool {
+	if n == nil {
+		return true
+	}
+	if ok, done := c.free[n]; done {
+		return ok
+	}
+	ok := n.Op != OpRef && (n.Op == OpRegex || !strings.Contains(n.Text, "$"))
+	for _, k := range n.Kids {
+		ok = ok && c.fixed(k)
+	}
+	for _, a := range n.Args {
+		ok = ok && c.fixed(a.Value)
+	}
+	c.free[n] = ok
+	return ok
+}
+
+// grow counts what names stand for.
+func (c *checker) grow(n int, t token) error {
+	if c.nodes += n; c.nodes > maxNodes {
+		return errAt(t, "the rules are too large once their names are filled in")
+	}
+	return nil
+}
+
 type made struct {
 	n     *Node
 	value bool
@@ -1055,11 +1094,13 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	if n.m != nil {
 		return n, nil
 	}
-	if depth > 0 {
-		c.nodes++
+	if in != c.consts && c.fixed(n) {
+		return c.once(n, c.consts, depth, false)
 	}
-	if c.nodes > maxNodes {
-		return nil, errAt(n.tok, "the rules are too large once their names are filled in")
+	if depth > 0 {
+		if err := c.grow(1, n.tok); err != nil {
+			return nil, err
+		}
 	}
 	switch n.Op {
 	case OpAnd, OpOr, OpNot:
@@ -1305,6 +1346,9 @@ func (c *checker) site(text string, t token) (*Node, error) {
 // inPath: * is any text up to the next /, at the end any text; ** any text. A
 // path without a * at its end also has all that is below it.
 func inPath(p, path string) bool {
+	if strings.Contains(p, "**") && strings.Contains(strings.ReplaceAll(p, "**", ""), "*") {
+		return inPathOf2(p, path)
+	}
 	type back struct{ p, i int } // where to go on when one more letter is under the star
 	var one, all back
 	i, j := 0, 0
@@ -1341,6 +1385,44 @@ func inPath(p, path string) bool {
 		default:
 			return false
 		}
+	}
+}
+
+// inPathOf2 is inPath for * and ** in one path: trying each place of the one
+// for each of the other would take too long. on are the places in p that fit
+// what was read of the path.
+func inPathOf2(p, path string) bool {
+	on, next := make([]bool, len(p)+1), make([]bool, len(p)+1)
+	on[0] = true
+	for i := 0; ; i++ {
+		clear(next)
+		for j := 0; j <= len(p); j++ {
+			switch {
+			case !on[j]:
+			case j == len(p):
+				if i == len(path) || path[i] == '/' {
+					return true
+				}
+			case p[j] == '*':
+				k := j + 1
+				if k < len(p) && p[k] == '*' {
+					k++
+				}
+				if k == len(p) {
+					return true
+				}
+				on[k] = true
+				if i < len(path) && (k == j+2 || path[i] != '/') {
+					next[j] = true
+				}
+			case i < len(path) && p[j] == path[i]:
+				next[j+1] = true
+			}
+		}
+		if i == len(path) {
+			return false
+		}
+		on, next = next, on
 	}
 }
 

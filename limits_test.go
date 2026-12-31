@@ -25,27 +25,30 @@ func TestLimits(t *testing.T) {
 		"parentheses": many("(", 1<<20), "not": many("not ", 1<<20), "brackets": "a.example and port in " + many("[", 1<<20),
 		"ifs": many("if $a {\n", 1<<17), "else ifs": "var a = true\nif $a {\n" + many("} else if $a {\n", 20000) + "}",
 		"open parentheses": lines("(a%d.example or", 50000), "arrows": lines("(a%d.example -> drop", 50000),
-		"texts":          "const a = '" + many("x", 1<<20) + "'\n" + lines(`h%d.example -> fake("$a!")`, 1500),
-		"regexes":        lines(`/x%d(?:[a-z]{30}){30}/ -> drop`, 20000),
-		"conditions":     "if " + many("not ~aa and ", 3000) + "port == 1 {\n" + lines("h%d.example -> drop", 3000) + "}",
-		"else chain":     "if port == 0 {\n" + lines("} else if port == %d {", 90) + "}",
-		"one line":       "a.example" + many(" and not b.example", 20000) + " -> drop",
-		"sites":          "~a" + strings.ReplaceAll(strings.TrimSpace(lines("~and~not~~x%d", 10000)), "\n", "") + " -> drop",
-		"dollars":        `a.example -> fake("` + many("$5", 200000) + `")`,
-		"empty lines":    "a.example" + many("\n", 400000) + "-> drop",
-		"comments":       many("# x\n", 200000),
-		"words":          "a.example -> drop(" + many("a, ", 100000) + ")",
-		"long word":      many("a.", 200000) + "example -> drop",
-		"wrong lines":    lines("||ads%d.example^", 100000),
-		"wrong texts":    lines("a%d.example -> 'x", 100000),
-		"long path":      "a.example/" + many("a*", 2<<20) + " -> drop",
-		"stars":          lines("h%d.example/"+many("a*", 1000)+"b -> drop", 500),
-		"const site":     "const a = " + many("a", 1<<20) + "\n" + lines("~${a}b%d -> drop", 1500),
-		"const path":     "const a = '" + many("ab*", 30000) + "'\n" + lines("h%d.example/$a -> drop", 60),
-		"const sites":    "const w = (a.example" + many(" or b.example", 1000) + ")\n" + lines("$w and port == %d -> drop", 3000),
-		"const list":     "const w = [1" + many(",1", 50000) + "]\n" + lines("h%d.example and port in $w -> drop", 150),
-		"wrong in ( )":   "a.example and (\n" + many("'x\n", 120000),
-		"nothing closed": many("a.example -> fake('{\n", 50000),
+		"texts":              "const a = '" + many("x", 1<<20) + "'\n" + lines(`h%d.example -> fake("$a!")`, 1500),
+		"regexes":            lines(`/x%d(?:[a-z]{30}){30}/ -> drop`, 20000),
+		"conditions":         "if " + many("not ~aa and ", 3000) + "port == 1 {\n" + lines("h%d.example -> drop", 3000) + "}",
+		"else chain":         "if port == 0 {\n" + lines("} else if port == %d {", 90) + "}",
+		"one line":           "a.example" + many(" and not b.example", 20000) + " -> drop",
+		"sites":              "~a" + strings.ReplaceAll(strings.TrimSpace(lines("~and~not~~x%d", 10000)), "\n", "") + " -> drop",
+		"dollars":            `a.example -> fake("` + many("$5", 200000) + `")`,
+		"empty lines":        "a.example" + many("\n", 400000) + "-> drop",
+		"comments":           many("# x\n", 200000),
+		"words":              "a.example -> drop(" + many("a, ", 100000) + ")",
+		"long word":          many("a.", 200000) + "example -> drop",
+		"wrong lines":        lines("||ads%d.example^", 100000),
+		"wrong texts":        lines("a%d.example -> 'x", 100000),
+		"long path":          "a.example/" + many("a*", 2<<20) + " -> drop",
+		"stars":              lines("h%d.example/"+many("a*", 1000)+"b -> drop", 500),
+		"const site":         "const a = " + many("a", 1<<20) + "\n" + lines("~${a}b%d -> drop", 1500),
+		"const path":         "const a = '" + many("ab*", 30000) + "'\n" + lines("h%d.example/$a -> drop", 60),
+		"const sites":        "const w = (a.example" + many(" or b.example", 1000) + ")\n" + lines("$w and port == %d -> drop", 3000),
+		"const list":         "const w = [1" + many(",1", 50000) + "]\n" + lines("h%d.example and port in $w -> drop", 150),
+		"wrong in ( )":       "a.example and (\n" + many("'x\n", 120000),
+		"text of a function": "fn f(x: text) = -> fake(\"" + many("x", 1<<20-10) + "$x\")\n" + lines("h%d.example -> f('a')", 1200),
+		"list of a function": "fn f(x: site) = $x and port in [1" + many(",1", 50000) + "]\n" + lines("f(h%d.example) -> drop", 300),
+		"list with a name":   "fn f(x: number) = port in [$x" + many(",1", 50000) + "]\n" + lines("f(%d) -> drop", 300),
+		"nothing closed":     many("a.example -> fake('{\n", 50000),
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := strings.ReplaceAll(src, "~and~", " and ")
@@ -209,6 +212,18 @@ func TestTooLargeStaysAlone(t *testing.T) {
 	for i := range 22000 {
 		fmt.Fprintf(&b, "h%d.example/api/v1/item -> drop\n", i)
 	}
+	b.Reset()
+	for i := range 90000 {
+		fmt.Fprintf(&b, "web(h%d.example) -> drop\n", i)
+	}
+	s, errs := Compile("fn web(s: site) = $s and port in [80, 443]\n"+b.String()+"!bank.example", Connections)
+	if n := len(s.Rules); n < 50000 || !s.Rules[n-1].Out || len(errs) == 0 {
+		t.Errorf("%d rules, the last is %v", n, s.Rules[n-1].Target)
+	}
+	b.Reset()
+	for i := range 22000 {
+		fmt.Fprintf(&b, "h%d.example/api/v1/item -> drop\n", i)
+	}
 	must(t, b.String()+"!/^bank/\n** and request_url matches \"*x*\" -> drop", Interception)
 }
 
@@ -268,11 +283,37 @@ func TestInPath(t *testing.T) {
 		if p == "" {
 			continue
 		}
+		if inPathOf2(p, "/a/b") != inPath(p, "/a/b") {
+			t.Fatal(p)
+		}
 		re := slow(p)
 		for range 5 {
 			if s := word("aab/", 10); inPath(p, s) != re.MatchString(s) {
 				t.Fatalf("%s in %s: %v", s, p, inPath(p, s))
 			}
 		}
+	}
+}
+
+func TestLongPath(t *testing.T) {
+	begun := time.Now()
+	inPath("/**a*"+strings.Repeat("a", 4000)+"b", "/"+strings.Repeat("a", 8000))
+	inPath("/**"+strings.Repeat("a", 4000)+"b", "/"+strings.Repeat("a", 8000))
+	if d := time.Since(begun); d > time.Second {
+		t.Error(d)
+	}
+}
+
+func TestLineIsDoneOnce(t *testing.T) {
+	port := Value{Kind: Number, Num: 443}
+	known := false
+	c := &Case{Names: []string{"a.example"}, Ask: func(string, map[string]*Node) (Value, bool) { return port, known }}
+	s := must(t, "var n = false\na.example and port == 443, a.example -> set($n, not $n)", Connections)
+	d := s.Decide(c)
+	before := s.Steps(&d)
+	known = true
+	d = s.Decide(c)
+	if after := s.Steps(&d, before...); len(before) != 1 || len(after) != 0 {
+		t.Errorf("first %v, then %v", before, after)
 	}
 }

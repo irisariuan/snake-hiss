@@ -78,14 +78,11 @@ type param struct {
 }
 
 type parser struct {
-	toks []token
-	i    int
-	src  string
-	deep int
-	// blocks are the { } around. unsure: where one of them ends is not certain,
-	// as there is a brace in what cannot be read.
-	blocks int
-	unsure bool
+	toks   []token
+	i      int
+	src    string
+	deep   int
+	unsure int // where a block around ends is not certain: so many { may be lost in it
 }
 
 var (
@@ -118,24 +115,37 @@ func (p *parser) eat(text string) bool {
 // leave goes on behind the line that began at token first, after a mistake.
 // What stands in its { } goes with it: without the condition above them those
 // rules would count always.
-func (p *parser) leave(first int) {
+//
+// The result is how many { may have been lost: what follows, up to as many },
+// can be in a block of which the condition is not known.
+func (p *parser) leave(first int) (lost int) {
 	depth, block := 0, p.toks[first].text == "if" || p.toks[first].text == "else"
+	head := false // behind an if or else, before its {
 	for i := first; ; i++ {
 		switch t := p.toks[i]; {
+		case t.kind == tNewline && head && p.toks[i+1].text == "{" && p.toks[i+1].kind == tPunct:
 		case t.kind == tEOF, depth <= 0 && i >= p.i && (t.kind == tNewline || t.kind == tPunct && t.text == "}"):
 			p.i = i
-			return
+			if head {
+				lost++
+			}
+			return lost
+		case t.kind == tWord && block && depth == 0 && (t.text == "if" || t.text == "else"):
+			head = true
 		case t.kind == tPunct && t.text == "{":
 			depth++
+			head = false
 		case t.kind == tPunct && t.text == "}":
 			depth--
 		case t.kind == tBad:
-			b := brace(p.src[t.pos:t.end])
-			if p.blocks > 0 && b != 0 {
-				p.unsure = true
+			s := p.src[t.pos:t.end]
+			b := brace(s)
+			if b != 0 {
+				lost += max(1, strings.Count(s, "{"))
 			}
 			if block && b == '{' {
 				depth++
+				head = false
 			}
 		}
 	}
@@ -176,11 +186,10 @@ func parse(src string) ([]*stmt, []error) {
 }
 
 func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
-	open, doubt := 0, -1 // from this rule on it is not certain what is in a block
+	open := 0
+	var doubt []int // from these rules on it is not certain what is in a block
 	if inside {
 		open = p.toks[p.i-1].pos
-		p.blocks++
-		defer func() { p.blocks-- }()
 	}
 	for {
 		for p.cur().kind == tNewline {
@@ -197,10 +206,15 @@ func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
 				p.next()
 				return out
 			}
-			*errs = append(*errs, errAt(p.next(), "this } closes nothing"))
-			if doubt >= 0 { // so what stands above was in a block, of which the condition is lost
-				out = out[:doubt]
+			err := errAt(p.next(), "this } closes nothing")
+			if k := len(doubt) - 1; k >= 0 { // so what stands above was in a block, of which the condition is lost
+				if at := doubt[k]; at < len(out) {
+					err = errAt(p.toks[p.i-1], "this } closes nothing: after the mistake above, the rules from line %d on are left out, as their condition is lost", 1+strings.Count(p.src[:out[at].pos], "\n"))
+					out = out[:at]
+				}
+				doubt = doubt[:k]
 			}
+			*errs = append(*errs, err)
 			continue
 		}
 		from, first := p.cur().pos, p.i
@@ -211,29 +225,27 @@ func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
 		}
 		if err != nil {
 			i := p.i
-			p.leave(first)
+			lost := p.leave(first)
 			bad := slices.IndexFunc(p.toks[first:max(i, p.i)], func(t token) bool { return t.kind == tBad })
 			if bad < 0 { // else it is told of already
 				*errs = append(*errs, err)
 			}
-			if t := p.toks[first+max(bad, 0)]; doubt < 0 && (p.toks[first].text == "if" || bad >= 0 && brace(p.src[t.pos:t.end]) != 0) {
-				doubt = len(out)
+			if inside {
+				p.unsure += lost
+			} else {
+				doubt = append(doubt, slices.Repeat([]int{len(out)}, p.unsure+lost)...)
+				p.unsure = 0
 			}
 			if bad >= 0 && inside {
 				if t := p.toks[first+bad]; !strings.Contains(p.src[open:t.pos], "\n") && brace(p.src[t.pos:t.end]) == '}' {
 					return out // if $a { b.example -> 'x }
 				}
 			}
-			if !inside {
-				p.unsure = false
-			}
 			continue
 		}
-		if p.unsure && !inside {
-			p.unsure = false
-			if doubt < 0 {
-				doubt = len(out)
-			}
+		if p.unsure > 0 && !inside {
+			doubt = append(doubt, slices.Repeat([]int{len(out)}, p.unsure)...)
+			p.unsure = 0
 			continue
 		}
 		st.pos, st.end = from, p.toks[p.i-1].end
