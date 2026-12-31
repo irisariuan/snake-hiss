@@ -391,10 +391,11 @@ a.example/y and $code == 404 and $kind == "tea" -> drop`)
 func TestVarsChange(t *testing.T) {
 	get := exchange{method: "GET", url: "https://a.example/s?id=abc&z='onclick='x<b>", head: http.Header{"X-Q": {"<i>", "2"}}, status: 200, got: "old", msgSent: "old", msgGot: "old"}
 	for _, x := range []struct{ rules, first, second string }{
-		// What was not dropped at once is with the answer.
-		{"var n = false\na.example -> set($n, true)\na.example and ($n or status == 200) -> drop", "drop answer", "drop request"},
-		{"var n = false\na.example -> set($n, true)\na.example and ($n or response_body contains 'old') -> drop", "drop got", "drop request"},
-		{"var n = false\na.example and (request_url contains 'id' or response_body contains 'old') -> set($n, not $n)\na.example and $n -> append('1')", "old1", "old;"},
+		// What a request sets counts from the next one on.
+		{"var n = false\na.example -> set($n, true)\na.example and ($n or status == 404) -> drop", "old", "drop request"},
+		{"var n = false\na.example -> set($n, true)\na.example and ($n or response_body contains 'none') -> drop", "old", "drop request"},
+		{"var n = false\na.example -> set($n, true)\na.example and $n -> fake('no')", "old", "no"},
+		{"var n = false\na.example and (request_url contains 'id' or response_body contains 'old') -> set($n, not $n)\na.example and $n -> append('1')", "old;", "old1"},
 		{"var v = ''\na.example -> set($v, request_url)\na.example -> append(\"$v\")", "z=%27onclick=%27x%3Cb%3E", ""},
 		{"var v = ''\na.example -> set($v, param('id'))\na.example -> append(\"$v\")", "oldabc", "oldabc"},
 		{"var v = 'x'\na.example -> set($v, param('no'))\na.example -> append(\"$v.\")", "old.", "old."},

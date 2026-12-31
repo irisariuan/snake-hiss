@@ -266,6 +266,13 @@ func (d *Rules) near(r *rule, site string) bool {
 // make is Rule.Make: w is the rule as it is written, the one at j of the part.
 func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request) *content.Rule {
 	x := c.ask(&q, q.Host)
+	// Whether a rule is for a request goes by the variables as they were when it
+	// began, so what it sets itself never blocks it halfway. What is written has
+	// them as they are now, and each message goes by them anew.
+	now := *x
+	if c.vars != nil && w.Where != content.InMessage {
+		x.Var = q.Done.First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
+	}
 	// What blocks counts also if it is not known whether it is for this one.
 	blocks := p.do.Name == "drop" || p.do.Name == "run" && p.do.Arg("on_fail") != nil
 	for _, o := range c.outs {
@@ -288,7 +295,7 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 	if once && w.Where != content.InMessage && q.Done.Has(p.do) {
 		return nil
 	}
-	text := func(n *hiss.Node) (string, bool) { return c.text(n, x, w, &q) }
+	text := func(n *hiss.Node) (string, bool) { return c.text(n, &now, w, &q) }
 	out := *w
 	if fills(p.do) {
 		now := c.filled(p, text)
@@ -307,7 +314,7 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 		}
 		out.Did = func() {
 			if done.Add(p.do) && out.Action == Set && c.vars != nil {
-				c.vars.Do(p.do, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, x, text) })
+				c.vars.Do(p.do, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, &now, text) })
 			}
 		}
 	}

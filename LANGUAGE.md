@@ -270,7 +270,8 @@ shop.example/hello -> fake("$path was asked for, $visits times before")
 ```
 
 In what an action writes, `$url`, `$host`, `$path`, `$query` and `$method` are the
-parts of the request (`vars=true` in version 1), and a `var` is what it is at that moment.
+parts of the request (`vars=true` in version 1), and a `var` is what it is at that moment,
+also if the same request has just set it.
 
 In a path `*` is a wildcard. For the sign itself ask for the address as a text:
 
@@ -355,7 +356,11 @@ shop.example and response_header("Content-Type") matches "text/html*"
   end, so `not` does not go with it. `request_url`, `request_headers` and
   `response_headers` are known at once and go with everything.
 - `drop` and `record` for the same request are both done, whatever comes first. A
-  `set` is done once for each request and each message, before the `drop`.
+  `set` is done once for each request and each message, also if it is blocked.
+- Conditions go by the variables as they were when the request began. So what a
+  request sets, `site.example/on -> set($over, true)`, counts for `$over -> drop`
+  from the next request on. A long request goes on with what was true at its
+  start. WebSocket messages are asked one by one.
 - What `$path` and the like put in is written with `%22` for a quotation mark, and
   alike for `<`, `>` and spaces, so that a link cannot add tags of its own. So is
   what `set($v, param("id"))` keeps. If an address, a path or a header made like
