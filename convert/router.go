@@ -30,37 +30,49 @@ type RouterRule struct {
 //	ads.example and not ok.ads.example -> drop   ==>  drop:and:(ads.example, not:ok.ads.example)
 //	example.com and port == 443 -> drop          ==>  an error: a router does not see the port
 //
-// What asks connected(...) and does not say for how long holds there as long as the
-// router's sessions do. Else each rule either does the same there or is an error (*hiss.Error), with a reason
-// for the person. With errors the rules are not to be used: what is missing may be a
-// site that was left out.
-func ForRouter(s *hiss.Set) (rules []RouterRule, errs []error) {
+// Each rule either does the same there or is an error with a reason for the person,
+// but for what LANGUAGE.md says ("On a router"). With errors the rules are not to be
+// used: what is missing may be a site that was left out.
+func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 	if s.Lost {
-		errs = append(errs, errors.New("a line that says what to leave out cannot be read"))
+		errs = append(errs, RouterError{Text: "a line that says what to leave out cannot be read"})
 	}
-	c := toRouter{plain: map[string]bool{}, asks: map[string]bool{}}
-	for _, r := range s.Rules { // what others of them need
+	c := &toRouter{plain: map[string]bool{}, asks: map[string]bool{}, fails: map[string]bool{}}
+	byName := -1                // the last rule that leads a name elsewhere
+	for i, r := range s.Rules { // what others of them need
 		for _, n := range split(r.Target, hiss.OpOr) {
-			if n.Op == hiss.OpSite && !r.Out && plainRoute(r) {
+			if n.Op == hiss.OpSite && plainRoute(r) {
 				c.plain[strings.ToLower(n.Text)] = true
 			}
+			if n.Op == hiss.OpSite && r.Does("redirect") != nil {
+				byName = i
+			}
 		}
-		if x, ok := answerOf(r.Target); ok && x.Is != "block" && plainRoute(r) {
-			c.asks[strings.ToLower(x.Value)] = true
+		if x, ok := answerOf(r.Target); ok {
+			name := match.ExtensionKey(x.Value)
+			c.asks[name] = c.asks[name] || x.Is != "block" && plainRoute(r)
+			c.fails[name] = c.fails[name] || x.OnFailBlock
 		}
+	}
+	fail := func(r *hiss.Rule, text string) {
+		errs = append(errs, RouterError{r.Pos, r.End, r.Part, text})
 	}
 	// Of the rules that remember, version 1 goes by the last one that fits, and
 	// Hiss by drop before route.
 	var last []RouterRule
-	for _, r := range s.Rules {
+	for i, r := range s.Rules {
+		if i < byName && r.Does("redirect") != nil && has(r.Target, hiss.OpAddr) {
+			fail(r, "a router looks at redirects of names first: put this one for an address below them")
+			continue
+		}
 		lines, blocks, err := c.rule(r)
 		if err != nil {
-			errs = append(errs, &hiss.Error{Pos: r.Pos, End: r.End, Text: err.Error()})
+			fail(r, err.Error())
 			continue
 		}
 		for _, l := range lines {
 			if err := reads(l); err != nil {
-				errs = append(errs, &hiss.Error{Pos: r.Pos, End: r.End, Text: err.Error()})
+				fail(r, err.Error())
 				break
 			}
 			x := RouterRule{r.Pos, r.End, r.Part, l}
@@ -71,12 +83,98 @@ func ForRouter(s *hiss.Set) (rules []RouterRule, errs []error) {
 			}
 		}
 	}
+	for _, d := range c.drops {
+		if d.when {
+			for _, p := range c.asked {
+				if !leavesOut(d.names, p.Raw) && mayHave(d.names, p) {
+					fail(d.rule, "a router does not block a site that a connected(...) of this policy asks for: leave it out, as in and not "+p.Raw)
+					break
+				}
+			}
+		}
+		for _, n := range c.routes {
+			if d.lasts && slices.ContainsFunc(sites(n), func(p match.Pattern) bool { return mayHave(d.names, p) }) {
+				fail(d.rule, "on a router a rule with route and for:, or with connected(...), would end this block too early: name other sites there")
+				break
+			}
+		}
+	}
 	return append(rules, last...), errs
 }
+
+// RouterError is why a rule cannot be done, and where it stands.
+type RouterError struct {
+	Pos, End int
+	Part     int // of the texts of hiss.Join
+	Text     string
+}
+
+func (e RouterError) Error() string { return e.Text }
 
 type toRouter struct {
 	plain map[string]bool // sites with a line of their own
 	asks  map[string]bool // extensions that a line routes by
+	fails map[string]bool // those that block when they give no answer
+	// asked are the sites that connected(...) needs: a router takes them before all
+	// that is done with a connection there is.
+	asked []match.Pattern
+	// drops are rules that block by what was, and routes the names of those that
+	// take something for a time.
+	drops  []dropped
+	routes []*hiss.Node
+}
+
+type dropped struct {
+	rule  *hiss.Rule
+	names *hiss.Node
+	when  bool // it asks connected(...)
+	lasts bool // it goes on when it does not fit any more
+}
+
+// sites are the patterns in a condition that are not behind a "not".
+func sites(n *hiss.Node) (out []match.Pattern) {
+	switch n.Op {
+	case hiss.OpSite:
+		if p, err := match.Parse(n.Text); err == nil {
+			out = append(out, p)
+		}
+	case hiss.OpAnd, hiss.OpOr:
+		for _, k := range n.Kids {
+			out = append(out, sites(k)...)
+		}
+	}
+	return out
+}
+
+// leavesOut: the condition has "and not" with this site.
+func leavesOut(n *hiss.Node, site string) bool {
+	return slices.ContainsFunc(split(n, hiss.OpAnd), func(k *hiss.Node) bool {
+		return k.Op == hiss.OpNot && slices.ContainsFunc(split(k.Kids[0], hiss.OpOr), func(x *hiss.Node) bool {
+			return x.Op == hiss.OpSite && strings.EqualFold(x.Text, site)
+		})
+	})
+}
+
+// mayHave: some name can fit both. It says so too if that is hard to tell.
+func mayHave(n *hiss.Node, p match.Pattern) bool {
+	switch n.Op {
+	case hiss.OpAnd: // each part has to
+		for _, k := range split(n, hiss.OpAnd) {
+			if k.Op != hiss.OpNot && !mayHave(k, p) {
+				return false
+			}
+		}
+		return true
+	case hiss.OpOr:
+		return slices.ContainsFunc(n.Kids, func(k *hiss.Node) bool { return mayHave(k, p) })
+	}
+	q, err := match.Parse(n.Text)
+	if err != nil {
+		return true
+	}
+	a, b := under(p), under(q)
+	below := func(a, b string) bool { return a == b || strings.HasSuffix(a, "."+b) }
+	return a == "" || b == "" || below(a, b) || below(b, a)
 }
 
 // reads makes sure that a line is a rule.
@@ -132,7 +230,7 @@ func answerOf(n *hiss.Node) (p match.Pattern, ok bool) {
 }
 
 // rule writes one rule. blocks: it remembers, and blocks.
-func (c toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
+func (c *toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
 	switch r.Trigger {
 	case "", "connect", "lookup":
 	case "join", "leave":
@@ -187,13 +285,14 @@ func (c toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
 	}
 	lasts := o.TTL != 0
 	if len(when) > 0 {
-		return c.when(when, names, do.Name, o)
+		return c.when(r, when, names, do.Name, o)
 	}
 	if lasts || o.ReverseDNS {
 		x, err := expression(&hiss.Node{Op: hiss.OpAnd, Kids: names})
 		if err != nil {
 			return nil, false, err
 		}
+		c.remembers(r, names, do.Name, false, r.Trigger == "lookup")
 		return []string{match.Command(do.Name, o) + x}, do.Name == "drop", nil
 	}
 	if len(names) > 1 {
@@ -235,7 +334,7 @@ func single(n *hiss.Node, do string, o match.Opts) (l string, err error) {
 	return match.Command(do, o) + l, nil
 }
 
-func (c toRouter) redirect(r *hiss.Rule, do *hiss.Do) (lines []string, _ bool, err error) {
+func (c *toRouter) redirect(r *hiss.Rule, do *hiss.Do) (lines []string, _ bool, err error) {
 	for _, n := range split(r.Target, hiss.OpOr) {
 		from := n.Text
 		switch n.Op {
@@ -250,10 +349,11 @@ func (c toRouter) redirect(r *hiss.Rule, do *hiss.Do) (lines []string, _ bool, e
 	return lines, false, nil
 }
 
-func (c toRouter) extension(p match.Pattern, do *hiss.Do) ([]string, bool, error) {
+func (c *toRouter) extension(p match.Pattern, do *hiss.Do) ([]string, bool, error) {
+	name := match.ExtensionKey(p.Value)
 	if p.Is == "block" {
 		// Version 1 always blocks if that is the answer.
-		if do.Name == "drop" && len(do.Args) == 0 && c.asks[strings.ToLower(p.Value)] {
+		if do.Name == "drop" && len(do.Args) == 0 && c.asks[name] {
 			return nil, false, nil
 		}
 		return nil, false, fmt.Errorf("on a router an extension blocks beside a rule that routes by it, as in extension('%s') == 'yes' -> route", p.Value)
@@ -262,18 +362,32 @@ func (c toRouter) extension(p match.Pattern, do *hiss.Do) ([]string, bool, error
 		return nil, false, errors.New("on a router an extension only says whether the policy takes a connection: extension('NAME') == 'WORD' -> route")
 	}
 	l := "extension:"
-	if p.OnFailBlock {
+	if c.fails[name] {
 		l = "extension[onfail=block]:"
 	}
 	l += p.Value
 	if p.Is != "yes" {
 		l += ";is:" + p.Is
 	}
+	// A name with a sign in it could be read as another one.
+	if got, err := match.Parse(l); err != nil || got.Value != p.Value || got.Is != p.Is && (got.Is != "" || p.Is != "yes") {
+		return nil, false, errors.New("this is no name of an extension, or no word that one answers")
+	}
 	return []string{l}, false, nil
 }
 
+// remembers notes a rule that goes by what was.
+func (c *toRouter) remembers(r *hiss.Rule, names []*hiss.Node, do string, when, lasts bool) {
+	n := &hiss.Node{Op: hiss.OpAnd, Kids: names}
+	if do == "drop" {
+		c.drops = append(c.drops, dropped{r, n, when, lasts})
+	} else {
+		c.routes = append(c.routes, n)
+	}
+}
+
 // when writes a rule that asks for a connection there is.
-func (c toRouter) when(when, names []*hiss.Node, do string, o match.Opts) ([]string, bool, error) {
+func (c *toRouter) when(r *hiss.Rule, when, names []*hiss.Node, do string, o match.Opts) ([]string, bool, error) {
 	cond, err := written(&hiss.Node{Op: hiss.OpAnd, Kids: when}, func(n *hiss.Node) (string, error) {
 		if n.Op != hiss.OpFact || n.Text != "connected" {
 			return "", errors.New("on a router connected(...) only goes with others of its kind")
@@ -304,7 +418,9 @@ func (c toRouter) when(when, names []*hiss.Node, do string, o match.Opts) ([]str
 		if s, err := site(*p.Atom); err != nil || !c.plain[strings.ToLower(s)] && !c.plain[strings.ToLower(p.Atom.Raw)] {
 			return nil, false, fmt.Errorf("a router sees connections to a site only if this policy takes it: add a line %s", p.Atom.Raw)
 		}
+		c.asked = append(c.asked, *p.Atom)
 	}
+	c.remembers(r, names, do, true, o.TTL != 0)
 	return []string{l}, do == "drop", nil
 }
 
@@ -343,6 +459,9 @@ func expression(n *hiss.Node) (string, error) {
 	return written(n, func(n *hiss.Node) (string, error) {
 		if n.Op != hiss.OpSite {
 			return "", errors.New("on a router addresses and networks have a line of their own, without and, not or for:")
+		}
+		if strings.ContainsAny(n.Text, " \t") {
+			return "", errors.New("on a router write a space in a regular expression as \\s")
 		}
 		return n.Text, nil
 	})

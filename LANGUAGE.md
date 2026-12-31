@@ -199,8 +199,8 @@ rule when it is saved, and never leaves a part of one out.
 | `for:`, `share:`, `reply:`, `dns:`, `reverse_dns:`, `on lookup(...)` | yes; `for:` with names only |
 | `~ads and not ok.example -> drop` | yes |
 | the same with `route` | with `for:`. Without it write `!ok.example` in a line of its own |
-| `connected(a.example)` | yes, if `a.example` has a line of its own. It holds as long as the sessions of the router when `for:` does not say |
-| `extension("pick") == "work" -> route` | yes, by itself |
+| `connected(a.example)` | yes, if `a.example` has a line of its own, and no `drop` with `connected(...)` can have that site. It holds as long as the sessions of the router when `for:` does not say |
+| `extension("pick") == "work" -> route` | yes, by itself. The answer `block` always blocks |
 | `const`, `fn`, `if` and `else` | yes, around all of these |
 | `port`, `protocol`, `app(...)`, `network(...)` | no: the router does not see it |
 | `device(...)`, `group(...)` | no: choose the devices in the policy |
@@ -208,8 +208,10 @@ rule when it is saved, and never leaves a part of one out.
 | `*` alone in a policy's rules | no |
 | everything in the MITM tab but `app(...)` and `network(...)` | yes |
 
-A name counts by itself in `not` with `for:`, as in version 1: an alias of a site that
-is left out still fits.
+A device's site can be an alias of another one. There version 1 goes on as it did: in a
+`route` with `for:` or `connected(...)` each name counts by itself, so an alias of what
+`not` leaves out is still taken; and an alias of a site that `connected(...)` asks for is
+not blocked by a `drop` with `connected(...)`.
 
 ## Sites
 

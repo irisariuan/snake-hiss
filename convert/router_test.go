@@ -12,7 +12,7 @@ import (
 	"github.com/irisariuan/snake-hiss/ruleset"
 )
 
-func forRouter(t *testing.T, text string) (lines []string, errs []error) {
+func forRouter(t *testing.T, text string) (lines []string, errs []RouterError) {
 	t.Helper()
 	s, bad := hiss.Compile("@rules 2\n"+text, hiss.Connections)
 	if len(bad) > 0 {
@@ -27,24 +27,27 @@ func forRouter(t *testing.T, text string) (lines []string, errs []error) {
 
 func TestForRouter(t *testing.T) {
 	for in, want := range map[string]string{
-		"example.com":                                                         "example.com",
-		"!(=ok.example)":                                                      "!=ok.example",
-		"!(a.example|b.example)":                                              "!a.example\n!b.example",
-		"a.example or 192.0.2.0/24 or AS13335":                                "a.example\ncidr:192.0.2.0/24\nasn:13335",
-		"AS13335, ~ads -> drop(reply: pretend)":                               "drop[type=pretend]:asn:13335\ndrop[type=pretend]:~ads",
-		"~ads and not ok.example -> drop(dns: true)":                          "drop[blockdns=1]:and:(~ads, not:ok.example)",
-		"(~ads and x.example) or y.example -> drop":                           "drop:and:(~ads, x.example)\ndrop:y.example",
-		"a.example -> redirect(b.example)":                                    "redirect:a.example;to:b.example",
-		"192.0.2.1 -> redirect(192.0.2.2)":                                    "redirect:cidr:192.0.2.1;to:192.0.2.2",
-		"a.example -> route(for: 10m, share: global)":                         "route[ttl=10m;share=global]:a.example",
-		"on lookup(a.example) -> drop(for: 90s)":                              "drop[ttl=90s;onlookup=1]:a.example",
-		"a.example -> route(reverse_dns: true)":                               "route[matchreversedns=1]:a.example",
-		"~a and not b.example -> route(for: 1h)":                              "route[ttl=1h]:and:(~a, not:b.example)",
-		"extension('pick') == 'work' -> route":                                "extension:pick;is:work",
-		"extension('p') == 'yes' -> route\nextension('p') == 'block' -> drop": "extension:p",
-		"extension('p', on_fail: drop) == 'yes' -> route":                     "extension[onfail=block]:p",
-		"a.example\nconnected(a.example) and ~b -> drop":                      "a.example\nif:a.example;then:drop:~b",
-		"a.example\nif not connected(a.example) {\n b.example -> drop\n}":     "a.example\nif:not:not:a.example;then:route:=nothing.invalid;else:drop:b.example",
+		"example.com":                                                                                            "example.com",
+		"!(=ok.example)":                                                                                         "!=ok.example",
+		"!(a.example|b.example)":                                                                                 "!a.example\n!b.example",
+		"a.example or 192.0.2.0/24 or AS13335":                                                                   "a.example\ncidr:192.0.2.0/24\nasn:13335",
+		"AS13335, ~ads -> drop(reply: pretend)":                                                                  "drop[type=pretend]:asn:13335\ndrop[type=pretend]:~ads",
+		"~ads and not ok.example -> drop(dns: true)":                                                             "drop[blockdns=1]:and:(~ads, not:ok.example)",
+		"(~ads and x.example) or y.example -> drop":                                                              "drop:and:(~ads, x.example)\ndrop:y.example",
+		"a.example -> redirect(b.example)":                                                                       "redirect:a.example;to:b.example",
+		"192.0.2.1 -> redirect(192.0.2.2)":                                                                       "redirect:cidr:192.0.2.1;to:192.0.2.2",
+		"a.example -> route(for: 10m, share: global)":                                                            "route[ttl=10m;share=global]:a.example",
+		"on lookup(a.example) -> drop(for: 90s)":                                                                 "drop[ttl=90s;onlookup=1]:a.example",
+		"a.example -> route(reverse_dns: true)":                                                                  "route[matchreversedns=1]:a.example",
+		"~a and not b.example -> route(for: 1h)":                                                                 "route[ttl=1h]:and:(~a, not:b.example)",
+		"extension('pick') == 'work' -> route":                                                                   "extension:pick;is:work",
+		"extension('p') == 'yes' -> route\nextension('p') == 'block' -> drop":                                    "extension:p",
+		"extension('p', on_fail: drop) == 'yes' -> route":                                                        "extension[onfail=block]:p",
+		"extension('p') == 'yes' -> route\nextension('p', on_fail: drop) == 'block' -> drop":                     "extension[onfail=block]:p",
+		"c.test\nconnected(c.test) and ~e and not (c.test or d.test) -> drop":                                    "c.test\nif:c.test;then:drop:and:(~e, not:or:(c.test, d.test))",
+		"c.test\nx.example -> route(for: 10m)\nconnected(c.test) and y.example -> drop(for: 1h)":                 "c.test\nroute[ttl=10m]:x.example\nif:c.test;then:drop[ttl=1h]:y.example",
+		"a.example\nconnected(a.example) and ~b and not a.example -> drop":                                       "a.example\nif:a.example;then:drop:and:(~b, not:a.example)",
+		"a.example\nif not connected(a.example) {\n b.example -> drop\n}":                                        "a.example\nif:not:not:a.example;then:route:=nothing.invalid;else:drop:b.example",
 		"const ads = a.example or b.example\nfn off(t: duration) = -> drop(for: $t)\n$ads -> off(1m)\nc.example": "c.example\ndrop[ttl=1m]:or:(a.example, b.example)",
 	} {
 		got, errs := forRouter(t, in)
@@ -53,32 +56,40 @@ func TestForRouter(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"a.example and port == 443 -> drop":              "the port",
-		"a.example and protocol == udp -> drop":          "the protocol",
-		"a.example and time in 22:00..07:00 -> drop":     "time yet",
-		"app('curl') and a.example":                      "which app",
-		"group('TV') and a.example":                      "choose the devices",
-		"a.example and not network('x')":                 "own network",
-		"var x = false\n$x and a.example":                "no variables",
-		"var x = false\na.example -> set($x, true)":      "cannot do set",
-		"on time(22:00) -> turn_on('x')":                 "on time",
-		"on join('x') -> turn_on('x')":                   "",
-		"* -> drop":                                      "* alone",
-		"a.example and not b.example -> route":           "line of their own",
-		"!192.0.2.1":                                     "names of sites only",
-		"!(a.example and ~b)":                            "names of sites only",
-		"connected(a.example) and b.example":             "add a line a.example",
-		"connected(a.example) or b.example -> drop":      "write two rules",
-		"connected(a.example) -> drop":                   "names the sites",
-		"192.0.2.1 -> drop(dns: true)":                   "is for names",
-		"192.0.2.1 -> drop(for: 1m)":                     "line of their own",
-		"a.example -> drop(dns: true, for: 1m)":          "does not go with for",
-		"a.example -> drop(share: global)":               "goes with for",
-		"a.example -> drop(for: 1m, share: 'a;ttl=9h')":  "cannot",
-		"extension('p') contains 'x' -> route":           "one word",
-		"extension('p') == 'block' -> drop":              "beside a rule",
-		"extension('p') == 'yes' -> drop":                "only says",
-		"extension('p') == 'yes' and a.example -> route": "",
+		"a.example and port == 443 -> drop":             "the port",
+		"a.example and protocol == udp -> drop":         "the protocol",
+		"a.example and time in 22:00..07:00 -> drop":    "time yet",
+		"app('curl') and a.example":                     "which app",
+		"group('TV') and a.example":                     "choose the devices",
+		"a.example and not network('x')":                "own network",
+		"var x = false\n$x and a.example":               "no variables",
+		"var x = false\na.example -> set($x, true)":     "cannot do set",
+		"on time(22:00) -> turn_on('x')":                "on time",
+		"on join('x') -> turn_on('x')":                  "",
+		"* -> drop":                                     "* alone",
+		"a.example and not b.example -> route":          "line of their own",
+		"!192.0.2.1":                                    "names of sites only",
+		"!(a.example and ~b)":                           "names of sites only",
+		"connected(a.example) and b.example":            "add a line a.example",
+		"connected(a.example) or b.example -> drop":     "write two rules",
+		"connected(a.example) -> drop":                  "names the sites",
+		"192.0.2.1 -> drop(dns: true)":                  "is for names",
+		"192.0.2.1 -> drop(for: 1m)":                    "line of their own",
+		"a.example -> drop(dns: true, for: 1m)":         "does not go with for",
+		"a.example -> drop(share: global)":              "goes with for",
+		"a.example -> drop(for: 1m, share: 'a;ttl=9h')": "cannot",
+		"extension('p') contains 'x' -> route":          "one word",
+		"extension('p') == 'block' -> drop":             "beside a rule",
+		"c.test\nx.example\nconnected(c.test) and x.example -> drop\nconnected(x.example) and z.test -> drop": "and not x.example",
+		"c.test\nconnected(c.test) and ~e -> drop":                                                            "and not c.test",
+		"c.test\nconnected(c.test) and x.example -> drop(for: 1h)\nx.example -> route(for: 10m)":              "too early",
+		"on lookup(x.example) -> drop(for: 1h)\na.x.example -> route(for: 10m)":                               "too early",
+		"extension('p;is:work') == 'yes' -> route":                                                            "no name",
+		"extension('p # x') == 'yes' -> route":                                                                "no name",
+		"192.0.2.1 -> redirect(192.0.2.2)\nx.example -> redirect(q.example)":                                  "below them",
+		"** and not /x  *.e/ -> drop":                                                                         "as \\s",
+		"extension('p') == 'yes' -> drop":                                                                     "only says",
+		"extension('p') == 'yes' and a.example -> route":                                                      "",
 	} {
 		s, bad := hiss.Compile("@rules 2\n"+in, hiss.Connections)
 		if len(bad) > 0 {
@@ -120,7 +131,7 @@ func TestForRouterDecides(t *testing.T) {
 		tried++
 		back, bad := forRouter(t, text)
 		if len(bad) > 0 {
-			if e := bad[0].Error(); !strings.Contains(e, "add a line") && !strings.Contains(e, "line of their own") && !strings.Contains(e, "write **") {
+			if e := bad[0].Error(); !strings.Contains(e, "add a line") && !strings.Contains(e, "line of their own") && !strings.Contains(e, "write **") && !strings.Contains(e, "does not block a site") && !strings.Contains(e, "too early") {
 				t.Fatal(text, bad)
 			}
 			lost++
