@@ -657,6 +657,8 @@ func TestRenameExtensions(t *testing.T) {
 		return name
 	}
 	for in, want := range map[string]string{
+		"extension(on_fail:drop, 'pick') == 'x' -> route":                                           `extension(on_fail:drop, "pick-2") == 'x' -> route`,
+		"const p = 'pick'\nconst p = 'q'\nextension($p) == 'x' -> route":                            "const p = 'pick'\nconst p = 'q'\nextension(\"pick-2\") == 'x' -> route",
 		"extension('pick') == 'pick' -> route # pick":                                               `extension("pick-2") == 'pick' -> route # pick`,
 		"extension(on_fail: drop, name:\"pick\") == 'x' -> route\nextension('own') == 'y' -> route": "extension(on_fail: drop, name:\"pick-2\") == 'x' -> route\nextension('own') == 'y' -> route",
 		"const p = 'pick'\nextension($p) and a.example\ndevice($p) -> drop":                         "const p = 'pick'\nextension(\"pick-2\") and a.example\ndevice($p) -> drop",

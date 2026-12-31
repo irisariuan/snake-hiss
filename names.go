@@ -8,24 +8,47 @@ import (
 // RenameExtensions gives the rules of a policy the names that to has for the
 // extensions they ask, such as those that a router's have on a device. Nothing
 // else of the text changes. Where a name cannot be told from the text, as that of a
-// parameter, it is the one that to has for "": let no extension have that.
+// parameter or a const made of others, it is the one that to has for "": let no extension have that.
 func RenameExtensions(src string, to func(name string) string) string {
-	set, _ := Compile(src, Connections)
+	if !strings.Contains(src, "extension") {
+		return src
+	}
+	names := map[string]bool{} // that are asked for afterwards
 	other := false
-	set.Walk(func(n *Node) {
-		if n.Op == OpFact && n.Text == "extension" {
-			name := n.Args[0].Value.Value().Text
-			other = other || to(name) != name
-		}
-	})
+	for _, name := range asksExtensions(src) {
+		now := to(name)
+		names[now] = true
+		other = other || now != name
+	}
 	if !other {
 		return src
 	}
+	names[to("")] = true
+	out := renameExtensions(src, to)
+	if slices.ContainsFunc(asksExtensions(out), func(name string) bool { return !names[name] }) { // in a text with mistakes
+		return renameExtensions(src, func(string) string { return to("") })
+	}
+	return out
+}
+
+func asksExtensions(src string) (names []string) {
+	set, _ := Compile(src, Connections)
+	set.Walk(func(n *Node) {
+		if n.Op == OpFact && n.Text == "extension" {
+			names = append(names, n.Args[0].Value.Value().Text)
+		}
+	})
+	return names
+}
+
+func renameExtensions(src string, to func(name string) string) string {
 	toks, _ := lex(src)
 	consts := map[string]string{}
 	for i := 0; i+4 < len(toks); i++ {
 		if t := toks[i : i+5]; t[0].kind == tWord && t[0].text == "const" && t[2].text == "=" && t[3].kind == tString && !t[3].fills && t[4].kind == tNewline {
-			consts[t[1].text] = t[3].text
+			if _, had := consts[t[1].text]; !had {
+				consts[t[1].text] = t[3].text
+			}
 		}
 	}
 	var b strings.Builder
@@ -69,7 +92,7 @@ func RenameExtensions(src string, to func(name string) string) string {
 
 // nameArg are the tokens of the argument name, behind the ( of a call.
 func nameArg(toks []token) (arg []token) {
-	label, first, deep := "", true, 0
+	label, deep := "", 0
 	for _, t := range toks {
 		end := false
 		switch {
@@ -96,13 +119,14 @@ func nameArg(toks []token) (arg []token) {
 			arg = append(arg, t)
 			continue
 		}
-		if label == "name" || label == "" && first {
+		if label == "name" || label == "" { // on_fail always has its label
+
 			return arg
 		}
 		if deep < 0 {
 			return nil
 		}
-		arg, label, first = nil, "", false
+		arg, label = nil, ""
 	}
 	return nil
 }
