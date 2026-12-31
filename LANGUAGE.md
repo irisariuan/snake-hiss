@@ -356,8 +356,10 @@ shop.example and response_header("Content-Type") matches "text/html*"
   end, so `not` does not go with it. `request_url`, `request_headers` and
   `response_headers` are known at once and go with everything.
 - `drop` and `record` for the same request are both done, whatever comes first. A
-  `set` is done once for each request and each message, also if it is blocked.
-- Conditions go by the variables as they were when the request began. So what a
+  `set` is done once for each request and each message, also if it is blocked,
+  unless it waits for the body or the answer.
+- Conditions go by the variables as they were when the rules were first asked about
+  the request, which is usually when it began. So what a
   request sets, `site.example/on -> set($over, true)`, counts for `$over -> drop`
   from the next request on. A long request goes on with what was true at its
   start. WebSocket messages are asked one by one.
