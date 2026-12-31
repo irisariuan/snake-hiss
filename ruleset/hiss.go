@@ -882,6 +882,29 @@ func (d *Rules) Joined(s *Sessions, policy int, network string, on bool) {
 	d.hiss.do(a, d.hiss.set.Steps(&x))
 }
 
+// RoutesByLookup reports whether the lookup of f.Names[0] itself would, by a rule
+// in Hiss with on lookup and for:, have the connections that follow go by the
+// policy (Looked). What only may be so does not count. The
+// address is not known yet: a condition on it counts as a no. f is as for Looked.
+func (d *Rules) RoutesByLookup(policy int, f Flow) bool {
+	if d.hiss == nil || !d.hiss.lookups || len(f.Names) == 0 {
+		return false
+	}
+	p := d.hiss
+	f = Flow{Device: f.Device, Names: f.Names, Sessions: f.Sessions, Facts: f.Facts} // as in looked
+	a := p.ask(policy, f)
+	if left, _ := a.leaves(f.Names); left {
+		return false
+	}
+	a.c.Trigger = "lookup"
+	x := p.set.Decide(&a.c)
+	if r := blocks(&x); r != nil || what(x.One) != "route" {
+		return false
+	}
+	_, lasts := p.lasting(a, x.One)
+	return lasts
+}
+
 func (p *program) refusesLookup(policy int, f Flow) (string, bool) {
 	a := p.ask(policy, f)
 	if left, _ := a.leaves(f.Names); left {

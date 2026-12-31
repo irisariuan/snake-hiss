@@ -526,3 +526,26 @@ func TestHissAbout(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutesByLookup(t *testing.T) {
+	for _, x := range []struct {
+		rules string
+		want  bool
+	}{
+		{"on lookup(a.example) -> route(for: 10m)", true},
+		{"b.example, on lookup(a.example) -> route(for: 10m)", true},
+		{"on lookup(b.example) -> route(for: 10m)", false},
+		{"a.example -> route(for: 10m)", false},
+		{"a.example and network('Office')", false},
+		{"on lookup(a.example) and network('Office') -> route(for: 10m)", false},
+		{"on lookup(a.example) -> route(for: 10m)\non lookup(a.example) and network('Office') -> drop(for: 10m)", false},
+		{"on lookup(a.example) -> route(for: 10m)\n!a.example", false},
+		{"var x = false\non lookup(a.example) -> set($x, true)\na.example and $x", false},
+	} {
+		d := inHiss(t, x.rules)
+		f := Flow{Names: []string{"a.example"}, Sessions: NewSessions(), Facts: func(string, map[string]*hiss.Node) (hiss.Value, bool) { return hiss.Value{}, false }}
+		if got := d.RoutesByLookup(1, f); got != x.want {
+			t.Errorf("%s: %v", x.rules, got)
+		}
+	}
+}
