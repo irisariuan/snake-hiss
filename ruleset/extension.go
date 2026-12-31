@@ -1,6 +1,8 @@
 package ruleset
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/irisariuan/snake-hiss/match"
@@ -93,6 +95,22 @@ func extensions(ds []*Rules, f Flow) (a Answer) {
 		}
 	}
 	return a
+}
+
+// NameExtensions has rules in Hiss ask for their extensions by other names, as
+// those of a router's policy that have another name here. The rules stay as they
+// are. It is called before their first use.
+func (d *Rules) NameExtensions(to func(name string) string) {
+	if d.hiss == nil {
+		return
+	}
+	d.hiss.extensions = nil
+	for _, name := range slices.Sorted(maps.Keys(d.hiss.called)) {
+		now := to(name)
+		if d.hiss.called[name] = now; !slices.Contains(d.hiss.extensions, now) {
+			d.hiss.extensions = append(d.hiss.extensions, now)
+		}
+	}
 }
 
 // Extensions are the names of the extensions that the rules ask.

@@ -693,3 +693,26 @@ func TestClockLeftOut(t *testing.T) {
 		}
 	}
 }
+
+// A router's extension can have another name here: the rules ask that one.
+func TestNameExtensions(t *testing.T) {
+	d, errs := CompileHiss("const p = 'pick'\nif extension($p) == 'work' {\n  a.example\n}\nb.example and extension('Other', on_fail: drop) == 'x'", nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	d.NameExtensions(func(name string) string { return name + "-2" })
+	if got := d.Extensions(); !slices.Equal(got, []string{"Other-2", "pick-2"}) {
+		t.Error(got)
+	}
+	for _, x := range []struct {
+		site, name, needs string
+		one               bool
+	}{{"a.example", "pick", "pick-2", false}, {"a.example", "pick-2", "", true}, {"b.example", "Other", "Other-2", false}} {
+		said := &Said{}
+		said.Set(x.name, Says{Word: "work"})
+		got := Match(1, []*Rules{d}, Flow{Names: []string{x.site}, Dst: netip.MustParseAddr("192.0.2.1"), Extensions: said})
+		if needs := said.Needs(); needs != x.needs || (got.What == Route) != x.one {
+			t.Errorf("%s, %s answered: needs %q, %+v", x.site, x.name, needs, got)
+		}
+	}
+}

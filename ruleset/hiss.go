@@ -35,6 +35,7 @@ type program struct {
 	keys       map[*hiss.Rule]string
 	lasts      map[string][]*hiss.Rule
 	extensions []string
+	called     map[string]string // NameExtensions
 	shares     []string
 	dns        bool  // a rule refuses lookups
 	lookups    bool  // a rule starts with a lookup
@@ -63,7 +64,7 @@ func CompileHissAll(texts []string, asn ASNPrefixes) (d *Rules, errs []error) {
 	if err != nil {
 		errs = append(errs, err)
 	}
-	p := &program{srcs: texts, set: set, asns: map[string]*Prefixes{}, keys: map[*hiss.Rule]string{}, lasts: map[string][]*hiss.Rule{}, steps: steps{rules: map[string]bool{}}}
+	p := &program{srcs: texts, set: set, asns: map[string]*Prefixes{}, called: map[string]string{}, keys: map[*hiss.Rule]string{}, lasts: map[string][]*hiss.Rule{}, steps: steps{rules: map[string]bool{}}}
 	p.about = p.set.About(whom...)
 	d = Compile("", nil, nil, nil, nil)
 	d.hiss = p
@@ -84,8 +85,8 @@ func CompileHissAll(texts []string, asn ASNPrefixes) (d *Rules, errs []error) {
 				}
 			}
 		case n.Op == hiss.OpFact && n.Text == "extension":
-			if name := n.Args[0].Value.Value().Text; !slices.Contains(p.extensions, name) {
-				p.extensions = append(p.extensions, name)
+			if name := n.Args[0].Value.Value().Text; p.called[name] == "" {
+				p.extensions, p.called[name] = append(p.extensions, name), name
 			}
 		}
 	})
@@ -222,7 +223,7 @@ func (a *asked) fact(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bo
 		if a.f.NoSteps {
 			return v, false
 		}
-		name := in["name"].Value().Text
+		name := a.called[in["name"].Value().Text]
 		x, answered := a.f.Extensions.get(name)
 		if !answered && a.needs == "" {
 			a.needs = name
@@ -474,7 +475,7 @@ func (a *asked) drops(n *hiss.Node) bool {
 	if n.Op == hiss.OpFact && n.Text == "extension" {
 		for _, x := range n.Args {
 			if x.Name == "on_fail" && x.Value.Value().Text == "drop" {
-				said, answered := a.f.Extensions.get(n.Args[0].Value.Value().Text)
+				said, answered := a.f.Extensions.get(a.called[n.Args[0].Value.Value().Text])
 				return !answered || said.Failed
 			}
 		}
