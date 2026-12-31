@@ -149,12 +149,12 @@ func (s *Set) is(n *Node, c *Case, name string, neg bool) Sure {
 		switch {
 		case !ok:
 			return No
-		case n.m.path == nil:
+		case n.m.path == "":
 			return YesSure
 		case c.Path == "":
 			return Maybe
 		}
-		return sure(n.m.path.MatchString(c.Path))
+		return sure(inPath(n.m.path, c.Path))
 	case OpAddr:
 		if !c.Addr.IsValid() {
 			return Maybe
@@ -330,6 +330,12 @@ func (d *Decision) Sure() bool {
 	})
 }
 
+// Settled: nothing is open, so asking again brings nothing new. A decision can
+// be Sure and not Settled: what decides is certain, and rules of which all are
+// done, as inspect, replace or set, still wait. What they say is then unknown,
+// not no. A place asks again once it knows more, or as it must go on.
+func (d *Decision) Settled() bool { return len(d.Open) == 0 }
+
 // Step is one thing to do, and the rule that says so.
 type Step struct {
 	Rule *Rule
@@ -339,8 +345,10 @@ type Step struct {
 // Steps are all that is to be done, from top to bottom and in a line from left
 // to right. Of a rule that another one beats, what does not exclude the other
 // is still done: a.example -> drop, set($seen, true). Nothing, while the
-// decision is not Sure.
-func (s *Set) Steps(d *Decision) (out []Step) {
+// decision is not Sure. When a place asks again about the same connection or
+// request, before are the steps it did already: they are not told again, or a
+// set($n, not $n) would switch twice.
+func (s *Set) Steps(d *Decision, before ...Step) (out []Step) {
 	if d.Left != nil || !d.Sure() {
 		return nil
 	}
@@ -351,7 +359,7 @@ func (s *Set) Steps(d *Decision) (out []Step) {
 	slices.SortStableFunc(rules, func(a, b *Rule) int { return a.Pos - b.Pos })
 	for _, r := range rules {
 		for _, a := range r.Do {
-			if x := find(s.place.Actions, a.Name, func(x Action) string { return x.Name }); r == d.One || x != nil && x.All {
+			if x := find(s.place.Actions, a.Name, func(x Action) string { return x.Name }); (r == d.One || x != nil && x.All) && !slices.Contains(before, Step{r, a}) {
 				out = append(out, Step{r, a})
 			}
 		}

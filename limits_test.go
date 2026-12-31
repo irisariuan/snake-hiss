@@ -2,7 +2,9 @@ package hiss
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"net/netip"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -36,6 +38,13 @@ func TestLimits(t *testing.T) {
 		"long word":      many("a.", 200000) + "example -> drop",
 		"wrong lines":    lines("||ads%d.example^", 100000),
 		"wrong texts":    lines("a%d.example -> 'x", 100000),
+		"long path":      "a.example/" + many("a*", 2<<20) + " -> drop",
+		"stars":          lines("h%d.example/"+many("a*", 1000)+"b -> drop", 500),
+		"const site":     "const a = " + many("a", 1<<20) + "\n" + lines("~${a}b%d -> drop", 1500),
+		"const path":     "const a = '" + many("ab*", 30000) + "'\n" + lines("h%d.example/$a -> drop", 60),
+		"const sites":    "const w = (a.example" + many(" or b.example", 1000) + ")\n" + lines("$w and port == %d -> drop", 3000),
+		"const list":     "const w = [1" + many(",1", 50000) + "]\n" + lines("h%d.example and port in $w -> drop", 150),
+		"wrong in ( )":   "a.example and (\n" + many("'x\n", 120000),
 		"nothing closed": many("a.example -> fake('{\n", 50000),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -100,6 +109,12 @@ func TestRefusedMeanings(t *testing.T) {
 		{Connections, "var g = 1\na.example -> set($g, 400..499)"},
 		{Connections, "var n = 1\na.example -> drop(dns: $n)"},
 		{Connections, "a.example -> drop(dns: port)"},
+		{Connections, "var v = [1, 2]\na.example"},
+		{Connections, "var v = 400..499\na.example"},
+		{Connections, "var v = /x/\na.example"},
+		{Connections, "a.example and port == 99999 -> drop"},
+		{Connections, "a.example and port in 1..70000 -> drop"},
+		{Connections, "a.example and port in [80, 70000] -> drop"},
 		{Connections, "@rules 1\na.example"},
 		{Connections, "@rules 3\na.example"},
 		{Connections, "a.example\n@rules 2"},
@@ -181,5 +196,83 @@ func TestDecideWhatIsMeant(t *testing.T) {
 	clear(facts)
 	if _, why := s.Explain(c); why[0].Did || !why[0].Waits {
 		t.Errorf("what is not decided was done: %+v", why)
+	}
+}
+
+// What does not fit costs its own line, not those after it.
+func TestTooLargeStaysAlone(t *testing.T) {
+	src := "/(?:[a-z]{100}){3}(?:[a-z]{1000}){900}/ -> drop\n!/^bank/\n/^ads/ -> drop"
+	if s, errs := Compile(src, Connections); len(s.Rules) != 2 || len(errs) != 1 {
+		t.Errorf("%d rules, %v", len(s.Rules), errs)
+	}
+	var b strings.Builder
+	for i := range 22000 {
+		fmt.Fprintf(&b, "h%d.example/api/v1/item -> drop\n", i)
+	}
+	must(t, b.String()+"!/^bank/\n** and request_url matches \"*x*\" -> drop", Interception)
+}
+
+func TestSettled(t *testing.T) {
+	var port *Value
+	c := &Case{Names: []string{"a.example"}, Ask: func(string, map[string]*Node) (Value, bool) {
+		if port == nil {
+			return Value{}, false
+		}
+		return *port, true
+	}}
+	s := must(t, "var n = false\na.example -> set($n, not $n)\na.example and port == 443 -> set($n, true)", Connections)
+	d := s.Decide(c)
+	if !d.Sure() || d.Settled() {
+		t.Errorf("sure %v, settled %v", d.Sure(), d.Settled())
+	}
+	before := s.Steps(&d)
+	port = &Value{Kind: Number, Num: 443}
+	d = s.Decide(c)
+	if after := s.Steps(&d, before...); !d.Settled() || len(before) != 1 || len(after) != 1 {
+		t.Errorf("settled %v, first %v, then %v", d.Settled(), before, after)
+	}
+}
+
+// inPath says the same as the regular expression that it stands for.
+func TestInPath(t *testing.T) {
+	slow := func(p string) *regexp.Regexp {
+		var b strings.Builder
+		b.WriteString("(?s)^")
+		for i := 0; i < len(p); i++ {
+			switch {
+			case p[i] == '*' && (i+1 == len(p) || i+2 == len(p) && p[i+1] == '*'):
+				b.WriteString(".*")
+				i = len(p)
+			case p[i] == '*' && p[i+1] == '*':
+				b.WriteString(".*")
+				i++
+			case p[i] == '*':
+				b.WriteString("[^/]*")
+			default:
+				b.WriteString(regexp.QuoteMeta(p[i : i+1]))
+			}
+		}
+		b.WriteString("(?:/.*)?$")
+		return regexp.MustCompile(b.String())
+	}
+	r := rand.New(rand.NewPCG(1, 2))
+	word := func(letters string, n int) string {
+		b := []byte("/")
+		for range r.IntN(n) {
+			b = append(b, letters[r.IntN(len(letters))])
+		}
+		return string(b)
+	}
+	for range 100000 {
+		p := strings.TrimRight(word("ab/**", 9), "/")
+		if p == "" {
+			continue
+		}
+		re := slow(p)
+		for range 5 {
+			if s := word("aab/", 10); inPath(p, s) != re.MatchString(s) {
+				t.Fatalf("%s in %s: %v", s, p, inPath(p, s))
+			}
+		}
 	}
 }

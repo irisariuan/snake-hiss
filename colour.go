@@ -133,7 +133,7 @@ type words struct {
 }
 
 func (w *words) pass(t token) {
-	if t.kind == tNewline {
+	if t.kind == tNewline || t.kind == tHead {
 		*w = words{place: w.place}
 		return
 	}

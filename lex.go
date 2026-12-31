@@ -59,7 +59,7 @@ func lex(s string) (out []token, errs []error) {
 	from := 0
 	if t := headRe.FindString(s); t != "" {
 		from = len(t)
-		out = append(out, token{kind: tHead, text: strings.TrimSpace(t), end: len(strings.TrimRight(t, " \t\r\n"))})
+		out = append(out, token{kind: tHead, text: strings.TrimSpace(t), end: len(strings.TrimRight(t, " \t\r\n"))}, token{kind: tNewline, pos: from - 1, end: from})
 	}
 	// Inside ( ) and [ ] a line end counts for nothing, so it is only held: one
 	// that is never closed would else take all lines below with it.
@@ -79,27 +79,12 @@ func lex(s string) (out []token, errs []error) {
 		}
 		out, held = append(out, held...), nil
 	}
-	// broken is the token of what cannot be read: up to the end of the line, but
-	// not the brace there that opens or closes a block.
+	// broken is the token of what cannot be read: up to the end of the line.
 	broken := func(i int) token {
-		end := len(s)
 		if n := strings.IndexByte(s[i:], '\n'); n >= 0 {
-			end = i + n
+			return token{kind: tBad, pos: i, end: i + n}
 		}
-		t := s[i:end]
-		if n := strings.Index(t, " #"); n > 0 {
-			t = t[:n]
-		}
-		t = strings.TrimRight(t, " \t\r")
-		first := out
-		for j := len(out) - 1; j >= 0 && out[j].kind != tNewline; j-- {
-			first = out[j:]
-		}
-		block := len(first) > 0 && first[0].kind != tNewline && (first[0].text == "if" || first[0].text == "}")
-		if len(t) > 1 && (block && strings.ContainsAny(t[len(t)-1:], "{}") || t[len(t)-1] == '}' && !strings.Contains(t, "{")) {
-			end = i + len(t) - 1
-		}
-		return token{kind: tBad, pos: i, end: end}
+		return token{kind: tBad, pos: i, end: len(s)}
 	}
 	for i := from; i < len(s); {
 		c := s[i]

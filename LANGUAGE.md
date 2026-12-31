@@ -277,6 +277,24 @@ shop.example and response_header("Content-Type") matches "text/html*"
 - `param("id")` alone asks whether it is there. When it is not, only `!=` holds.
 - A path is known only in the MITM tab. In a policy a site with a path is refused.
 
+## Mistakes and limits
+
+A line with a mistake is left out and told of; the lines around it stay. If it
+is an `if`, all in its `{ }` is left out with it, as those rules would
+otherwise count without their condition. If a quotation mark is missing and it
+cannot be told where a block ends, the whole block is left out.
+
+| What | At most |
+|---|---|
+| levels of `{ }` and `( )` | 100; each `else if` is one more |
+| functions and names that use each other | 16 levels |
+| a site with its path | 4,096 letters |
+| a text once its names are filled in | 1 MB; all together 8 MB |
+| regular expressions | about 260,000 steps together; `[a-z]{30}` has about 90 |
+| conditions | about 2 million parts together, those of an `if` counted again for each rule in it |
+
+A line that does not fit any more is refused by itself.
+
 ## Which rule wins
 
 As today, whatever the order of the lines: `!`, then `drop`, then `redirect`,

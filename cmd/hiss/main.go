@@ -220,6 +220,8 @@ func try(src string, place *hiss.Place, site string, known []string, out io.Writ
 		fmt.Fprintf(out, "left out by %s\n", line(d.Left))
 	case !d.Sure():
 		fmt.Fprintln(out, "not decided yet: a rule waits for more")
+	case d.One == nil && len(d.All) == 0 && !d.Settled():
+		fmt.Fprintln(out, "nothing to do yet: a rule waits for more")
 	case d.One == nil && len(d.All) == 0:
 		fmt.Fprintln(out, "no rule fits")
 	default:

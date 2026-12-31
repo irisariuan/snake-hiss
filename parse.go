@@ -82,6 +82,10 @@ type parser struct {
 	i    int
 	src  string
 	deep int
+	// blocks are the { } around. unsure: where one of them ends is not certain,
+	// as there is a brace in what cannot be read.
+	blocks int
+	unsure bool
 }
 
 var (
@@ -115,7 +119,7 @@ func (p *parser) eat(text string) bool {
 // What stands in its { } goes with it: without the condition above them those
 // rules would count always.
 func (p *parser) leave(first int) {
-	depth := 0
+	depth, block := 0, p.toks[first].text == "if" || p.toks[first].text == "else"
 	for i := first; ; i++ {
 		switch t := p.toks[i]; {
 		case t.kind == tEOF, depth <= 0 && i >= p.i && (t.kind == tNewline || t.kind == tPunct && t.text == "}"):
@@ -125,8 +129,30 @@ func (p *parser) leave(first int) {
 			depth++
 		case t.kind == tPunct && t.text == "}":
 			depth--
+		case t.kind == tBad:
+			b := brace(p.src[t.pos:t.end])
+			if p.blocks > 0 && b != 0 {
+				p.unsure = true
+			}
+			if block && b == '{' {
+				depth++
+			}
 		}
 	}
+}
+
+// brace is the last { or } in what cannot be read, 0: there is none. It could
+// be one of a block or be meant as text.
+func brace(s string) byte {
+	for i := 1; i < len(s); i++ {
+		if s[i] == '#' && strings.IndexByte(" \t{}", s[i-1]) >= 0 {
+			s = s[:i]
+		}
+	}
+	if i := strings.LastIndexAny(s, "{}"); i >= 0 {
+		return s[i]
+	}
+	return 0
 }
 
 // nested counts how deep an expression or block goes.
@@ -150,6 +176,12 @@ func parse(src string) ([]*stmt, []error) {
 }
 
 func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
+	open, doubt := 0, -1 // from this rule on it is not certain what is in a block
+	if inside {
+		open = p.toks[p.i-1].pos
+		p.blocks++
+		defer func() { p.blocks-- }()
+	}
 	for {
 		for p.cur().kind == tNewline {
 			p.next()
@@ -166,6 +198,9 @@ func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
 				return out
 			}
 			*errs = append(*errs, errAt(p.next(), "this } closes nothing"))
+			if doubt >= 0 { // so what stands above was in a block, of which the condition is lost
+				out = out[:doubt]
+			}
 			continue
 		}
 		from, first := p.cur().pos, p.i
@@ -177,8 +212,27 @@ func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
 		if err != nil {
 			i := p.i
 			p.leave(first)
-			if !slices.ContainsFunc(p.toks[first:max(i, p.i)], func(t token) bool { return t.kind == tBad }) { // told of already
+			bad := slices.IndexFunc(p.toks[first:max(i, p.i)], func(t token) bool { return t.kind == tBad })
+			if bad < 0 { // else it is told of already
 				*errs = append(*errs, err)
+			}
+			if t := p.toks[first+max(bad, 0)]; doubt < 0 && (p.toks[first].text == "if" || bad >= 0 && brace(p.src[t.pos:t.end]) != 0) {
+				doubt = len(out)
+			}
+			if bad >= 0 && inside {
+				if t := p.toks[first+bad]; !strings.Contains(p.src[open:t.pos], "\n") && brace(p.src[t.pos:t.end]) == '}' {
+					return out // if $a { b.example -> 'x }
+				}
+			}
+			if !inside {
+				p.unsure = false
+			}
+			continue
+		}
+		if p.unsure && !inside {
+			p.unsure = false
+			if doubt < 0 {
+				doubt = len(out)
 			}
 			continue
 		}

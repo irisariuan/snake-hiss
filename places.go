@@ -15,7 +15,7 @@ var connectionFacts = []Fact{
 	{Name: "app", Doc: "the app that connects", Kind: Bool, Params: appParams},
 	{Name: "device", Doc: "the device that connects", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
 	{Name: "network", Doc: "the Wi-Fi or other network the device is on", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
-	{Name: "port", Doc: "the port of the connection", Kind: Number},
+	{Name: "port", Doc: "the port of the connection", Kind: Number, Max: 65535},
 	{Name: "protocol", Doc: "how it connects", Kind: Word, Words: []string{"tcp", "udp", "quic"}},
 	{Name: "time", Doc: "the time of day on the device", Kind: Time},
 	{Name: "weekday", Doc: "the day of the week on the device", Kind: Word, Words: []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}},

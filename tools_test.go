@@ -121,6 +121,29 @@ func TestComplete(t *testing.T) {
 	}
 }
 
+func TestHeader(t *testing.T) {
+	src := "@rules 2\nconst a = b.example\nfn f(x: site) = $x\n"
+	if d := Definitions(src); len(d) != 2 {
+		t.Errorf("definitions: %+v", d)
+	}
+	with, without := Complete(src, 9, Connections, Known{}), Complete(src[9:], 0, Connections, Known{})
+	if len(with.Items) != len(without.Items) {
+		t.Errorf("%d suggestions below the header, %d without it", len(with.Items), len(without.Items))
+	}
+	at := strings.Index(src, "site)")
+	kind := func(s string, at int) (k any) {
+		for _, x := range Spans(s, Connections) {
+			if x.Start == at {
+				k = x.Kind
+			}
+		}
+		return
+	}
+	if a, b := kind(src, at), kind(src[9:], at-9); a == nil || a != b {
+		t.Errorf("site has the colour %v, without the header %v", a, b)
+	}
+}
+
 func TestAt(t *testing.T) {
 	src := "const a = b.example\nfn f(x: site) = $x\n$a and port == 1 -> drop(for: 1m)\nf(c.example)\n** -> route"
 	for word, want := range map[string]string{"$a and": "const a = b.example", "port": "port: number", "drop": "drop(", "for:": "for: length of time", "f(c": "fn f(x: site) = $x", "**": "**"} {
@@ -153,16 +176,32 @@ func TestMistakesStayAlone(t *testing.T) {
 		"b.example -> drop(for: 1m\n!bank.example\nads.example -> drop":               "bank.example ads.example",
 		"a.example -> fake('{\nb.example -> drop\n!c.example":                         "b.example c.example",
 		"var g = true\nif $g { b.example -> 'x }\nads.example -> drop":                "ads.example",
-		"var g = true\nif $g {\nb.example -> 'x }\nads.example -> drop":               "ads.example",
-		"if $g == 'x {\nb.example\n} else {\nc.example\n}\nd.example":                 "d.example",
-		"a.example and port in [1,\nif $g {\nb.example\n}\nd.example":                 "d.example",
+		// It cannot be told where the block ends, so nothing of it counts.
+		"var g = true\nif $g {\nb.example -> 'x }\nads.example -> drop":                                      "",
+		"var g = true\nif $g and\n  port == 'x {\nbank.example -> drop\n}\nd.example":                        "d.example",
+		"iff $g == 'x {\nbank.example -> drop\n}\nd.example":                                                 "d.example",
+		"var g = true\nif $g\nand port == 'x {\nbank.example -> drop\n}\nd.example":                          "d.example",
+		"var g = true\nif $g {\na.example\n}\nelse if port == 'x {\nbank.example -> drop\n}\nd.example":      "?",
+		"var g = true\nif $g {\na.example\n} else if port == 'x {\nbank.example -> drop\n}\nd.example":       "?",
+		"var g = true\nif $g == 'x {\t# night\nbank.example -> drop\n}\nd.example":                           "d.example",
+		"var g = true\nif $g == 'x {# night\nbank.example -> drop\n}\nd.example":                             "d.example",
+		"var a = true\nif $a {\n  if port == 'x { c.example -> drop }\n  bank.example -> drop\n}\nd.example": "?",
+		"var a = true\nif $a {\n  x.example -> redirect('oops}\n  bank.example -> drop\n}\nd.example":        "?",
+		"var a = true\nif $a { b.example -> 'x } else {\nbank.example -> drop\n}\nd.example":                 "?",
+		"if $g == 'x {\nb.example\n} else {\nc.example\n}\nd.example":                                        "d.example",
+		"a.example and port in [1,\nif $g {\nb.example\n}\nd.example":                                        "d.example",
 	} {
 		s, errs := Compile(src, Connections)
 		var got []string
 		for _, r := range s.Rules {
 			got = append(got, r.Target.String())
 		}
-		if g := strings.Join(got, " "); g != want || len(errs) == 0 {
+		if g := strings.Join(got, " "); want == "?" { // only safe: nothing without its condition
+			t.Logf("%q: %q", src, g)
+			if strings.HasPrefix(g, "bank.example") || strings.Contains(g, " bank.example") && !strings.Contains(g, "and bank.example") || len(errs) == 0 {
+				t.Errorf("%q: %q, %v", src, g, errs)
+			}
+		} else if g != want || len(errs) == 0 {
 			t.Errorf("%q: %q, %v", src, g, errs)
 		}
 	}
