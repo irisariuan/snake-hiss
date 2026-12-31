@@ -26,10 +26,20 @@ func Policy(lines []string, o Options) Result {
 		c.findFirst(strings.TrimSpace(l.Text))
 	}
 	c.early()
-	for _, l := range groups {
+	texts := make([]string, len(groups))
+	for i, l := range groups {
+		texts[i] = l.Text
+	}
+	already := c.already(texts, func(i int) bool {
+		s := strings.TrimSpace(texts[i])
+		return match.IsRoute(s) || dropRe.MatchString(s) || s[0] == '@'
+	})
+	for i, l := range groups {
 		r := &rule{line: l.First + 1, old: strings.TrimSpace(l.Text)}
 		c.rules = append(c.rules, r)
-		if err := c.policy(r, kinds); err != nil {
+		if already[i] {
+			c.lose(r, errNewer.Error())
+		} else if err := c.policy(r, kinds); err != nil {
 			c.lose(r, err.Error())
 		} else if strings.Contains(r.old, "\n") && strings.Contains(r.old, "#") {
 			c.note(r.line, "the comments inside of this rule are gone")

@@ -184,6 +184,7 @@ and one that has no form in Hiss stays as a comment. What is not the same:
 | `part=url` and `part=headers` go by what rules above made of the request | they go by the request as the app sent it |
 | of a `record:` and a `drop:` the one that finds something first ends it | both are done |
 | `part=message` of an extension | no form |
+| `example.com/ads -> drop`, Hiss without `@rules 2` above it: only the name was read | stays as a comment, and is told as not converted |
 
 ## Sites
 

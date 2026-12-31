@@ -24,9 +24,17 @@ func Interception(lines []string, o Options) Result {
 	lines = each(lines)
 	c := &converter{Options: o, place: hiss.Interception, tags: map[string]*tag{}, told: map[string]bool{}}
 	read := make([]sitelist.Line, len(lines))
+	already := c.already(lines, func(i int) bool {
+		l, err := sitelist.Read(lines[i])
+		return err == nil && l.Action != nil
+	})
 	for i, s := range lines {
 		r := &rule{line: i + 1, old: strings.TrimSpace(s)}
 		c.rules = append(c.rules, r)
+		if already[i] {
+			c.lose(r, errNewer.Error())
+			continue
+		}
 		l, err := sitelist.Read(s)
 		if err != nil {
 			c.lose(r, err.Error())
