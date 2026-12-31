@@ -426,6 +426,27 @@ func (c *checker) tooEarly(r *Rule) *Node {
 	return in(r.Target)
 }
 
+// noSite finds a site or address in a rule whose trigger has none.
+func (c *checker) noSite(r *Rule) *Node {
+	t := find(c.place.Triggers, r.Trigger, func(t Trigger) string { return t.Name })
+	if t == nil || t.Of != Text && t.Of != Time || r.Out {
+		return nil
+	}
+	var in func(n *Node) *Node
+	in = func(n *Node) *Node {
+		if n.Op == OpSite || n.Op == OpAddr || n.Op == OpNet {
+			return n
+		}
+		for _, k := range n.Kids {
+			if x := in(k); x != nil {
+				return x
+			}
+		}
+		return nil
+	}
+	return in(r.Target)
+}
+
 func (c *checker) fact(name string) *Fact {
 	if i := slices.IndexFunc(c.place.Facts, func(f Fact) bool { return f.Name == name }); i >= 0 {
 		return &c.place.Facts[i]
@@ -519,6 +540,9 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 	} else {
 		return nil, errAt(q.tok, "the rules ask too much, with the conditions of the ifs around them")
 	}
+	if x := c.noSite(r); x != nil {
+		return nil, errAt(x.tok, "on %s there is no connection, so nothing goes to %s", r.Trigger, x)
+	}
 	if err := c.actions(r, st.do); err != nil {
 		return nil, err
 	}
@@ -537,6 +561,17 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 // the two never counts. A redirect and a route are no such two: for an alias of
 // another name only the route counts.
 func (c *checker) same(r *Rule) {
+	for _, d := range r.Do {
+		if a := c.action(d.Name); a == nil || a.On == nil {
+			continue
+		}
+		k := r.Trigger + " " + key(r.Target) + " turns " + key(d.Args[0].Value)
+		if o := c.seen[k]; o == nil {
+			c.seen[k] = r
+		} else if o.Does(d.Name) == nil {
+			c.fail(&Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
+		}
+	}
 	if r.Out || r.rank == 1<<30 {
 		return
 	}
@@ -887,6 +922,13 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		}
 		if a.On != nil && r.Trigger != "" && !slices.Contains(a.On, r.Trigger) { // "": a fn by itself
 			return errAt(d.tok, "only the clock does %s: begin the line with on %s(07:30)", d.Name, a.On[0])
+		}
+		if a.On != nil && r.Trigger != "" {
+			if v, err := c.value(args[0].Value, nil); err != nil {
+				return err
+			} else if v.Text == "" {
+				return errAt(args[0].Value.tok, "write its name")
+			}
 		}
 		if a.On != nil && slices.ContainsFunc(r.Do, func(o *Do) bool {
 			return o.Name != d.Name && c.action(o.Name).On != nil && key(o.Args[0].Value) == key(args[0].Value)

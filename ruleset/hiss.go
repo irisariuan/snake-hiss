@@ -575,7 +575,7 @@ func (s *Sessions) before(policy int, f Flow, fits func(x session) bool) (at dev
 			at, by, best, ok = k, id, x, true
 		}
 	}
-	for _, k := range [2]devAddr{{f.Device, addr}, {clockSets, addr}} {
+	for _, k := range [2]devAddr{{f.Device, addr}, {everyone, addr}} {
 		for id, x := range s.m[k] {
 			look(k, id, x)
 		}
@@ -590,8 +590,8 @@ func (s *Sessions) before(policy int, f Flow, fits func(x session) bool) (at dev
 // others stays while it lasts. s.mu is held.
 func (s *Sessions) keep(p *program, policy int, f Flow, act action, fits func(x session) bool) {
 	id := s.siteOf(policy, f.Names, act.rule)
-	for _, k := range [2]devAddr{{f.Device, f.Dst.Unmap()}, {clockSets, f.Dst.Unmap()}} {
-		if k.device == clockSets && (s.ByAddress || !slices.Contains(act.opts.Share, match.ShareGlobal)) {
+	for _, k := range [2]devAddr{{f.Device, f.Dst.Unmap()}, {everyone, f.Dst.Unmap()}} {
+		if k.device == everyone && (s.ByAddress || !slices.Contains(act.opts.Share, match.ShareGlobal)) {
 			continue
 		}
 		var cur *session
@@ -667,7 +667,7 @@ func (s *Sessions) at(policy int, device string, addr netip.Addr) (out []session
 		}
 	}
 	add(device)
-	add(clockSets)
+	add(everyone)
 	for other := range s.named[addr] {
 		if other != device {
 			add(other)
@@ -895,11 +895,18 @@ type Turn struct {
 // maxAsleep is how far back rules for the clock are caught up on.
 const maxAsleep = 24 * time.Hour
 
+// Moment is when on time(...) starts something.
+type Moment struct {
+	At     time.Time
+	Day    time.Time // noon of the day that the time belongs to
+	Minute int       // of that day, as the rule says it
+}
+
 // Due are the moments after from and not after to at which on time(...) of rules
 // in Hiss starts, in order, each once. It goes back a day at most. A time of day
 // that the clocks leave out in spring comes an hour later or earlier.
-func (d *Rules) Due(from, to time.Time) (out []time.Time) {
-	if d == nil || d.hiss == nil || len(d.hiss.minutes) == 0 {
+func (d *Rules) Due(from, to time.Time) (out []Moment) {
+	if !d.Timed() {
 		return nil
 	}
 	// The wall clock counts, also while the device slept.
@@ -908,58 +915,55 @@ func (d *Rules) Due(from, to time.Time) (out []time.Time) {
 		from = to.Add(-maxAsleep)
 	}
 	from = from.In(to.Location())
-	for day := time.Date(from.Year(), from.Month(), from.Day(), 12, 0, 0, 0, to.Location()); ; day = day.AddDate(0, 0, 1) {
+	// A time at midnight that is left out may be on the day before.
+	for day := time.Date(from.Year(), from.Month(), from.Day(), 12, 0, 0, 0, to.Location()); !day.After(to.Add(36 * time.Hour)); day = day.AddDate(0, 0, 1) {
 		for _, m := range d.hiss.minutes {
-			if at := minuteOf(day, m); at.After(from) && !at.After(to) {
-				out = append(out, at)
+			if at := time.Date(day.Year(), day.Month(), day.Day(), m/60, m%60, 0, 0, day.Location()); at.After(from) && !at.After(to) {
+				out = append(out, Moment{at, day, m})
 			}
 		}
-		if day.After(to) {
-			break
-		}
 	}
-	slices.SortFunc(out, time.Time.Compare)
-	return slices.CompactFunc(out, time.Time.Equal)
-}
-
-func minuteOf(day time.Time, m int) time.Time {
-	return time.Date(day.Year(), day.Month(), day.Day(), m/60, m%60, 0, 0, day.Location())
+	slices.SortStableFunc(out, func(a, b Moment) int { return a.At.Compare(b.At) })
+	return out
 }
 
 // Timed reports whether some rule starts by the clock.
 func (d *Rules) Timed() bool { return d != nil && d.hiss != nil && len(d.hiss.minutes) > 0 }
 
 // Clock tells rules in Hiss that a moment of Due is there: they set their
-// variables, and what they turn on or off is given back, in order.
-func (d *Rules) Clock(s *Sessions, policy int, at time.Time, facts func(fact string, in map[string]*hiss.Node) (hiss.Value, bool)) (out []Turn) {
+// variables, and what they turn on or off is given back, each policy once. If one
+// line turns it on and another one off, it is on, whatever their order.
+func (d *Rules) Clock(s *Sessions, policy int, at Moment, facts func(fact string, in map[string]*hiss.Node) (hiss.Value, bool)) (out []Turn) {
 	if !d.Timed() {
 		return nil
 	}
 	p := d.hiss
-	for _, m := range p.minutes {
-		if !minuteOf(at, m).Equal(at) {
+	a := p.ask(policy, Flow{Device: clockSets, Sessions: s, Facts: facts})
+	a.now = at.At // for: counts from then
+	a.c.Trigger = "time"
+	ask := a.c.Ask
+	a.c.Ask = func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+		switch fact {
+		case "time":
+			return hiss.Value{Kind: hiss.Time, Num: float64(at.Minute)}, true
+		case "weekday":
+			return clock(at.Day, fact)
+		}
+		return ask(fact, in)
+	}
+	x := p.set.Decide(&a.c)
+	steps := p.set.Steps(&x)
+	p.do(a, steps)
+	for _, st := range steps {
+		on := st.Do.Name == "turn_on"
+		if !on && st.Do.Name != "turn_off" {
 			continue
 		}
-		a := p.ask(policy, Flow{Device: clockSets, Sessions: s, Facts: facts})
-		a.now = at // for: counts from then
-		a.c.Trigger = "time"
-		ask := a.c.Ask
-		a.c.Ask = func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
-			switch fact {
-			case "time":
-				return hiss.Value{Kind: hiss.Time, Num: float64(m)}, true
-			case "weekday":
-				return clock(at, fact)
-			}
-			return ask(fact, in)
-		}
-		x := p.set.Decide(&a.c)
-		steps := p.set.Steps(&x)
-		p.do(a, steps)
-		for _, st := range steps {
-			if on := st.Do.Name == "turn_on"; on || st.Do.Name == "turn_off" {
-				out = append(out, Turn{st.Do.Arg("policy").Text, on})
-			}
+		name := st.Do.Arg("policy").Text
+		if i := slices.IndexFunc(out, func(t Turn) bool { return t.Policy == name }); i >= 0 {
+			out[i].On = out[i].On || on
+		} else {
+			out = append(out, Turn{name, on})
 		}
 	}
 	return out

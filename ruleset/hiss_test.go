@@ -606,7 +606,7 @@ $night and a.example -> drop`, nil)
 		v := s.varsOf(varKey{policy: 2, device: device}, d.hiss.set.Vars)
 		return v["night"].Num == 1
 	}
-	d.Clock(s, 2, now, facts)
+	d.Clock(s, 2, d.Due(now.Add(-time.Second), now)[0], facts)
 	if !drops("") || !drops("tv") {
 		t.Error("the clock is for all")
 	}
@@ -618,7 +618,7 @@ $night and a.example -> drop`, nil)
 	if now = now.Add(2 * time.Hour); drops("") {
 		t.Error("for: is over")
 	}
-	d.Clock(s, 2, on(5, 22, 0, 0).AddDate(0, 0, 1), facts)
+	d.Clock(s, 2, d.Due(on(6, 21, 0, 0), on(6, 22, 0, 0))[0], facts)
 	if now = on(6, 22, 1, 0); !drops("tv") {
 		t.Error("the clock was later")
 	}
@@ -631,5 +631,50 @@ $night and a.example -> drop`, nil)
 	}
 	if none, _ := CompileHiss("a.example", nil); none.Timed() || none.Due(on(1, 0, 0, 0), on(2, 0, 0, 0)) != nil {
 		t.Error("no rule has a time")
+	}
+}
+
+// Where the clocks go forward at midnight, 0:00 is not there. And of two lines that
+// disagree the order does not count.
+func TestClockAtMidnight(t *testing.T) {
+	havana, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Skip(err)
+	}
+	at := time.Date(2026, 3, 8, 6, 0, 0, 0, havana)
+	for _, text := range []string{
+		"on time(00:00) and weekday == sun -> turn_on('A')\non time(00:00) and weekday != sat -> turn_off('A')",
+		"on time(00:00) and weekday != sat -> turn_off('A')\non time(00:00) and weekday == sun -> turn_on('A')",
+	} {
+		d := inHiss(t, text)
+		var got []Turn
+		for _, m := range d.Due(at.Add(-12*time.Hour), at) {
+			got = append(got, d.Clock(NewSessions(), 1, m, know(""))...)
+		}
+		if !slices.Equal(got, []Turn{{"A", true}}) {
+			t.Error(got)
+		}
+	}
+}
+
+// What is shared with all devices is still so after a restart.
+func TestSharedKept(t *testing.T) {
+	d := inHiss(t, "if device('tv') { a.example -> drop(for: 10m, share: global) }")
+	ask := func(s *Sessions, device string) string {
+		f := Flow{Device: device, Names: []string{"a.example"}, Dst: netip.MustParseAddr("192.0.2.1"), Opening: true, Sessions: s, Facts: know("device=" + device)}
+		return Match(1, []*Rules{d}, f).short()
+	}
+	s, s2 := NewSessions(), NewSessions()
+	if ask(s, "tv") != "drop" || !slices.ContainsFunc(s.List(), func(x Session) bool { return x.Shared }) {
+		t.Fatal(s.List())
+	}
+	var list []SavedSession
+	for _, x := range s.List() {
+		x.Permanent = true
+		list = append(list, x.SavedSession)
+	}
+	s2.Load(list)
+	if got := ask(s2, "pc"); got != "drop" {
+		t.Error(got)
 	}
 }

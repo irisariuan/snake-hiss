@@ -64,16 +64,21 @@ $night and games.example -> drop
 
 - `turn_on("NAME")` and `turn_off("NAME")` do what the switch of a policy in the app
   does, and it stays so until someone or another rule changes it. Only the clock can
-  start them, and they stand in a policy's own rules, not in a rule list.
+  start them, and they stand in a policy's own rules: Snake refuses them in a rule
+  list. If two lines for the same minute do both, the policy is on.
 - The rules of a policy that is off do nothing, so a policy cannot turn itself on
   again. Put such lines in another one that stays on.
 - To have rules count at some times only, `time in 22:00..07:00` is simpler: it needs
   no variable, and is right from the first moment.
 - A time that passes while the device sleeps is caught up on when it wakes, for a day
-  at most, in the right order. While Snake is not running nothing is noted: what
-  passes then is left out.
+  at most, in the right order. `time` and `weekday` are those of the missed moment,
+  `network(...)` is where the device is when it wakes. While Snake is not running
+  nothing is noted: what passes then is left out, and what `set` changed before is
+  forgotten, as for every `var`.
 - The time of day is that of the device. When the clocks change, a time that is left
-  out comes an hour earlier or later, and one that comes twice counts once.
+  out comes an hour earlier or later, and one that comes twice counts once. On a
+  journey to another time zone a time can be left out, or come twice: `time in ...`
+  is right there too.
 - What `set` changes by the clock counts for every device, until one of them sets the
   variable itself.
 - Nothing repeats every few minutes: write each time down.
