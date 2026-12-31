@@ -884,7 +884,8 @@ func (d *Rules) Joined(s *Sessions, policy int, network string, on bool) {
 
 // RoutesByLookup reports whether the lookup of f.Names[0] itself would, by a rule
 // in Hiss with on lookup and for:, have the connections that follow go by the
-// policy (Looked). What only may be so does not count. f is as for Looked.
+// policy (Looked). What only may be so does not count. The
+// address is not known yet: a condition on it counts as a no. f is as for Looked.
 func (d *Rules) RoutesByLookup(policy int, f Flow) bool {
 	if d.hiss == nil || !d.hiss.lookups || len(f.Names) == 0 {
 		return false
