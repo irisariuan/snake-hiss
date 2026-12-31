@@ -342,6 +342,8 @@ func colours(src string, place *hiss.Place) []int {
 type lines struct {
 	src    string
 	starts []int
+	last   int // the place told last, and its position: the next is often near
+	at     position
 }
 
 func newLines(src string) *lines {
@@ -364,7 +366,13 @@ func (l *lines) position(at int) position {
 	if !found {
 		i--
 	}
-	return position{i, suggest.Units(l.src[l.starts[i]:at])}
+	if l.last <= at && l.at.Line == i && l.starts[i] <= l.last {
+		l.at.Character += suggest.Units(l.src[l.last:at])
+	} else {
+		l.at = position{i, suggest.Units(l.src[l.starts[i]:at])}
+	}
+	l.last = at
+	return l.at
 }
 
 func (l *lines) area(from, to int) area { return area{l.position(from), l.position(to)} }

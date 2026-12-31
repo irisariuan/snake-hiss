@@ -146,6 +146,16 @@ func TestMistakesStayAlone(t *testing.T) {
 		"if $a { b.example ! } \nd.example":                                           "d.example",
 		"(a.example or 'x\nd.example":                                                 "d.example",
 		"var g = true\nif $g {\na.example\nb.example -> 'x\n}\nd.example":             "$g and a.example d.example",
+		"var g = 'y'\nif $g == 'x { # night\nb.example -> drop\n}\nd.example":         "d.example",
+		"on connect(\n'a.example or\nc.example\n) -> drop\nd.example":                 "d.example",
+		"on connect('a.example)\nb.example -> drop\nd.example":                        "b.example d.example",
+		"(a.example or b.example -> drop\n!bank.example\nads.example -> drop":         "bank.example ads.example",
+		"b.example -> drop(for: 1m\n!bank.example\nads.example -> drop":               "bank.example ads.example",
+		"a.example -> fake('{\nb.example -> drop\n!c.example":                         "b.example c.example",
+		"var g = true\nif $g { b.example -> 'x }\nads.example -> drop":                "ads.example",
+		"var g = true\nif $g {\nb.example -> 'x }\nads.example -> drop":               "ads.example",
+		"if $g == 'x {\nb.example\n} else {\nc.example\n}\nd.example":                 "d.example",
+		"a.example and port in [1,\nif $g {\nb.example\n}\nd.example":                 "d.example",
 	} {
 		s, errs := Compile(src, Connections)
 		var got []string

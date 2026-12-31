@@ -63,7 +63,7 @@ func (s *Set) why(r *Rule, c *Case, d *Decision) Reason {
 	case d.Left != nil:
 		x.Did, x.By = d.Left == r, d.Left
 	case slices.Contains(d.All, r) && r.rank == 1<<30:
-		x.Did = true
+		x.Did, x.Waits = d.Sure(), !d.Sure()
 	case d.One == r:
 		x.Did, x.Waits = d.Sure(), !d.Sure()
 	default:

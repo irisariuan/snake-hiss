@@ -32,7 +32,7 @@ not known yet.
 
 func main() {
 	err := run(os.Args[1:], os.Stdin, os.Stdout)
-	if errors.Is(err, errWrong) {
+	if errors.Is(err, errWrong) || errors.Is(err, lsp.ErrExit) {
 		os.Exit(1)
 	}
 	if err != nil {
@@ -83,8 +83,9 @@ func run(args []string, in io.Reader, out io.Writer) error {
 				return err
 			}
 			_, errs := hiss.Compile(src, place(name))
+			at := where(src)
 			for _, e := range errs {
-				fmt.Fprintf(out, "%s:%s: %v\n", name, where(src, e), e)
+				fmt.Fprintf(out, "%s:%s: %v\n", name, at(e), e)
 			}
 			wrong = wrong || len(errs) > 0
 			if args[0] == "check" || len(errs) > 0 {
@@ -120,19 +121,31 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	return fmt.Errorf("%q is not known\n\n%s", args[0], usage)
 }
 
-func where(src string, err error) string {
-	at := 0
-	if e := (*hiss.Error)(nil); errors.As(err, &e) {
-		at = min(e.Pos, len(src))
+// where gives the line and column of mistakes, which mostly come in order.
+func where(src string) func(error) string {
+	last, line, begin := 0, 1, 0
+	return func(err error) string {
+		at := 0
+		if e := (*hiss.Error)(nil); errors.As(err, &e) {
+			at = min(e.Pos, len(src))
+		}
+		if at < last {
+			last, line, begin = 0, 1, 0
+		}
+		if n := strings.Count(src[last:at], "\n"); n > 0 {
+			line += n
+			begin = strings.LastIndexByte(src[:at], '\n') + 1
+		}
+		last = at
+		return fmt.Sprintf("%d:%d", line, len([]rune(src[begin:at]))+1)
 	}
-	line := src[:at]
-	return fmt.Sprintf("%d:%d", strings.Count(line, "\n")+1, len([]rune(line[strings.LastIndexByte(line, '\n')+1:]))+1)
 }
 
 func try(src string, place *hiss.Place, site string, known []string, out io.Writer) error {
 	s, errs := hiss.Compile(src, place)
+	at := where(src)
 	for _, e := range errs {
-		fmt.Fprintf(out, "%s: %v\n", where(src, e), e)
+		fmt.Fprintf(out, "%s: %v\n", at(e), e)
 	}
 	if len(errs) > 0 {
 		return errWrong

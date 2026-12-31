@@ -52,6 +52,8 @@ func Spans(src string, place *Place) []Span {
 			inText(src, t, add)
 		case tRegex:
 			add(t.pos, t.end, SpanRegex)
+		case tHead:
+			add(t.pos, t.end, SpanKeyword)
 		case tBad:
 			add(t.pos, t.end, SpanMistake)
 		case tPunct:
@@ -101,8 +103,8 @@ func inText(src string, t token, add func(int, int, string)) {
 		case '\\':
 			n = 2
 		case '$':
-			if m := insideRe.FindStringIndex(src[i:t.end]); m != nil && m[0] == 0 && src[i+1] != '$' {
-				n, kind = m[1], SpanName
+			if n = len(dollarRe.FindString(src[i:t.end])); n > 0 {
+				kind = SpanName
 			}
 		}
 		if n == 0 {

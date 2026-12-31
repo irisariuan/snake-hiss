@@ -1,9 +1,11 @@
 package hiss
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/netip"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +49,8 @@ type Fact struct {
 	Kind   Kind
 	Words  []string // of a Word; nil: any
 	Params []Param
+	// Capitals: its words are in capital letters.
+	Capitals bool
 }
 
 // Action is something that a rule can do.
@@ -80,6 +84,7 @@ type Place struct {
 	Name string
 	// Parts of the request that "..." can have in it, as $path.
 	Parts   []string
+	Paths   bool   // a site can have a path
 	Default string // the action of a line that has none
 	// Triggers: the first is meant when a line names none.
 	Triggers []Trigger
@@ -99,14 +104,22 @@ func (p *Place) KindOf(fact string) Kind {
 const (
 	maxDepth = 16
 	maxNodes = 1 << 20
-	maxText  = 1 << 20
+	maxText  = 1 << 20 // of one text once its names are filled in
+	maxTexts = 8 << 20 // and of all
+	// The steps of all regular expressions, about 40 bytes each, and the
+	// conditions that all rules have together, with those of the ifs around them.
+	maxSteps  = 1 << 18
+	maxAsked  = 1 << 22
+	maxNested = 100
 )
 
 // matcher is what a node was compiled to.
 type matcher struct {
 	site  match.Pattern
 	path  *regexp.Regexp
-	named bool // it is *: the sites that the policy names
+	named *Set // it is *: the sites that the policy of these rules names
+	key   string
+	size  int
 	net   netip.Prefix
 	re    *regexp.Regexp
 	value Value
@@ -162,10 +175,15 @@ type checker struct {
 	nodes  int
 	src    string
 	seen   map[string]*Rule
+	texts  int
+	steps  int
+	asked  int
 	late   bool // the arguments of an action: a text can wait for the request
 }
 
-// Compile reads a text. Lines with mistakes are left out and told of.
+// Compile reads a text. A line that cannot be right is left out, with what
+// stands in its { }, and told of. One that never counts, as an earlier line
+// says something else about the same, is told of too, and stays.
 func Compile(src string, place *Place) (*Set, []error) {
 	stmts, errs := parse(src)
 	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, src: src, seen: map[string]*Rule{},
@@ -173,7 +191,7 @@ func Compile(src string, place *Place) (*Set, []error) {
 	// Names first: a rule can stand above what it uses.
 	c.names(stmts, true)
 	c.defined(stmts)
-	c.rules(stmts, nil)
+	c.rules(stmts, nil, nil)
 	c.set.index = newIndex(c.set.Rules)
 	return c.set, c.errs
 }
@@ -311,7 +329,7 @@ func (c *checker) action(name string) *Action {
 	return nil
 }
 
-func (c *checker) rules(list []*stmt, cond *Node) {
+func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 	for _, st := range list {
 		switch st.what {
 		case "if":
@@ -320,12 +338,26 @@ func (c *checker) rules(list []*stmt, cond *Node) {
 				c.fail(err)
 				continue // neither branch: which one it would be is not known
 			}
-			c.rules(st.body, both(cond, n))
-			c.rules(st.other, both(cond, &Node{Op: OpNot, Kids: []*Node{n}, tok: n.tok}))
+			for i, list := range [][]*stmt{st.body, st.other} {
+				k := n
+				if i == 1 {
+					k = &Node{Op: OpNot, Kids: []*Node{n}, tok: n.tok, m: &matcher{}}
+				}
+				if x := bare(k, c.set.Vars); x != nil {
+					c.fail(isBare(x))
+					break
+				}
+				in := &so{up: so_}
+				if in.add(k) && len(list) > 0 {
+					c.fail(errAt(n.tok, "what stands in these { } can never count"))
+					continue
+				}
+				c.rules(list, both(cond, k), in)
+			}
 		case "rule":
 			var made []*Rule
 			for _, q := range st.parts {
-				r, err := c.rule(st, q, cond)
+				r, err := c.rule(st, q, cond, so_)
 				if err != nil {
 					c.fail(err)
 					made = nil
@@ -342,7 +374,7 @@ func (c *checker) rules(list []*stmt, cond *Node) {
 }
 
 // rule makes the rule for one of the triggers of a line.
-func (c *checker) rule(st *stmt, q part, cond *Node) (*Rule, error) {
+func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) {
 	r := &Rule{Out: st.out, Pos: st.pos, End: st.end, Trigger: c.place.Triggers[0].Name}
 	n := &Node{Op: OpAnd, m: &matcher{}} // always
 	var err error
@@ -360,13 +392,16 @@ func (c *checker) rule(st *stmt, q part, cond *Node) (*Rule, error) {
 		}
 	}
 	r.Target = both(cond, n)
-	if x := bare(r.Target, c.set.Vars); x != nil {
-		return nil, errAt(x.tok, "%s alone is neither yes nor no: compare it, as in %s == ...", x, x)
+	if x := bare(n, c.set.Vars); x != nil {
+		return nil, isBare(x)
+	}
+	if c.asked += size(r.Target); c.asked > maxAsked {
+		return nil, errAt(q.tok, "the rules ask too much, with the conditions of the ifs around them")
 	}
 	if err := c.actions(r, st.do); err != nil {
 		return nil, err
 	}
-	if never(r.Target) {
+	if (&so{up: around}).add(n) {
 		return nil, errAt(q.tok, "this can never be: no site fits all of it")
 	}
 	return r, nil
@@ -397,14 +432,35 @@ func (c *checker) text(do []*Do) string {
 	return b.String()
 }
 
+// size is how many nodes there are to ask.
+func size(n *Node) int {
+	if n.m == nil || n.m.size == 0 {
+		k := 1
+		for _, x := range n.Kids {
+			k += size(x)
+		}
+		if n.m == nil {
+			return k
+		}
+		n.m.size = k
+	}
+	return n.m.size
+}
+
 // key is the same for nodes that mean the same.
 func key(n *Node) string {
-	if len(n.Kids)+len(n.Args) == 0 && (n.m == nil || n.m.value.Kind == "") {
+	if len(n.Kids)+len(n.Args) == 0 && !n.Fold && (n.m == nil || n.m.value.Kind == "") {
 		return string(n.Op) + n.Text
+	}
+	if n.m != nil && n.m.key != "" {
+		return n.m.key
 	}
 	var b strings.Builder
 	b.WriteString(string(n.Op) + n.Text)
-	if n.m != nil {
+	if n.Fold {
+		b.WriteString("/i")
+	}
+	if n.m != nil && n.Op != OpCompare {
 		fmt.Fprintf(&b, "%v%v%v", n.m.value.Kind, n.m.value.Text, n.m.value.Num)
 	}
 	b.WriteString("(")
@@ -414,52 +470,102 @@ func key(n *Node) string {
 	for _, a := range n.Args {
 		b.WriteString(a.Name + ":" + key(a.Value) + ",")
 	}
-	return b.String() + ")"
+	k := b.String() + ")"
+	if len(k) > 64 { // of a long one a sum, or keys of keys would grow
+		h := sha256.Sum256([]byte(k))
+		k = string(h[:])
+	}
+	if n.m != nil {
+		n.m.key = k
+	}
+	return k
 }
 
-// never finds contradictions that are plain to see: two names of which none is
-// below the other, a thing and its opposite, a fact that is two things.
-func never(n *Node) bool {
+// so is what holds at some place in the rules: the parts of a condition, and
+// those of the ifs around it. With it contradictions are found that are plain
+// to see: two names of which none is below the other, a thing and its
+// opposite, a fact that is two things.
+type so struct {
+	up    *so
+	yes   map[string]bool
+	not   map[string]bool
+	is    map[string]Value
+	sites []string
+}
+
+// add says whether n can never hold here.
+func (s *so) add(n *Node) bool {
 	switch n.Op {
-	case OpOr:
-		return !slices.ContainsFunc(n.Kids, func(k *Node) bool { return !never(k) })
 	case OpAnd:
-		all := flat(n)
-		for i, a := range all {
-			if never(a) {
+		for _, k := range n.Kids {
+			if s.add(k) {
 				return true
 			}
-			for _, b := range all[:i] {
-				if apart(a, b) || a.Op == OpNot && key(a.Kids[0]) == key(b) || b.Op == OpNot && key(b.Kids[0]) == key(a) {
-					return true
-				}
-			}
+		}
+		return false
+	case OpOr:
+		if !slices.ContainsFunc(n.Kids, func(k *Node) bool { return !(&so{up: s}).add(k) }) {
+			return true
+		}
+	case OpNot:
+		k := key(n.Kids[0])
+		if s.has(func(s *so) bool { return s.yes[k] }) {
+			return true
+		}
+		if s.not == nil {
+			s.not = map[string]bool{}
+		}
+		s.not[k] = true
+		return false
+	}
+	k := key(n)
+	if s.has(func(s *so) bool { return s.not[k] }) {
+		return true
+	}
+	if s.yes == nil {
+		s.yes = map[string]bool{}
+	}
+	s.yes[k] = true
+	switch {
+	case n.Op == OpCompare && n.Text == "==" && n.Kids[0].Text != "request_header" && n.Kids[0].Text != "response_header" && n.Kids[0].Text != "param":
+		k, v := key(n.Kids[0]), n.m.value
+		if s.has(func(s *so) bool { w, ok := s.is[k]; return ok && (v.Text != w.Text || v.Num != w.Num) }) {
+			return true
+		}
+		if s.is == nil {
+			s.is = map[string]Value{}
+		}
+		s.is[k] = v
+	case n.Op == OpSite:
+		if _, ok := anchors(n); !ok {
+			break
+		}
+		p := n.m.site.Value
+		if s.has(func(s *so) bool {
+			return slices.ContainsFunc(s.sites, func(q string) bool {
+				return p != q && !strings.HasSuffix(p, "."+q) && !strings.HasSuffix(q, "."+p)
+			})
+		}) {
+			return true
+		}
+		if !slices.Contains(s.sites, p) && len(s.sites) < 100 { // each is below the one before: no more fit
+			s.sites = append(s.sites, p)
 		}
 	}
 	return false
 }
 
-func flat(n *Node) (out []*Node) {
-	if n.Op != OpAnd {
-		return []*Node{n}
+func (s *so) has(f func(*so) bool) bool {
+	for ; s != nil; s = s.up {
+		if f(s) {
+			return true
+		}
 	}
-	for _, k := range n.Kids {
-		out = append(out, flat(k)...)
-	}
-	return out
+	return false
 }
 
-func apart(a, b *Node) bool {
-	if a.Op == OpCompare && b.Op == OpCompare && a.Text == "==" && b.Text == "==" && a.Kids[0].Text != "request_header" && a.Kids[0].Text != "response_header" && a.Kids[0].Text != "param" {
-		return key(a.Kids[0]) == key(b.Kids[0]) && (a.m.value.Text != b.m.value.Text || a.m.value.Num != b.m.value.Num)
-	}
-	x, ok := anchors(a)
-	y, ok2 := anchors(b)
-	if !ok || !ok2 || a.Op != OpSite || b.Op != OpSite {
-		return false
-	}
-	p, q := x[0].m.site.Value, y[0].m.site.Value
-	return p != q && !strings.HasSuffix(p, "."+q) && !strings.HasSuffix(q, "."+p)
+func isBare(x *Node) error {
+	return errAt(x.tok, "%s alone is neither yes nor no: compare it, as in %s == ...", x, x)
 }
 
 // bare finds a number, text or word that stands where a yes or no goes. One
@@ -612,7 +718,7 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 			return err
 		}
 		if d.Name == "set" {
-			if v, k := c.set.Vars[args[0].Value.Text], c.kind(args[1].Value); v.Kind != k {
+			if v, k := c.set.Vars[args[0].Value.Text], c.kind(args[1].Value); v.Kind != k || !single(args[1].Value) {
 				return errAt(args[1].Value.tok, "$%s is a %s and stays one: this is a %s", args[0].Value.Text, v.Kind, k)
 			}
 		}
@@ -639,6 +745,11 @@ func (c *checker) kind(n *Node) Kind {
 	return Bool
 }
 
+// single: one value, not a list, a range or a regular expression.
+func single(n *Node) bool {
+	return n.Op != OpList && n.Op != OpRegex && (n.m == nil || !n.m.value.Range)
+}
+
 func join[T any](list []T, name func(T) string) string {
 	var out []string
 	for _, x := range list {
@@ -649,7 +760,7 @@ func join[T any](list []T, name func(T) string) string {
 
 // args puts the arguments in the order of the parameters and checks them.
 func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg, error) {
-	out := make([]Arg, 0, len(params))
+	slots := make([]*Arg, len(params))
 	seen, at := map[string]bool{}, 0
 	for _, a := range args {
 		var q *Param
@@ -680,9 +791,14 @@ func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg,
 		if n, err = c.fits(n, *q); err != nil {
 			return nil, err
 		}
-		out = append(out, Arg{q.Name, n, !q.Named})
+		i := slices.IndexFunc(params, func(p Param) bool { return p.Name == q.Name })
+		slots[i] = &Arg{q.Name, n, !q.Named}
 	}
-	for _, q := range params {
+	out := make([]Arg, 0, len(args))
+	for i, q := range params {
+		if slots[i] != nil {
+			out = append(out, *slots[i])
+		}
 		if q.Must && !seen[q.Name] {
 			return nil, errAt(t, "%s needs %s", name, q.Name)
 		}
@@ -705,10 +821,16 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 		if n.Op != OpSite && !(q.Kind == Target && n.Op == OpAddr) {
 			return nil, bad()
 		}
+		if n.Op == OpSite && n.m.path != nil {
+			return nil, errAt(n.tok, "%s: only the site goes here, without a path", q.Name)
+		}
+		if q.Kind == Target && (n.Op == OpAddr && !n.m.net.IsSingleIP() || n.Op == OpSite && (n.m.named != nil || n.m.site.Kind != match.Suffix && n.m.site.Kind != match.Exact)) {
+			return nil, errAt(n.tok, "%s: one site or address goes here, not several", q.Name)
+		}
 		return n, nil
 	}
 	if n.m != nil && (n.Op == OpNot || n.Op == OpFact || n.Op == OpRef) { // worked out when the rule is used
-		if q.Kind == Bool || q.Kind == Any {
+		if q.Kind == Any || q.Kind == Bool && c.kind(n) == Bool {
 			return n, nil
 		}
 		return nil, bad()
@@ -720,10 +842,10 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if q.Kind != Any && v.Kind != q.Kind && !(q.Kind == Text && v.re != nil) {
+	if q.Kind != Any && (v.Kind != q.Kind || v.List != nil || v.Range) {
 		return nil, bad()
 	}
-	return &Node{Op: n.Op, Text: n.Text, tok: n.tok, m: &matcher{value: v}}, nil
+	return &Node{Op: n.Op, Text: n.Text, Fold: n.Fold, Kids: n.Kids, tok: n.tok, m: &matcher{value: v}}, nil
 }
 
 // bind makes the names of a function's parameters.
@@ -788,6 +910,9 @@ func (c *checker) inside(text string, in *scope, t token, depth int) (string, er
 // text does so for a text in "...". What is only known when the rule is used
 // stays: a var, or a part of the request.
 func (c *checker) filled(n *Node, in *scope, depth int) (*Node, error) {
+	if c.texts > maxTexts {
+		return nil, errAt(n.tok, "the texts are too long together once their names are filled in")
+	}
 	var err error
 	late, size := false, 0
 	out := insideRe.ReplaceAllStringFunc(n.Text, func(m string) string {
@@ -815,6 +940,9 @@ func (c *checker) filled(n *Node, in *scope, depth int) (*Node, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if c.texts += len(out); c.texts > maxTexts {
+		return nil, errAt(n.tok, "the texts are too long together once their names are filled in")
 	}
 	if !late {
 		out = strings.ReplaceAll(out, "$$", "$")
@@ -852,6 +980,8 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 // expandValue is expand for an argument: a text or a word stays one.
 func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 	switch {
+	case n.m != nil: // done before, where its names mean something else
+		return n, nil
 	case n.Op == OpText && n.Fills && !n.late:
 		return c.filled(n, in, depth)
 	case n.Op == OpText || n.Op == OpWord || n.Op == OpRegex:
@@ -886,6 +1016,9 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	if depth > maxDepth {
 		return nil, errAt(n.tok, "%s stands for itself, or goes too deep", n.Text)
+	}
+	if n.m != nil {
+		return n, nil
 	}
 	if c.nodes++; c.nodes > maxNodes {
 		return nil, errAt(n.tok, "the rules are too large once their names are filled in")
@@ -947,7 +1080,7 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 			if err != nil {
 				return nil, err
 			}
-			if v.Fills || v.Text == "" {
+			if v.Fills {
 				return nil, errAt(n.tok, "what site( ) names has to be known when saving")
 			}
 			return c.site(v.Text, n.tok)
@@ -1000,39 +1133,91 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 	if l.m.fact != nil {
 		want = l.m.fact.Kind
 	}
-	one := v
-	if len(v.List) > 0 {
-		one = v.List[0]
+	each := v.List
+	if each == nil {
+		each = []Value{v}
 	}
+	is := func(kinds ...Kind) bool { return slices.Contains(kinds, want) }
 	switch {
 	case (n.Text == "in") != (v.List != nil || v.Range):
 		return nil, errAt(right.tok, "in goes with a list or a range, as in in [GET, POST] or in 400..499")
-	case n.Text == "matches" && v.Kind != Text && v.re == nil:
+	case n.Text == "matches" && !is(Text, Word):
+		return nil, errAt(left.tok, "%s is a %s: matches goes with a text; write %s in 400..499 for several", left.Text, want, left.Text)
+	case n.Text == "matches" && v.Kind != Text:
 		return nil, errAt(right.tok, `matches goes with "a text with *" or a /regular expression/`)
-	case n.Text == "contains" && v.Kind != Text:
-		return nil, errAt(right.tok, "contains goes with a text in quotation marks")
-	case n.Text != "matches" && want != one.Kind:
-		return nil, errAt(right.tok, "%s is a %s: this is a %s", left.Text, want, one.Kind)
+	case n.Text != "matches" && slices.ContainsFunc(each, func(x Value) bool { return x.re != nil }):
+		return nil, errAt(right.tok, "a regular expression goes with matches, as in %s matches /.../", left.Text)
+	case n.Text == "contains" && (!is(Text) || v.Kind != Text):
+		return nil, errAt(right.tok, "contains goes with a text in quotation marks, and a fact that is a text")
+	case (n.Text[0] == '<' || n.Text[0] == '>') && !is(Number, Time, Long, Speed):
+		return nil, errAt(left.tok, "%s is a %s: only numbers and times are more or less", left.Text, want)
+	}
+	for _, x := range each {
+		switch {
+		case n.Text != "matches" && want != x.Kind:
+			return nil, errAt(right.tok, "%s is a %s: this is a %s", left.Text, want, x.Kind)
+		case x.Range && x.Num > x.To && x.Kind != Time:
+			return nil, errAt(right.tok, "a range goes from the lower to the higher")
+		case l.m.fact != nil && l.m.fact.Capitals && x.Text != strings.ToUpper(x.Text):
+			return nil, errAt(right.tok, "%s is in capital letters: write %s", left.Text, strings.ToUpper(x.Text))
+		}
 	}
 	if n.Text == "matches" && v.re == nil {
-		v.re = regexp.MustCompile("(?s)^" + strings.ReplaceAll(regexp.QuoteMeta(v.Text), `\*`, ".*") + "$")
+		if v.re, err = c.regex("", "(?s)^"+strings.ReplaceAll(regexp.QuoteMeta(v.Text), `\*`, ".*")+"$", right.tok); err != nil {
+			return nil, err
+		}
 	}
 	return &Node{Op: OpCompare, Text: n.Text, Kids: []*Node{l, right}, tok: n.tok, m: &matcher{value: v}}, nil
+}
+
+// regex compiles one, as long as all of them together stay small.
+func (c *checker) regex(flags, text string, t token) (*regexp.Regexp, error) {
+	if err := c.count(text, t); err != nil {
+		return nil, err
+	}
+	re, err := match.CompileRegexp(flags, text)
+	if err != nil {
+		return nil, errAt(t, "%v", err)
+	}
+	return re, nil
+}
+
+func (c *checker) count(text string, t token) error {
+	if c.steps > maxSteps {
+		return errAt(t, "the regular expressions are too large together")
+	}
+	if x, err := syntax.Parse(text, syntax.Perl); err == nil {
+		if p, err := syntax.Compile(x.Simplify()); err == nil {
+			c.steps += len(p.Inst)
+		}
+	}
+	if c.steps > maxSteps {
+		return errAt(t, "the regular expressions are too large together")
+	}
+	return nil
 }
 
 // site compiles a pattern for names with its path.
 func (c *checker) site(text string, t token) (*Node, error) {
 	n := &Node{Op: OpSite, Text: text, tok: t, m: &matcher{}}
+	if text == "" || text[0] == '!' {
+		return nil, errAt(t, "a site goes here, as in example.com")
+	}
 	host, path := text, ""
 	if text[0] != '/' {
 		if i := strings.IndexByte(text, '/'); i >= 0 {
 			host, path = text[:i], text[i:]
 		}
-		if n.m.named = host == "*"; n.m.named {
-			host = "**" // the pattern is not asked: Set.named is
+		if host == "*" {
+			n.m.named, host = c.set, "**" // the pattern is not asked: Set.names is
 		}
 		if strings.Contains(host, ":") || strings.ContainsAny(path, "?#") {
 			return nil, errAt(t, `no port and no ? here: write port == 8443, or param("id") == "1"`)
+		}
+	}
+	if text[0] == '/' {
+		if err := c.count(strings.TrimSuffix(text[1:], "/"), t); err != nil {
+			return nil, err
 		}
 	}
 	p, err := match.Parse(host)
@@ -1044,7 +1229,11 @@ func (c *checker) site(text string, t token) (*Node, error) {
 	}
 	n.m.site = p
 	if path != "" && path != "/" {
+		if !c.place.Paths {
+			return nil, errAt(t, "a policy does not see the path, as it is encrypted: write %s, or put this rule in the MITM tab", host)
+		}
 		n.m.path = pathRe(path)
+		c.steps += len(path)
 	}
 	return n, nil
 }
@@ -1086,6 +1275,9 @@ type Value struct {
 	re    *regexp.Regexp
 }
 
+// Regexp of a /regular expression/; nil: it is a plain value.
+func (v Value) Regexp() *regexp.Regexp { return v.re }
+
 // Yes is a Bool.
 func Yes(b bool) Value {
 	if b {
@@ -1112,9 +1304,9 @@ func (c *checker) value(n *Node, words []string) (Value, error) {
 		if n.Fold {
 			flags = "(?i)"
 		}
-		re, err := match.CompileRegexp(flags, n.Text)
+		re, err := c.regex(flags, n.Text, n.tok)
 		if err != nil {
-			return Value{}, errAt(n.tok, "%v", err)
+			return Value{}, err
 		}
 		return Value{Kind: Text, Text: n.Text, re: re}, nil
 	case OpList:

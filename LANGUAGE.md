@@ -270,6 +270,13 @@ shop.example and response_header("Content-Type") matches "text/html*"
 (a.example|b.example)/old -> fake("gone", status: 410)
 ```
 
+- `in` takes a list, a range or both: `[400..499, 503]`. A range of times can go
+  past midnight; any other goes from the lower to the higher.
+- `matches` takes a text with `*` or a `/regular expression/`, `contains` a text.
+  `<` and `>` go with numbers and times. Anything else is refused.
+- `param("id")` alone asks whether it is there. When it is not, only `!=` holds.
+- A path is known only in the MITM tab. In a policy a site with a path is refused.
+
 ## Which rule wins
 
 As today, whatever the order of the lines: `!`, then `drop`, then `redirect`,

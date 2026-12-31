@@ -1,6 +1,7 @@
 package hiss
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -28,6 +29,9 @@ func Format(src string) string {
 		at = max(at, t.end)
 		f.token(t)
 	}
+	if f.deep > maxNested {
+		return src // no rules, and mostly spaces
+	}
 	out := f.done()
 	again, errs := lex(out)
 	if len(errs) > 0 || len(again) != len(toks) {
@@ -45,7 +49,8 @@ type line struct {
 	depth   int  // of { }
 	on      bool // it goes on with the rule above
 	text    string
-	arrow   int // where its -> stands in text; -1: nowhere
+	b       []byte // text, while it is made
+	arrow   int    // where its -> stands in text; -1: nowhere
 	comment string
 }
 
@@ -56,6 +61,9 @@ type formatter struct {
 	open  bool // cur has something in it, or stands for an empty line
 	depth int
 	paren int
+	deep  int  // the most that depth was
+	last  bool // the text so far ends with what goes on in the next line
+	plain bool // no arrow is lined up in cur
 }
 
 // space puts what stands between two tokens: nothing, a space or line ends,
@@ -95,7 +103,7 @@ func (f *formatter) space(from, to int, a, b token) {
 	if !f.open {
 		f.begin(b)
 	} else if between(a, b) {
-		f.cur.text += " "
+		f.cur.b = append(f.cur.b, ' ')
 	}
 }
 
@@ -108,6 +116,7 @@ func (f *formatter) begin(b token) {
 	}
 	f.cur.on = f.paren > 0 && !(b.kind == tPunct && (b.text == ")" || b.text == "]")) || f.goesOn(b)
 	f.open = true
+	f.plain = b.kind == tWord && b.text == "fn"
 }
 
 // goesOn: the rule above is not at its end yet.
@@ -115,21 +124,14 @@ func (f *formatter) goesOn(b token) bool {
 	if b.kind == tPunct && b.text == "->" || b.kind == tWord && (b.text == "and" || b.text == "or") {
 		return true
 	}
-	for i := len(f.lines) - 1; i >= 0; i-- {
-		if s := f.lines[i].text; s != "" {
-			for _, end := range []string{"->", ",", " and", " or", " not"} {
-				if strings.HasSuffix(s, end) {
-					return true
-				}
-			}
-			return false
-		}
-	}
-	return false
+	return f.last
 }
 
 func (f *formatter) end() {
 	if f.open {
+		if f.cur.text, f.cur.b = string(f.cur.b), nil; f.cur.text != "" {
+			f.last = slices.ContainsFunc([]string{"->", ",", " and", " or", " not"}, func(end string) bool { return strings.HasSuffix(f.cur.text, end) })
+		}
 		f.lines = append(f.lines, f.cur)
 	}
 	f.open = false
@@ -142,7 +144,9 @@ func (f *formatter) token(t token) {
 	if t.kind == tPunct {
 		switch t.text {
 		case "{":
+			f.plain = true
 			f.depth++
+			f.deep = max(f.deep, f.depth)
 		case "}":
 			f.depth = max(0, f.depth-1)
 		case "(", "[":
@@ -150,12 +154,12 @@ func (f *formatter) token(t token) {
 		case ")", "]":
 			f.paren = max(0, f.paren-1)
 		case "->":
-			if f.cur.arrow < 0 && f.cur.text != "" && !strings.Contains(f.cur.text, "{") && !strings.HasPrefix(f.cur.text, "fn ") {
-				f.cur.arrow = len(f.cur.text)
+			if f.cur.arrow < 0 && len(f.cur.b) > 0 && !f.plain {
+				f.cur.arrow = len(f.cur.b)
 			}
 		}
 	}
-	f.cur.text += f.src[t.pos:t.end]
+	f.cur.b = append(f.cur.b, f.src[t.pos:t.end]...)
 }
 
 // between: a space goes between two tokens of a line.

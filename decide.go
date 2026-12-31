@@ -29,7 +29,9 @@ type Case struct {
 	Addr  netip.Addr
 	// Path of the request; "": not known yet.
 	Path string
-	// Ask tells a fact, ok false: not known yet. in has the arguments by name.
+	// Ask tells a fact. in has the arguments by name. ok false: not known yet,
+	// which is never taken for a no. The zero Value with ok true: it is known
+	// that there is none, as of a header that was not sent.
 	Ask func(fact string, in map[string]*Node) (v Value, ok bool)
 	// Var tells a variable that was set; ok false: it is as it was written.
 	Var func(name string) (v Value, ok bool)
@@ -38,7 +40,15 @@ type Case struct {
 }
 
 // Site is a pattern of an argument, as connected(example.com) has.
-func (n *Node) Site(name string) bool { return n.m != nil && n.m.site.Match(name) }
+func (n *Node) Site(name string) bool {
+	switch {
+	case n.m == nil:
+		return false
+	case n.m.named != nil:
+		return n.m.named.names(name)
+	}
+	return n.m.site.Match(name)
+}
 
 // Value of an argument.
 func (n *Node) Value() Value { return n.m.value }
@@ -127,9 +137,9 @@ func (s *Set) is(n *Node, c *Case, name string, neg bool) Sure {
 	case OpSite:
 		ok := false
 		switch {
-		case n.m.named && neg:
+		case n.m.named != nil && neg:
 			ok = slices.ContainsFunc(c.Names, s.names)
-		case n.m.named:
+		case n.m.named != nil:
 			ok = name != "" && s.names(name)
 		case neg:
 			ok = slices.ContainsFunc(c.Names, n.m.site.Match)
@@ -149,7 +159,7 @@ func (s *Set) is(n *Node, c *Case, name string, neg bool) Sure {
 		if !c.Addr.IsValid() {
 			return Maybe
 		}
-		return sure(n.m.net.Contains(c.Addr.Unmap()))
+		return sure(n.m.net.Contains(c.Addr.Unmap().WithZone("")))
 	case OpNet:
 		if !c.Addr.IsValid() || c.Network == nil {
 			return Maybe
@@ -160,7 +170,7 @@ func (s *Set) is(n *Node, c *Case, name string, neg bool) Sure {
 		if !ok {
 			return Maybe
 		}
-		return sure(v.Kind != Bool || v.Num != 0) // param("id"): it is there
+		return sure(v.Kind != "" && (v.Kind != Bool || v.Num != 0)) // param("id"): it is there
 	case OpCompare:
 		v, ok := s.fact(n.Kids[0], c)
 		if !ok {
@@ -183,7 +193,7 @@ func (s *Set) name(site string) bool {
 		var walk func(n *Node)
 		walk = func(n *Node) {
 			switch {
-			case n.Op == OpSite && !n.m.named && strings.Trim(n.m.site.Value, "*.") != "":
+			case n.Op == OpSite && n.m.named == nil && strings.Trim(n.m.site.Value, "*.") != "":
 				list = append(list, &Rule{Target: &Node{Op: OpSite, m: &matcher{site: n.m.site}}})
 			case n.Op == OpAnd || n.Op == OpOr:
 				for _, k := range n.Kids {
@@ -244,7 +254,16 @@ func compare(v Value, op string, w Value) bool {
 	if v.List != nil { // several headers with this name: one of them is enough
 		return slices.ContainsFunc(v.List, func(x Value) bool { return compare(x, op, w) })
 	}
+	if v.Kind == "" { // there is none
+		return op == "!="
+	}
 	same := func(w Value) bool {
+		if w.Range {
+			if w.Num > w.To { // 22:00..07:00
+				return v.Num >= w.Num || v.Num <= w.To
+			}
+			return v.Num >= w.Num && v.Num <= w.To
+		}
 		if v.Kind == Text || v.Kind == Word {
 			return v.Text == w.Text
 		}
@@ -252,19 +271,16 @@ func compare(v Value, op string, w Value) bool {
 	}
 	switch op {
 	case "==":
-		return v.Kind != "" && same(w)
+		return same(w)
 	case "!=":
 		return !same(w)
 	case "contains":
 		return strings.Contains(strings.ToLower(v.Text), strings.ToLower(w.Text))
 	case "matches":
-		return v.Kind != "" && w.re.MatchString(v.Text)
+		return w.re.MatchString(v.Text)
 	case "in":
 		if w.Range {
-			if w.Num > w.To { // 22:00..07:00
-				return v.Num >= w.Num || v.Num <= w.To
-			}
-			return v.Num >= w.Num && v.Num <= w.To
+			return same(w)
 		}
 		return slices.ContainsFunc(w.List, same)
 	case "<":
@@ -297,15 +313,21 @@ type Decision struct {
 	Left *Rule   // this line leaves it out: nothing else counts
 	One  *Rule   // the rule that decides, of the actions that exclude each other
 	All  []*Rule // those that are all done, from top to bottom
-	// Open are rules that could still fit once more is known. While one has a
-	// lower rank than One, One is not certain.
+	// Open are rules that could still fit once more is known: ask again then.
+	// While one of them would come before One, One is not certain.
 	Open []*Rule
 }
 
 // Sure: nothing that is still open can change what One says. Until then a
 // place waits or stops the traffic; it never goes on as if the answer were no.
 func (d *Decision) Sure() bool {
-	return !slices.ContainsFunc(d.Open, func(r *Rule) bool { return r.Out || d.One == nil || r.rank < d.One.rank })
+	return !slices.ContainsFunc(d.Open, func(r *Rule) bool {
+		if r.Out || d.One == nil {
+			return r.Out || r.rank < 1<<30
+		}
+		// Of several with the same action the first counts.
+		return r.rank < d.One.rank || r.rank == d.One.rank && r.Pos < d.One.Pos
+	})
 }
 
 // Step is one thing to do, and the rule that says so.
@@ -409,7 +431,7 @@ func anchors(n *Node) ([]*Node, bool) {
 	switch n.Op {
 	case OpSite:
 		k := n.m.site.Kind
-		return []*Node{n}, !n.m.named && (k == match.Suffix || k == match.Exact || k == match.Subdomains)
+		return []*Node{n}, n.m.named == nil && (k == match.Suffix || k == match.Exact || k == match.Subdomains)
 	case OpAnd:
 		for _, k := range n.Kids {
 			if a, ok := anchors(k); ok {

@@ -3,6 +3,8 @@ package hiss
 import (
 	"fmt"
 	"net/netip"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -16,6 +18,7 @@ const (
 	tString       // "..." with \ and $name, or '...' as it stands
 	tRegex        // /.../ or /.../i
 	tPunct        // -> ( ) { } , | ! = and the comparisons
+	tHead         // @rules 2
 	tBad          // the rest of a line that is no text or regex, though it began as one
 )
 
@@ -53,8 +56,52 @@ func lex(s string) (out []token, errs []error) {
 		return []token{{kind: tEOF}}, []error{&Error{0, 0, "this is no text: it has bytes that are no characters"}}
 	}
 	out = make([]token, 0, len(s)/8+8)
-	depth := 0
-	for i := 0; i < len(s); {
+	from := 0
+	if t := headRe.FindString(s); t != "" {
+		from = len(t)
+		out = append(out, token{kind: tHead, text: strings.TrimSpace(t), end: len(strings.TrimRight(t, " \t\r\n"))})
+	}
+	// Inside ( ) and [ ] a line end counts for nothing, so it is only held: one
+	// that is never closed would else take all lines below with it.
+	depth, held := 0, []token(nil)
+	release := func() {
+		if depth = 0; len(held) == 0 {
+			return
+		}
+		i, _ := slices.BinarySearchFunc(out, held[0].pos, func(t token, at int) int { return t.pos - at })
+		tail := slices.Clone(out[i:])
+		out = out[:i]
+		for _, t := range tail {
+			for len(held) > 0 && held[0].pos < t.pos {
+				out, held = append(out, held[0]), held[1:]
+			}
+			out = append(out, t)
+		}
+		out, held = append(out, held...), nil
+	}
+	// broken is the token of what cannot be read: up to the end of the line, but
+	// not the brace there that opens or closes a block.
+	broken := func(i int) token {
+		end := len(s)
+		if n := strings.IndexByte(s[i:], '\n'); n >= 0 {
+			end = i + n
+		}
+		t := s[i:end]
+		if n := strings.Index(t, " #"); n > 0 {
+			t = t[:n]
+		}
+		t = strings.TrimRight(t, " \t\r")
+		first := out
+		for j := len(out) - 1; j >= 0 && out[j].kind != tNewline; j-- {
+			first = out[j:]
+		}
+		block := len(first) > 0 && first[0].kind != tNewline && (first[0].text == "if" || first[0].text == "}")
+		if len(t) > 1 && (block && strings.ContainsAny(t[len(t)-1:], "{}") || t[len(t)-1] == '}' && !strings.Contains(t, "{")) {
+			end = i + len(t) - 1
+		}
+		return token{kind: tBad, pos: i, end: end}
+	}
+	for i := from; i < len(s); {
 		c := s[i]
 		glued := i > 0 && len(out) > 0 && out[len(out)-1].end == i
 		switch {
@@ -62,8 +109,10 @@ func lex(s string) (out []token, errs []error) {
 			i++
 			continue
 		case c == '\n':
-			if depth == 0 {
-				out = append(out, token{kind: tNewline, pos: i, end: i + 1})
+			if t := (token{kind: tNewline, pos: i, end: i + 1}); depth == 0 {
+				out = append(out, t)
+			} else {
+				held = append(held, t)
 			}
 			i++
 			continue
@@ -76,12 +125,8 @@ func lex(s string) (out []token, errs []error) {
 			t, n, err := lexString(s, i)
 			if err != nil {
 				errs = append(errs, err)
-				if n = strings.IndexByte(s[i:], '\n'); n < 0 {
-					n = len(s) - i
-				}
-				n += i
-				t = token{kind: tBad, pos: i, end: n}
-				depth = 0 // else the lines below would count as part of this one
+				t = broken(i)
+				n = t.end
 			}
 			t.glued = glued
 			out = append(out, t)
@@ -91,12 +136,8 @@ func lex(s string) (out []token, errs []error) {
 			t, n, err := lexRegex(s, i)
 			if err != nil {
 				errs = append(errs, err)
-				if n = strings.IndexByte(s[i:], '\n'); n < 0 {
-					n = len(s) - i
-				}
-				n += i
-				t = token{kind: tBad, pos: i, end: n}
-				depth = 0 // else the lines below would count as part of this one
+				t = broken(i)
+				n = t.end
 			}
 			out = append(out, t)
 			i = n
@@ -107,19 +148,40 @@ func lex(s string) (out []token, errs []error) {
 			case "(", "[":
 				depth++
 			case ")", "]":
-				depth = max(0, depth-1)
+				if depth = max(0, depth-1); depth == 0 {
+					held = nil
+				}
+			case "->", "{", "}": // never inside ( )
+				release()
+			case "!":
+				if len(held) > 0 && strings.TrimSpace(s[held[len(held)-1].pos:i]) == "" {
+					release()
+				}
 			}
 			out = append(out, token{kind: tPunct, text: p, pos: i, end: i + len(p), glued: glued})
 			i += len(p)
 			continue
 		}
 		n := wordEnd(s, i)
+		if len(held) > 0 && begins[s[i:n]] && strings.TrimSpace(s[held[len(held)-1].pos:i]) == "" {
+			release()
+		}
 		out = append(out, token{kind: tWord, text: s[i:n], pos: i, end: n, glued: glued})
 		i = n
 	}
+	release()
 	out = append(out, token{kind: tNewline, pos: len(s), end: len(s)}, token{kind: tEOF, pos: len(s), end: len(s)})
 	return joinLines(out), errs
 }
+
+// begins are the words that only begin a line.
+var begins = map[string]bool{"if": true, "const": true, "var": true, "fn": true, "on": true}
+
+// headRe is the line that says the version of the language, in a file.
+var headRe = regexp.MustCompile(`^@rules[ \t]+[0-9]+[ \t\r]*(?:\n|$)`)
+
+// dollarRe is $name or ${name} where a text begins.
+var dollarRe = regexp.MustCompile(`^\$(?:\{[a-z][a-z0-9_]*\}|[a-z][a-z0-9_]*)`)
 
 // punctAt is the sign at i. "=" in front of a name is part of the name
 // (=example.com), and ${ } in a word too.
@@ -194,8 +256,8 @@ func lexString(s string, i int) (token, int, error) {
 			}
 			return t, i + 1, nil
 		case '$':
-			switch m := insideRe.FindStringIndex(s[i:]); {
-			case m != nil && m[0] == 0 && !strings.HasPrefix(s[i:], "$$"):
+			switch {
+			case dollarRe.MatchString(s[i:]):
 				fills = true
 				b.WriteByte('$')
 			case i+1 < len(s) && (s[i+1] == '{' || s[i+1] >= 'A' && s[i+1] <= 'Z' || s[i+1] >= 'a' && s[i+1] <= 'z'):
@@ -263,16 +325,16 @@ func joinLines(in []token) []token {
 		return t.kind == tPunct && (t.text == "->" || t.text == ",") || t.kind == tWord && (t.text == "and" || t.text == "or")
 	}
 	out := in[:0] // never ahead of what is read
-	for i, t := range in {
+	for i := 0; i < len(in); i++ {
+		t := in[i]
 		if t.kind == tNewline {
-			if len(out) == 0 || out[len(out)-1].kind == tNewline || goesOn(out[len(out)-1]) || out[len(out)-1].kind == tWord && out[len(out)-1].text == "not" {
+			for i+1 < len(in) && in[i+1].kind == tNewline {
+				i++
+			}
+			if len(out) == 0 || goesOn(out[len(out)-1]) || out[len(out)-1].kind == tWord && out[len(out)-1].text == "not" {
 				continue
 			}
-			j := i
-			for j < len(in) && in[j].kind == tNewline {
-				j++
-			}
-			if j < len(in) && goesOn(in[j]) && in[j].text != "," {
+			if i+1 < len(in) && goesOn(in[i+1]) && in[i+1].text != "," {
 				continue
 			}
 		}
@@ -283,9 +345,13 @@ func joinLines(in []token) []token {
 
 func isAddress(s string) (netip.Prefix, bool) {
 	if p, err := netip.ParsePrefix(s); err == nil {
+		if p.Addr().Is4In6() && p.Bits() >= 96 {
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
 		return p.Masked(), true
 	}
 	if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
+		a = a.Unmap()
 		return netip.PrefixFrom(a, a.BitLen()), true
 	}
 	return netip.Prefix{}, false

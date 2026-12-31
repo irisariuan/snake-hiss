@@ -81,6 +81,7 @@ type parser struct {
 	toks []token
 	i    int
 	src  string
+	deep int
 }
 
 var (
@@ -116,12 +117,11 @@ func (p *parser) eat(text string) bool {
 func (p *parser) leave(first int) {
 	depth := 0
 	for i := first; ; i++ {
-		t := p.toks[i]
-		switch {
-		case t.kind == tEOF, t.kind == tNewline && depth <= 0 && i >= p.i, depth == 0 && i >= p.i && t.kind == tPunct && t.text == "}":
+		switch t := p.toks[i]; {
+		case t.kind == tEOF, depth <= 0 && i >= p.i && (t.kind == tNewline || t.kind == tPunct && t.text == "}"):
 			p.i = i
 			return
-		case t.kind == tPunct && t.text == "{", t.kind == tBad && strings.HasSuffix(strings.TrimSpace(p.src[t.pos:t.end]), "{"):
+		case t.kind == tPunct && t.text == "{":
 			depth++
 		case t.kind == tPunct && t.text == "}":
 			depth--
@@ -129,9 +129,22 @@ func (p *parser) leave(first int) {
 	}
 }
 
+// nested counts how deep an expression or block goes.
+func (p *parser) nested(t token) error {
+	if p.deep++; p.deep > maxNested {
+		return errAt(t, "this goes too deep: at most %d levels", maxNested)
+	}
+	return nil
+}
+
 func parse(src string) ([]*stmt, []error) {
 	toks, errs := lex(src)
 	p := &parser{toks: toks, src: src}
+	if t := p.cur(); t.kind == tHead {
+		if p.next(); strings.Fields(t.text)[1] != "2" {
+			return nil, append(errs, errAt(t, "these rules are not in version 2 of the language"))
+		}
+	}
 	out := p.lines(false, &errs)
 	return out, errs
 }
@@ -259,7 +272,11 @@ func (p *parser) trigger() (part, error) {
 
 func (p *parser) ifs(errs *[]error) (*stmt, error) {
 	st := &stmt{what: "if"}
-	var err error
+	err := p.nested(p.cur())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { p.deep-- }()
 	if st.target, err = p.expr(); err != nil {
 		return nil, err
 	}
@@ -415,6 +432,10 @@ func (p *parser) expr() (*Node, error) {
 
 func (p *parser) unary() (*Node, error) {
 	t := p.cur()
+	if err := p.nested(t); err != nil {
+		return nil, err
+	}
+	defer func() { p.deep-- }()
 	if p.is("!") {
 		return nil, errAt(t, "inside a rule write not: ! only leaves a site out, at the start of a line")
 	}
@@ -442,6 +463,10 @@ func (p *parser) unary() (*Node, error) {
 // value is what stands behind a comparison, or in a const or var.
 func (p *parser) value() (*Node, error) {
 	t := p.cur()
+	if err := p.nested(t); err != nil {
+		return nil, err
+	}
+	defer func() { p.deep-- }()
 	if p.eat("[") {
 		n := &Node{Op: OpList, tok: t}
 		for !p.eat("]") {

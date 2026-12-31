@@ -60,12 +60,12 @@ func where(must Kind, words []string, name string) Param {
 // Interception are the rules for what is inside of a site's traffic.
 var Interception = &Place{
 	Name: "interception", Default: "inspect",
-	Parts: parts,
+	Parts: parts, Paths: true,
 	// What the site answers starts nothing of its own: status, response_body
 	// and the like say that a rule waits for it.
 	Triggers: []Trigger{{Name: "request", Doc: "a request is sent", Of: Target}},
 	Facts: append([]Fact{
-		{Name: "method", Doc: "the method of the request, as GET", Kind: Word},
+		{Name: "method", Doc: "the method of the request, as GET", Kind: Word, Capitals: true},
 		{Name: "status", Doc: "the status of the answer, as 404", Kind: Number},
 		{Name: "param", Doc: "a parameter of the address, behind the ?", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
 		{Name: "request_header", Doc: "a header of the request", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
