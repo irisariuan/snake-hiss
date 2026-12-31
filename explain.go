@@ -31,9 +31,10 @@ type Asked struct {
 // each connection.
 func (s *Set) Explain(c *Case) (Decision, []Reason) {
 	d := s.Decide(c)
+	ask := &asking{Case: c}
 	var out []Reason
 	for _, i := range s.index.near(c.Names) {
-		out = append(out, s.why(s.Rules[i], c, &d))
+		out = append(out, s.why(s.Rules[i], ask, &d))
 	}
 	return d, out
 }
@@ -41,13 +42,13 @@ func (s *Set) Explain(c *Case) (Decision, []Reason) {
 // Why tells it of one rule, also when no name comes near it.
 func (s *Set) Why(r *Rule, c *Case) Reason {
 	d := s.Decide(c)
-	return s.why(r, c, &d)
+	return s.why(r, &asking{Case: c}, &d)
 }
 
-func (s *Set) why(r *Rule, c *Case, d *Decision) Reason {
+func (s *Set) why(r *Rule, c *asking, d *Decision) Reason {
 	x := Reason{Rule: r, Fits: No}
-	if !s.starts(r, c) {
-		x.Asked = []Asked{{Text: "on " + r.Trigger, Found: s.trigger(c), Known: true}}
+	if !s.starts(r, c.Case) {
+		x.Asked = []Asked{{Text: "on " + r.Trigger, Found: s.trigger(c.Case), Known: true}}
 		return x
 	}
 	x.Fits = s.fits(r, c)
@@ -75,7 +76,7 @@ func (s *Set) why(r *Rule, c *Case, d *Decision) Reason {
 	return x
 }
 
-func (s *Set) asked(n *Node, c *Case, names []string, neg bool, out *[]Asked) {
+func (s *Set) asked(n *Node, c *asking, names []string, neg bool, out *[]Asked) {
 	switch n.Op {
 	case OpAnd, OpOr:
 		for _, k := range n.Kids {

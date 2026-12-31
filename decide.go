@@ -114,7 +114,39 @@ func not(s Sure) Sure { return YesSure - s }
 
 // is works a node out for one of the names. What not leaves out, it leaves out
 // for all names of an answer: neg says that the node is under one.
-func (s *Set) is(n *Node, c *Case, name string, neg bool) Sure {
+// asking is one Decide. Rules can share a part, as the condition of an if or a
+// const: what takes long in it is worked out once for all of them.
+type asking struct {
+	*Case
+	done map[answer]bool
+}
+
+type answer struct {
+	n    *Node
+	name string // of the site; "/": the path; "": a text
+}
+
+func (c *asking) once(n *Node, name string, f func() bool) bool {
+	k := answer{n, name}
+	ok, done := c.done[k]
+	if !done {
+		if c.done == nil {
+			c.done = map[answer]bool{}
+		}
+		ok = f()
+		c.done[k] = ok
+	}
+	return ok
+}
+
+func (c *asking) site(n *Node, name string) bool {
+	if n.m.site.Kind != match.Regex && n.m.site.Kind != match.Glob {
+		return n.m.site.Match(name)
+	}
+	return c.once(n, name, func() bool { return n.m.site.Match(name) })
+}
+
+func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 	switch n.Op {
 	case OpNot:
 		return not(s.is(n.Kids[0], c, name, !neg))
@@ -142,9 +174,9 @@ func (s *Set) is(n *Node, c *Case, name string, neg bool) Sure {
 		case n.m.named != nil:
 			ok = name != "" && s.names(name)
 		case neg:
-			ok = slices.ContainsFunc(c.Names, n.m.site.Match)
+			ok = slices.ContainsFunc(c.Names, func(x string) bool { return c.site(n, x) })
 		default:
-			ok = name != "" && n.m.site.Match(name)
+			ok = name != "" && c.site(n, name)
 		}
 		switch {
 		case !ok:
@@ -154,7 +186,15 @@ func (s *Set) is(n *Node, c *Case, name string, neg bool) Sure {
 		case c.Path == "":
 			return Maybe
 		}
-		return sure((n.m.two && inPathOf2(n.m.path, c.Path) || !n.m.two && inPath(n.m.path, c.Path)))
+		if !strings.Contains(n.m.path, "*") {
+			return sure(inPath(n.m.path, c.Path))
+		}
+		return sure(c.once(n, "/", func() bool {
+			if n.m.two {
+				return inPathOf2(n.m.path, c.Path)
+			}
+			return inPath(n.m.path, c.Path)
+		}))
 	case OpAddr:
 		if !c.Addr.IsValid() {
 			return Maybe
@@ -176,7 +216,10 @@ func (s *Set) is(n *Node, c *Case, name string, neg bool) Sure {
 		if !ok {
 			return Maybe
 		}
-		return sure(compare(v, n.Text, n.m.value))
+		if n.Text != "matches" {
+			return sure(compare(v, n.Text, n.m.value))
+		}
+		return sure(c.once(n, "", func() bool { return compare(v, n.Text, n.m.value) }))
 	}
 	return No
 }
@@ -224,7 +267,7 @@ func sure(b bool) Sure {
 	return No
 }
 
-func (s *Set) fact(n *Node, c *Case) (Value, bool) {
+func (s *Set) fact(n *Node, c *asking) (Value, bool) {
 	if n.Op == OpRef {
 		if c.Var != nil {
 			if v, ok := c.Var(n.Text); ok {
@@ -275,6 +318,9 @@ func compare(v Value, op string, w Value) bool {
 	case "!=":
 		return !same(w)
 	case "contains":
+		if len(w.Text) > 5*len(v.Text) { // no letter gets that much longer or shorter
+			return false
+		}
 		return strings.Contains(strings.ToLower(v.Text), strings.ToLower(w.Text))
 	case "matches":
 		return w.re.MatchString(v.Text)
@@ -295,7 +341,7 @@ func compare(v Value, op string, w Value) bool {
 	return false
 }
 
-func (s *Set) fits(r *Rule, c *Case) Sure {
+func (s *Set) fits(r *Rule, c *asking) Sure {
 	out := No
 	for _, n := range c.Names {
 		if out = max(out, s.is(r.Target, c, n, false)); out == YesSure {
@@ -386,12 +432,13 @@ func (s *Set) starts(r *Rule, c *Case) bool {
 
 // Decide asks the rules.
 func (s *Set) Decide(c *Case) (d Decision) {
+	ask := &asking{Case: c}
 	for _, i := range s.index.near(c.Names) {
 		r := s.Rules[i]
 		if !s.starts(r, c) {
 			continue
 		}
-		switch s.fits(r, c) {
+		switch s.fits(r, ask) {
 		case No:
 		case Maybe:
 			d.Open = append(d.Open, r)

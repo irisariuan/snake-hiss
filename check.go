@@ -112,7 +112,7 @@ const (
 	maxSteps  = 1 << 18
 	maxAsked  = 1 << 21
 	maxSite   = 4096    // letters of a site with its path
-	maxPaths  = 1 << 16 // letters of all paths with a *: each is compared with each request
+	maxPaths  = 1 << 16 // letters of all paths with a * before the end: each is compared with each request
 	maxNested = 100
 )
 
@@ -1318,6 +1318,9 @@ func (c *checker) site(text string, t token) (*Node, error) {
 		if i := strings.IndexByte(text, '/'); i >= 0 {
 			host, path = text[:i], text[i:]
 		}
+		if len(host) > 512 { // a name has at most 253 letters
+			return nil, errAt(t, "this is too long for the name of a site")
+		}
 		if host == "*" {
 			n.m.named, host = c.set, "**" // the pattern is not asked: Set.names is
 		}
@@ -1344,7 +1347,7 @@ func (c *checker) site(text string, t token) (*Node, error) {
 		}
 		n.m.path = strings.TrimRight(path, "/")
 		n.m.two = twoStars(n.m.path)
-		if strings.Contains(n.m.path, "*") {
+		if strings.Contains(strings.TrimRight(n.m.path, "*"), "*") {
 			if c.paths+len(n.m.path) > maxPaths {
 				return nil, errAt(t, "the paths with a * are too long together")
 			}

@@ -293,7 +293,7 @@ without the condition.
 | levels of `{ }` and `( )` | 100; each `else if` is one more |
 | functions and names that use each other | 16 levels |
 | a site with its path | 4,096 letters |
-| paths with a `*` in them | about 65,000 letters together |
+| paths with a `*` before their end | about 65,000 letters together |
 | a text once its names are filled in | 1 MB; all together, with the names in sites, 8 MB |
 | regular expressions | about 260,000 steps together; `[a-z]{30}` has 120 |
 | what names and functions stand for | about 260,000 parts together; what is the same in each call counts once |

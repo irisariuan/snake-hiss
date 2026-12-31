@@ -337,3 +337,49 @@ func TestPathsTogether(t *testing.T) {
 		t.Errorf("%d rules", n)
 	}
 }
+
+// What rules share is compared once, however many have it.
+func TestSharedIsAskedOnce(t *testing.T) {
+	many := func(s string, n int) string { return strings.Repeat(s, n) }
+	lines := func(f string) string {
+		var b strings.Builder
+		for i := range 400 {
+			fmt.Fprintf(&b, f+"\n", i)
+		}
+		return b.String()
+	}
+	p := "**/*" + many("a", 4000) + "b"
+	re := "** and request_url matches /" + many("(?:a?){1000}", 4) + "b/"
+	long := "/" + many("a", 8000)
+	c := &Case{Names: []string{"aa.example"}, Path: long, Ask: func(f string, _ map[string]*Node) (Value, bool) {
+		if f == "port" {
+			return Value{Kind: Number, Num: 1}, true
+		}
+		return Value{Kind: Text, Text: "https://a.example" + long}, true
+	}}
+	for name, src := range map[string]string{
+		"const":    "const a = " + p + "\n" + lines("$a and port != %d -> drop"),
+		"function": "fn f(x: number) = " + p + " and port == $x\n" + lines("f(%d) -> drop"),
+		"if":       "if " + p + " {\n" + lines("~a and port != %d -> drop") + "}",
+		"regex":    "const a = " + re + "\n" + lines("$a and port != %d -> drop"),
+		"site":     "const a = /" + many("(?:a?){1000}", 4) + "b/\n" + lines("$a and port != %d -> drop"),
+	} {
+		s := must(t, src, Interception)
+		begun := time.Now()
+		s.Decide(c)
+		if d := time.Since(begun); d > 2*time.Second {
+			t.Errorf("%s: %v", name, d)
+		} else {
+			t.Logf("%s: %v", name, d)
+		}
+		s.Explain(c)
+		if d := time.Since(begun); d > 6*time.Second {
+			t.Errorf("%s with Explain: %v", name, d)
+		}
+	}
+	var b strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&b, "h%d.example/api/v1/* -> drop\n", i)
+	}
+	must(t, b.String(), Interception)
+}
