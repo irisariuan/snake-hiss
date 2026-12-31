@@ -27,7 +27,7 @@ type Case struct {
 	// Names of the destination: the one asked for, then those it is an alias of.
 	Names []string
 	Addr  netip.Addr
-	// Path of the request; "": not known yet.
+	// Path of the request, without escapes such as %20; "": not known yet.
 	Path string
 	// Ask tells a fact. in has the arguments by name. ok false: not known yet,
 	// which is never taken for a no. The zero Value with ok true: it is known

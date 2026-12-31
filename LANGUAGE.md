@@ -122,7 +122,8 @@ ads.example, track.example and port == 443, on lookup(cdn.example)
 
 ## Sites
 
-All forms of version 1 stay as they are, and names can have a group in them.
+All forms of version 1 stay as they are, groups too. In a text, as in
+`site("...")`, there is no group.
 
 <!-- check: connections -->
 
@@ -135,8 +136,10 @@ example.com                  # the name and everything below it
 ~ads                         # every name with "ads" in it
 /^cdn\d+\./                  # a regular expression
 (a.example|b.example)        # one of them
-(www|api).example.com        # new
-example.(com|org)            # new
+(www|api).example.com        # several names, up to 100 in a group
+example.(com|org)
+=(www|api).(a|b).example     # also exactly these, and several groups
+~(ads|track)
 ```
 
 How to tell what a word is:
@@ -162,7 +165,7 @@ and cannot be defined anew. Inside a name or a path a star is a wildcard.
 
 `*` has this one value everywhere. What `!` leaves out stays left out, and `**`
 in another rule names nothing. It differs from version 1 behind a command: there
-`*` is only what other MITM lines open.
+`*` is only what other MITM lines open. `**` is every website in both.
 
 <!-- check: interception -->
 

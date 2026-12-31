@@ -608,29 +608,53 @@ func (p *parser) group(t token, before string) (*Node, error) {
 		}
 		return n, nil
 	}
-	var parts []token
+	n := &Node{Op: OpOr, tok: t, Kids: []*Node{{Op: OpSite, Text: before, tok: t}}}
 	for {
-		parts = append(parts, p.next())
-		if p.eat(")") {
+		var out []*Node
+		for {
+			q := p.next()
+			for _, k := range n.Kids {
+				if len(out) == maxGroup {
+					return nil, errAt(t, "the parentheses stand for more than %d names: write several lines", maxGroup)
+				}
+				out = append(out, &Node{Op: OpSite, Text: k.Text + q.text, tok: q})
+			}
+			if p.eat(")") {
+				break
+			}
+			p.next() // |
+		}
+		n.Kids = out
+		after := ""
+		if c := p.cur(); c.glued && c.kind == tWord {
+			if strings.IndexByte("/.-", c.text[0]) < 0 {
+				return nil, errAt(c, "behind ) goes a path, a dot or a space")
+			}
+			after = p.next().text
+			for _, k := range n.Kids {
+				k.Text += after
+			}
+		}
+		if !opensGroup(after) || !p.is("(") || !p.cur().glued {
 			break
 		}
-		p.next() // |
-	}
-	after := ""
-	if c := p.cur(); c.glued && c.kind == tWord {
-		if c.text[0] != '/' && c.text[0] != '.' {
-			return nil, errAt(c, "behind ) goes a path, a dot or a space")
+		if p.next(); !p.names(true) {
+			return nil, errAt(p.cur(), "in parentheses inside a name go only names with | between them, as in (www|api).(a|b).example")
 		}
-		after = p.next().text
-	}
-	n := &Node{Op: OpOr, tok: t}
-	for _, q := range parts {
-		n.Kids = append(n.Kids, &Node{Op: OpSite, Text: before + q.text + after, tok: q})
 	}
 	if len(n.Kids) == 1 {
 		return n.Kids[0], nil
 	}
 	return n, nil
+}
+
+// maxGroup is how many names one group can stand for, as in version 1.
+const maxGroup = 100
+
+// opensGroup: a ( glued to this text is a part of the name, not what a
+// function gets: example.(com|org), =(www|api).example.com, ~(ads|track).
+func opensGroup(text string) bool {
+	return text != "" && text[0] != '$' && !strings.Contains(text, "/") && strings.IndexByte(".-=~*", text[len(text)-1]) >= 0
 }
 
 // names: up to the ) stand only names and |, and there is a | (or one name
@@ -655,8 +679,10 @@ func (p *parser) names(one bool) bool {
 var asnRe = regexp.MustCompile(`^(?i:as)[0-9]+$`)
 
 func (p *parser) word(t token) (*Node, error) {
-	if c := p.cur(); c.text == "(" && c.glued && strings.HasSuffix(t.text, ".") {
-		p.next()
+	if c := p.cur(); c.text == "(" && c.glued && opensGroup(t.text) {
+		if p.next(); !p.names(true) {
+			return nil, errAt(p.cur(), "in parentheses inside a name go only names with | between them, as in example.(com|org)")
+		}
 		return p.group(t, t.text)
 	}
 	n := &Node{Text: t.text, tok: t}

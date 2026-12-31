@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"regexp/syntax"
 	"slices"
@@ -1340,7 +1341,15 @@ func (c *checker) site(text string, t token) (*Node, error) {
 	if err != nil {
 		return nil, errAt(t, "%v", err)
 	}
+	if p.Kind == match.Expression { // it would be many sites that count as one
+		return nil, errAt(t, "a group goes outside of the text, as in (a.com|b.com)/news")
+	}
 	n.m.site = p
+	if stars := strings.Count(path, "*"); strings.Contains(path, "%") { // the path of a request is compared without
+		if path, err = url.PathUnescape(path); err != nil || strings.Count(path, "*") != stars {
+			return nil, errAt(t, "%% in a path goes with two digits, as in %%20, and is no *")
+		}
+	}
 	if path != "" && path != "/" {
 		if !c.place.Paths {
 			return nil, errAt(t, "a policy does not see the path, as it is encrypted: write %s, or put this rule in the MITM tab", host)

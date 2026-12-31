@@ -423,3 +423,57 @@ func BenchmarkDecide(b *testing.B) {
 		})
 	}
 }
+
+func TestGroups(t *testing.T) {
+	for src, want := range map[string]string{
+		"(www|api).a.example":           "www.a.example api.a.example",
+		"example.(com|org)":             "example.com example.org",
+		"=(www|api).a.example":          "=www.a.example =api.a.example",
+		"~(ads|track)":                  "~ads ~track",
+		"(a|b).(c|d).example":           "a.c.example b.c.example a.d.example b.d.example",
+		"*.(a|b).example":               "*.a.example *.b.example",
+		"cdn-(1|2).a.example":           "cdn-1.a.example cdn-2.a.example",
+		"(a|b)-x.example":               "a-x.example b-x.example",
+		"(a.example|b.example)/x/*":     "a.example/x/* b.example/x/*",
+		"not =(a|b).example -> drop":    "=a.example =b.example",
+		"(a|b).example, ~(c|d) -> drop": "a.example b.example ~c ~d",
+		"a.example/%61%20b":             "a.example/%61%20b",
+	} {
+		s := must(t, src, Interception)
+		var got []string
+		var walk func(n *Node)
+		walk = func(n *Node) {
+			if n.Op == OpSite {
+				got = append(got, n.Text)
+			}
+			for _, k := range n.Kids {
+				walk(k)
+			}
+		}
+		for _, r := range s.Rules {
+			walk(r.Target)
+		}
+		if g := strings.Join(got, " "); g != want {
+			t.Errorf("%s: %s", src, g)
+		}
+		if f := Format(src); Format(f) != f {
+			t.Errorf("%s: %s", src, f)
+		}
+		must(t, Format(src), Interception)
+	}
+	ten := "(a|b|c|d|e|f|g|h|i|j)"
+	for _, src := range []string{
+		`site("(a|b).example") -> drop`, `site("*.` + ten + `.example") -> drop`, "const g = '(a|b)'\n$g.example",
+		ten + "." + ten + ".(a|b).example", "~(ads", "=(port == 1).example", "x.(a|b)(c|d).example", "a.example/%2A", "a.example/%zz", "a.example/(a|b)",
+	} {
+		if s, errs := Compile(src, Interception); len(errs) == 0 {
+			t.Errorf("%s is taken: %d", src, len(s.Rules))
+		} else {
+			t.Log(src, errs[0])
+		}
+	}
+	s := must(t, "a.example/%61%20b -> drop", Interception)
+	if d := s.Decide(&Case{Names: []string{"a.example"}, Path: "/a b"}); d.One == nil {
+		t.Error("an escaped path does not fit")
+	}
+}
