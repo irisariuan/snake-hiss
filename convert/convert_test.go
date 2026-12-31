@@ -116,6 +116,7 @@ var golden = []struct {
 	{in: "app:curl\napp:wget\n!app:nc\nvideo.example", want: "const apps = app('curl') or app('wget')\n# app:curl: see the if below\n# app:wget: see the if below\n!app('nc')\nif $apps {\nvideo.example\n}"},
 	{in: "app:curl\ndrop:ads.example", want: "app('curl')\nif app('curl') {\nads.example -> drop\n}"},
 	{in: "app:pid:A\nx.example", want: "# not converted: app:pid:A\nx.example", lost: 1},
+	{in: "::%,", want: "# not converted: ::%,", lost: 1},
 	{in: "@name My list\n# x\nevil.example", want: "# @name My list\n# x\nevil.example"},
 	{in: "route:not:a.example\n10.0.0.1:443", want: "** and not a.example -> route\n# not converted: 10.0.0.1:443", lost: 1},
 

@@ -134,6 +134,9 @@ func address(s string) (a string, out bool, err error) {
 		return p.Masked().String(), out, nil
 	}
 	if p, err := netip.ParseAddr(s); err == nil {
+		if p.Zone() != "" {
+			return "", out, fmt.Errorf("%q: an address goes without its zone, the part from %% on", s)
+		}
 		return p.String(), out, nil
 	}
 	if ok {
