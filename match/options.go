@@ -299,6 +299,10 @@ func parseTTL(v string) (time.Duration, error) {
 	return d, nil
 }
 
+// Command writes a command with its options in front of what it is for, as
+// "drop[ttl=10m0s]:" or "drop:".
+func Command(cmd string, o Opts) string { return cmdPrefix(cmd, o) }
+
 // cmdPrefix writes "cmd:" or "cmd[opts]:".
 func cmdPrefix(cmd string, o Opts) string {
 	if o.IsZero() {
