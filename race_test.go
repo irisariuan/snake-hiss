@@ -11,14 +11,15 @@ import (
 func TestDecideSideBySide(t *testing.T) {
 	other := must(t, "news.example", Connections)
 	s := must(t, `var n = false
-fn later(site) { $site -> drop }
+fn later(s: site) = $s and port == 443
 a.example, ~word -> set($n, true)
-if app('Mail') { b.example -> direct }
-later(c.example)
+if app('Mail') { b.example -> route }
+later(c.example) -> drop
+x.d.example -> route
 * and port == 443 -> drop
 !d.example`, Connections)
 	s.Also = []*Set{other}
-	names := []string{"a.example", "b.example", "c.example", "d.example", "news.example", "x.example"}
+	names := []string{"a.example", "b.example", "c.example", "d.example", "x.d.example", "news.example", "x.example"}
 	want := make([]string, len(names))
 	ask := func(i int) string {
 		c := &Case{Names: []string{names[i]}, Ask: func(name string, _ map[string]*Node) (Value, bool) {
