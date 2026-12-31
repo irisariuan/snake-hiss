@@ -59,6 +59,10 @@ func Spans(src string, place *Place) []Span {
 		case tPunct:
 			add(t.pos, t.end, SpanSign)
 		case tWord:
+			if w.defines(t) {
+				add(t.pos, t.end, SpanSign)
+				break
+			}
 			from := t.pos
 			if n := w.argument(toks, i); n > 0 {
 				add(from, from+n, SpanArgument)
@@ -140,12 +144,16 @@ func (w *words) pass(t token) {
 	if !w.begun {
 		w.begun, w.first = true, t
 	}
+	if w.defines(t) {
+		w.equal = true
+		t.kind = tPunct
+	}
 	if t.kind == tPunct {
 		switch t.text {
 		case "(", "[":
 			w.depth++
 			call := token{}
-			if t.text == "(" && w.prev.kind == tWord {
+			if t.text == "(" && w.prev.kind == tWord && (t.glued || !opensGroup(w.prev.text)) {
 				call = w.prev
 			}
 			w.calls = append(w.calls, call)
@@ -169,6 +177,16 @@ func (w *words) pass(t token) {
 // header: between the parentheses of fn name( ).
 func (w *words) header() bool { return w.first.text == "fn" && !w.equal && w.depth > 0 }
 
+// defines: the = of a definition with a ( glued to it, const a =(b.example|c.example).
+func (w *words) defines(t token) bool {
+	return t.text == "=" && !w.equal && w.depth == 0 && (w.first.text == "const" || w.first.text == "var" || w.first.text == "fn")
+}
+
+// inName: in a ( ) that is a part of a name, as in example.(com|org).
+func (w *words) inName() bool {
+	return len(w.calls) > 0 && opensGroup(w.calls[len(w.calls)-1].text)
+}
+
 // argument is the length of NAME: at the start of a word in parentheses.
 func (w *words) argument(toks []token, i int) int {
 	t := toks[i]
@@ -188,6 +206,8 @@ func (w *words) kind(toks []token, i int, text string) string {
 	name := nameRe.MatchString(text)
 	_, addr := isAddress(text)
 	switch {
+	case w.inName():
+		return SpanSite
 	case w.header() && samples[text] != nil && w.prev.kind == tWord || w.header() && samples[text] != nil && text != toks[i].text:
 		return SpanType
 	case text == "true" || text == "false":

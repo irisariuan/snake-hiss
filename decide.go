@@ -25,9 +25,10 @@ type Case struct {
 	// Trigger is what happened; "": what the place's rules mean without one.
 	Trigger string
 	// Names of the destination: the one asked for, then those it is an alias of.
+	// In small letters, others than a to z as xn--.
 	Names []string
 	Addr  netip.Addr
-	// Path of the request; "": not known yet.
+	// Path of the request, without escapes such as %20; "": not known yet.
 	Path string
 	// Ask tells a fact. in has the arguments by name. ok false: not known yet,
 	// which is never taken for a no. The zero Value with ok true: it is known
@@ -48,7 +49,7 @@ func (n *Node) Site(name string) bool {
 	case n.m.named != nil:
 		return n.m.named.names(name)
 	}
-	return n.m.site.Match(name)
+	return n.m.has(name)
 }
 
 // Value of an argument.
@@ -145,9 +146,9 @@ func (c *asking) names(s *Set, name string) bool {
 
 func (c *asking) site(n *Node, name string) bool {
 	if k := n.m.site.Kind; k != match.Regex && (k != match.Glob || len(n.m.site.Value) < 64) { // else it is quick
-		return n.m.site.Match(name)
+		return n.m.has(name)
 	}
-	return c.once(n, name, func() bool { return n.m.site.Match(name) })
+	return c.once(n, name, func() bool { return n.m.has(name) })
 }
 
 // is works a node out for one of the names. What not leaves out, it leaves out
@@ -259,7 +260,7 @@ func (s *Set) name(site string) bool {
 		s.named = list
 	})
 	for _, i := range s.sites.near([]string{site}) {
-		if s.named[i].Target.m.site.Match(site) {
+		if s.named[i].Target.m.has(site) {
 			return true
 		}
 	}

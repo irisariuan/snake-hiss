@@ -2,6 +2,7 @@ package hiss
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"net/netip"
 	"strings"
 	"testing"
@@ -421,5 +422,125 @@ func BenchmarkDecide(b *testing.B) {
 				s2.Decide(c)
 			}
 		})
+	}
+}
+
+func TestGroups(t *testing.T) {
+	for src, want := range map[string]string{
+		"(www|api).a.example":                 "www.a.example api.a.example",
+		"example.(com|org)":                   "example.com example.org",
+		"=(www|api).a.example":                "=www.a.example =api.a.example",
+		"~(ads|track)":                        "~ads ~track",
+		"(a|b).(c|d).example":                 "a.c.example b.c.example a.d.example b.d.example",
+		"*.(a|b).example":                     "*.a.example *.b.example",
+		"cdn-(1|2).a.example":                 "cdn-1.a.example cdn-2.a.example",
+		"(a|b)-x.example":                     "a-x.example b-x.example",
+		"(a.example|b.example)/x/*":           "a.example/x/* b.example/x/*",
+		"not =(a|b).example -> drop":          "=a.example =b.example",
+		"(a|b).example, ~(c|d) -> drop":       "a.example b.example ~c ~d",
+		"a.example/%61%20b":                   "a.example/%61%20b",
+		"const x = example\n$x.(com|org)":     "example.com example.org",
+		"const x = example\n${x}.(com|org)":   "example.com example.org",
+		"const x = example\n$x.a.(com|org)/n": "example.a.com/n example.a.org/n",
+	} {
+		s := must(t, src, Interception)
+		var got []string
+		var walk func(n *Node)
+		walk = func(n *Node) {
+			if n.Op == OpSite {
+				got = append(got, n.Text)
+			}
+			for _, k := range n.Kids {
+				walk(k)
+			}
+		}
+		for _, r := range s.Rules {
+			walk(r.Target)
+		}
+		if g := strings.Join(got, " "); g != want {
+			t.Errorf("%s: %s", src, g)
+		}
+		if f := Format(src); Format(f) != f {
+			t.Errorf("%s: %s", src, f)
+		}
+		must(t, Format(src), Interception)
+	}
+	ten := "(a|b|c|d|e|f|g|h|i|j)"
+	for _, src := range []string{
+		`site("(a|b).example") -> drop`, `site("*.` + ten + `.example") -> drop`, "const g = '(a|b)'\n$g.example",
+		ten + "." + ten + ".(a|b).example", "~(ads", "=(port == 1).example", "x.(a|b)(c|d).example", "a.example/%2A", "a.example/%zz", "a.example/(a|b)",
+	} {
+		if s, errs := Compile(src, Interception); len(errs) == 0 {
+			t.Errorf("%s is taken: %d", src, len(s.Rules))
+		} else {
+			t.Log(src, errs[0])
+		}
+	}
+	s := must(t, "a.example/%61%20b -> drop", Interception)
+	if d := s.Decide(&Case{Names: []string{"a.example"}, Path: "/a b"}); d.One == nil {
+		t.Error("an escaped path does not fit")
+	}
+}
+
+// A name with stars means the same as in version 1.
+func TestGlob(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	word := func(parts []string, n int) (s string) {
+		for range 1 + r.IntN(n) {
+			s += parts[r.IntN(len(parts))]
+		}
+		return
+	}
+	n := 0
+	for range 60000 {
+		p, err := match.Parse(word([]string{"a", "b", ".", "*", "**", "?"}, 7))
+		if err != nil || p.Kind != match.Glob {
+			continue
+		}
+		for range 5 {
+			s := word([]string{"a", "b", ".", "a."}, 8)
+			if got, want := globMatch(p.Value, s), p.Match(s); got != want {
+				t.Fatalf("%s for %s: %v", p.Value, s, got)
+			} else if got {
+				n++
+			}
+		}
+	}
+	if n < 5000 {
+		t.Errorf("only %d fitted", n)
+	}
+}
+
+func TestInsideAGroup(t *testing.T) {
+	for _, src := range []string{"example.(host|port)", "=(host|port).example", "~(port|method)", "(a|b).(c|port).example"} {
+		for _, s := range Spans(src, Interception) {
+			if s.Kind != SpanSite && s.Kind != SpanSign {
+				if !strings.HasPrefix(src, "(") || s.Start > 5 {
+					t.Errorf("%s: %q is a %s", src, src[s.Start:s.End], s.Kind)
+				}
+			}
+		}
+	}
+	for _, src := range []string{"example.(", "=(", "~(ads|"} {
+		if c := Complete(src, len(src), Interception, Known{}); len(c.Items) > 0 {
+			t.Errorf("%s: %v", src, c.Items)
+		}
+	}
+	for _, src := range []string{"const g =(port == 1)", "fn f(x: site) =(port == 1)"} {
+		if a, b := Spans(src, Interception), Spans(strings.Replace(src, "=(", "= (", 1), Interception); len(a) != len(b) {
+			t.Errorf("%s: %v, %v", src, a, b)
+		} else {
+			for i := range a {
+				if a[i].Kind != b[i].Kind {
+					t.Errorf("%s: %q is a %s", src, src[a[i].Start:a[i].End], a[i].Kind)
+				}
+			}
+		}
+	}
+	if src := "const g =("; len(Complete(src, len(src), Interception, Known{}).Items) == 0 {
+		t.Error("nothing behind " + src)
+	}
+	if c := Complete("(", 1, Interception, Known{}); len(c.Items) == 0 {
+		t.Error("nothing in ( )")
 	}
 }

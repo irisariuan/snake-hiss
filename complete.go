@@ -96,6 +96,7 @@ func (c *completer) all() {
 	w, p := &c.w, c.w.prev
 	is := func(s string) bool { return (p.kind == tPunct || p.kind == tWord) && p.text == s }
 	switch {
+	case w.inName():
 	case w.header():
 		if !is("(") && !is(",") {
 			for _, t := range strings.Split(typeNames, ", ") {
