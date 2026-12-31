@@ -355,6 +355,9 @@ func TestSharedIsAskedOnce(t *testing.T) {
 		if f == "port" {
 			return Value{Kind: Number, Num: 1}, true
 		}
+		if f == "anywhere" {
+			return Value{Kind: Text, Text: many("a", 1<<20)}, true
+		}
 		return Value{Kind: Text, Text: "https://a.example" + long}, true
 	}}
 	for name, src := range map[string]string{
@@ -362,6 +365,8 @@ func TestSharedIsAskedOnce(t *testing.T) {
 		"function": "fn f(x: number) = " + p + " and port == $x\n" + lines("f(%d) -> drop"),
 		"if":       "if " + p + " {\n" + lines("~a and port != %d -> drop") + "}",
 		"regex":    "const a = " + re + "\n" + lines("$a and port != %d -> drop"),
+		"star":     "/" + many("(?:a?){1000}", 4) + "b/ -> record\n" + lines("* and port != %d -> drop"),
+		"contains": "if anywhere contains 'zzz' {\n" + lines("~a and port != %d -> drop") + "}",
 		"site":     "const a = /" + many("(?:a?){1000}", 4) + "b/\n" + lines("$a and port != %d -> drop"),
 	} {
 		s := must(t, src, Interception)

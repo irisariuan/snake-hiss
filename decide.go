@@ -31,7 +31,8 @@ type Case struct {
 	Path string
 	// Ask tells a fact. in has the arguments by name. ok false: not known yet,
 	// which is never taken for a no. The zero Value with ok true: it is known
-	// that there is none, as of a header that was not sent.
+	// that there is none, as of a header that was not sent. It says the same
+	// for as long as one Decide takes.
 	Ask func(fact string, in map[string]*Node) (v Value, ok bool)
 	// Var tells a variable that was set; ok false: it is as it was written.
 	Var func(name string) (v Value, ok bool)
@@ -112,8 +113,6 @@ func ParseValue(s string, k Kind) (Value, error) {
 
 func not(s Sure) Sure { return YesSure - s }
 
-// is works a node out for one of the names. What not leaves out, it leaves out
-// for all names of an answer: neg says that the node is under one.
 // asking is one Decide. Rules can share a part, as the condition of an if or a
 // const: what takes long in it is worked out once for all of them.
 type asking struct {
@@ -139,13 +138,20 @@ func (c *asking) once(n *Node, name string, f func() bool) bool {
 	return ok
 }
 
+// names is what * stands for, one node for all of them.
+func (c *asking) names(s *Set, name string) bool {
+	return c.once(nil, name, func() bool { return s.names(name) })
+}
+
 func (c *asking) site(n *Node, name string) bool {
-	if n.m.site.Kind != match.Regex && n.m.site.Kind != match.Glob {
+	if k := n.m.site.Kind; k != match.Regex && (k != match.Glob || len(n.m.site.Value) < 64) { // else it is quick
 		return n.m.site.Match(name)
 	}
 	return c.once(n, name, func() bool { return n.m.site.Match(name) })
 }
 
+// is works a node out for one of the names. What not leaves out, it leaves out
+// for all names of an answer: neg says that the node is under one.
 func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 	switch n.Op {
 	case OpNot:
@@ -170,9 +176,9 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 		ok := false
 		switch {
 		case n.m.named != nil && neg:
-			ok = slices.ContainsFunc(c.Names, s.names)
+			ok = slices.ContainsFunc(c.Names, func(x string) bool { return c.names(s, x) })
 		case n.m.named != nil:
-			ok = name != "" && s.names(name)
+			ok = name != "" && c.names(s, name)
 		case neg:
 			ok = slices.ContainsFunc(c.Names, func(x string) bool { return c.site(n, x) })
 		default:
@@ -216,7 +222,7 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 		if !ok {
 			return Maybe
 		}
-		if n.Text != "matches" {
+		if n.Text != "matches" && n.Text != "contains" {
 			return sure(compare(v, n.Text, n.m.value))
 		}
 		return sure(c.once(n, "", func() bool { return compare(v, n.Text, n.m.value) }))
