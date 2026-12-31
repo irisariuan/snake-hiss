@@ -66,6 +66,8 @@ ads.example, track.example and port == 443, on lookup(cdn.example)
   every one of them, or the line is refused.
 - The actions are done from left to right. Two that cannot both be done, such as
   `drop` and `route`, are refused when saving.
+- No `port`, `protocol` or `extension(...)` is known on a lookup, and nothing of a
+  connection on `join` and `leave`: a rule that asks for it there is refused.
 - When two triggers of a line fit the same connection, the line is done once.
 - When another line decides the connection instead, the line's `set` is still done.
 - `!` takes one site or group: `!(a.example|b.example)`.
@@ -123,7 +125,7 @@ ads.example, track.example and port == 443, on lookup(cdn.example)
 ### Converting
 
 `hiss convert` (package `convert`) writes rules of version 1 in Hiss. A test
-compares what both decide for random lists, but for `if:` and time. It tells of each rule that changed,
+compares what both decide for random lists. It tells of each rule that changed,
 and one that has no form in Hiss stays as a comment. What is not the same:
 
 | In version 1 | In Hiss |
@@ -314,16 +316,22 @@ shop.example and response_header("Content-Type") matches "text/html*"
   route, from the end of its last connection. For a rule behind `on lookup` it
   counts from the lookup.
 - What is remembered counts as if its rule still fitted, in the same order: a kept
-  `drop` before a `redirect` before a kept `route`. A line with `!` ends it, and so
-  does taking the rule out.
+  `drop` before a `redirect` before a kept `route`. It counts only for sites and
+  apps that the rule is for. A line with `!` ends it, and so does a change of the
+  rule, or of an `if` or `const` that it uses.
 - An app asks for the IPv4 and the IPv6 address of a name at once. For
   `set($n, not $n)` lookups of a name within two seconds are one.
 - A lookup is asked where the connections to the name may go. A rule that routes the
   site counts for it even while its `port` or `connected(...)` does not fit.
 - While something is not known, such as the network, a rule that asks for it and
-  blocks does block, and one with `!` leaves nothing out.
-- An extension that fails has said nothing. If it could have routed the connection,
-  that takes the more protected way. With `on_fail: drop` it is blocked.
+  blocks does block, and one with `!` leaves nothing out. For a line with `!` the
+  address of a lookup, a list of addresses that is not loaded and an extension that
+  fails are not known either.
+- For other rules an extension that fails has said nothing. If it could have routed
+  the connection, that takes the more protected way. With `on_fail: drop` it is
+  blocked. Capital letters do not count in what an extension says.
+- After a `redirect`, a `drop` for addresses goes by the new address too, also by one
+  that a line with `!` leaves out.
 - `AS13335` fits nothing until its list of addresses is loaded; the app says so.
 
 ## Mistakes and limits

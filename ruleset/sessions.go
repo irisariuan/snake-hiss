@@ -965,7 +965,7 @@ func (t *steps) decide(s *Sessions, policy int, f Flow, list []match.Step) (rule
 	func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		rule, what, drop = t.locked(s, policy, f, t.actions(s, f, list), of(list), why)
+		rule, what, drop = t.locked(s, policy, f, t.actions(s, f, list), of(list), nil, why)
 	}()
 	if f.Opening {
 		s.Changed()
@@ -1014,12 +1014,15 @@ func of(list []match.Step) func(rule string) bool {
 	}
 }
 
-// locked is decide for one address. counts says of which rules sessions count.
-// s.mu is held.
-func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts func(rule string) bool, why when) (rule string, what Found, drop string) {
+// locked is decide for one address. counts says of which rules sessions count,
+// and fits, if not nil, which of those still do for the flow. s.mu is held.
+func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts func(rule string) bool, fits func(x session) bool, why when) (rule string, what Found, drop string) {
 	now := s.Now()
 	device := f.Device
 	addr := f.Dst.Unmap()
+	if fits == nil {
+		fits = func(session) bool { return true }
+	}
 
 	// cur is the device's own session for the site and the shared one.
 	keys := [2]devAddr{{device, addr}, {everyone, addr}}
@@ -1032,7 +1035,7 @@ func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts fu
 				ids[i] = s.site(policy, f.Names[0])
 				x, ok := s.m[k][ids[i]]
 				had[i] = ok
-				if ok && s.alive(k, x) && (s.ByAddress || counts(x.rule)) {
+				if ok && s.alive(k, x) && (s.ByAddress || counts(x.rule)) && fits(x) {
 					if s.ByAddress {
 						x, _ = s.seen(k, x)
 					}
@@ -1047,7 +1050,7 @@ func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts fu
 				if f.leftOut && x.reverse {
 					continue
 				}
-				if id.policy == policy && t.rules[x.rule] && (x.by == "" || x.by == device) && s.alive(k, x) && (cur[i] == nil || x.at.After(cur[i].at)) {
+				if id.policy == policy && t.rules[x.rule] && fits(x) && (x.by == "" || x.by == device) && s.alive(k, x) && (cur[i] == nil || x.at.After(cur[i].at)) {
 					ids[i], cur[i], had[i] = id, &x, true
 				}
 			}
@@ -1100,7 +1103,7 @@ func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts fu
 	}
 	if addr.IsValid() && why != whenLooked {
 		s.eachShared(keys[0], func(id site, x session) bool {
-			return id.policy == policy && t.rules[x.rule] && (s.ByAddress || len(f.Names) > 0 && id == s.site(policy, f.Names[0])) && !(f.leftOut && x.reverse) && (win == nil || x.at.After(win.at))
+			return id.policy == policy && t.rules[x.rule] && (s.ByAddress || len(f.Names) > 0 && id == s.site(policy, f.Names[0])) && !(f.leftOut && x.reverse) && fits(x) && (win == nil || x.at.After(win.at))
 		}, func(k devAddr, id site, x session) {
 			if s.alive(k, x) {
 				win, theirs.k, theirs.id = &x, k, id
@@ -1189,7 +1192,8 @@ func (a action) apply(s *Sessions, x *session, name, by string, now time.Time) *
 	return y
 }
 
-// Looked applies the if:, route: and drop[...]: rules for a name a device
+// Looked applies the if:, route: and drop[...]: rules, or those that start with
+// a lookup in Hiss, for a name a device
 // looked up: f.Names is the name and its CNAME chain, addrs what they led to,
 // and f.Sessions, which must be set, remembers it. Of f only these, Device and
 // Facts count. Call Changed on the sessions when all policies had their turn.
@@ -1213,7 +1217,7 @@ func (d *Rules) Looked(policy int, f Flow, addrs []netip.Addr) {
 	acts := d.steps.actions(s, f, list)
 	for _, f.Dst = range addrs {
 		if _, out := inNets(d.excl, f.Dst); !out {
-			d.steps.locked(s, policy, f, acts, of(list), whenLooked)
+			d.steps.locked(s, policy, f, acts, of(list), nil, whenLooked)
 		}
 	}
 }

@@ -60,7 +60,9 @@ type Flow struct {
 	reverse bool
 	// Facts tells rules in Hiss what the platform knows of the flow: app,
 	// device, group, network, port and protocol (hiss.Case.Ask). nil: none of
-	// it is known.
+	// it is known. A platform that has no groups, say, tells that it is in none:
+	// while something is not known, a rule that asks for it and blocks does
+	// block. Sessions are never locked when it is called.
 	Facts func(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bool)
 	// leftOut: an exclusion has one of the reverse names, so what a rule
 	// decided by them before no longer counts.
@@ -200,8 +202,8 @@ type Answer struct {
 	// To is where a redirect: rule leads: the flow goes to that name or
 	// address instead.
 	To string
-	// Unsure is the extension: rule that would route the flow if its
-	// extension had not failed; only with None.
+	// Unsure is the rule that would route the flow if its extension had not
+	// failed or, in Hiss, if what it asks for were known; only with None.
 	Unsure string
 }
 
@@ -412,7 +414,7 @@ func (d *Rules) ShareNames() []string {
 func (d *Rules) ASNs() []int    { return d.asns }
 func (d *Rules) Missing() []int { return d.noList }
 
-// Remembers: there are if:, route: or drop[...]: rules, which go by Sessions.
+// Remembers: a lookup can make a session (Looked), or in Hiss set a variable.
 func (d *Rules) Remembers() bool { return d.hiss != nil && d.hiss.lookups || len(d.steps.list) > 0 }
 
 // RefusesLookup is the rule with blockdns=1 that refuses the lookup of

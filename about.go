@@ -26,6 +26,9 @@ func (s *Set) About(facts ...string) *About {
 	}
 	had := map[kind]bool{}
 	for _, r := range s.Rules {
+		if !r.Out && r.rank == 1<<30 {
+			continue // it does nothing with a connection
+		}
 		n := f.of(r.Target)
 		list := &a.in
 		switch {
@@ -101,7 +104,8 @@ func (f *factsOnly) of(n *Node) *Node {
 	return out
 }
 
-// Ask says whether a rule can do something for these facts, and whether one
+// Ask says whether a rule can do something with a connection for these facts
+// (what only sets a variable does not), and whether one
 // takes all there is of them, as app("curl") alone. ask is as Case.Ask.
 func (a *About) Ask(ask func(fact string, in map[string]*Node) (Value, bool)) (some, whole bool) {
 	c := &asking{Case: &Case{Ask: func(fact string, in map[string]*Node) (Value, bool) {

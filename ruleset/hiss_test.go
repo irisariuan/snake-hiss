@@ -2,7 +2,9 @@ package ruleset
 
 import (
 	"net/netip"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,6 +99,29 @@ func TestHissAnswers(t *testing.T) {
 			t.Errorf("%s\n%s %s (%s): %s, not %s", x.rules, x.name, x.addr, x.facts, got, x.want)
 		}
 	}
+	// A line with ! opens a way: what is not known leaves nothing out.
+	for _, x := range []struct{ rules, addr, want string }{
+		{"!(a.example and not 10.0.0.0/8)\na.example", "", "route"},
+		{"!(a.example and not 10.0.0.0/8)\na.example", "10.0.0.1", "route"},
+		{"!(a.example and not 10.0.0.0/8)\na.example", "192.0.2.1", "leave"},
+		{"!(a.example and not AS64500)\na.example", "192.0.2.1", "route"},
+		{"!(a.example and not AS13335)\na.example", "192.0.2.1", "leave"},
+		{"!(a.example and extension('x') != 'bad')\na.example", "192.0.2.1", "route"},
+		{"!(a.example and extension('x', on_fail: drop) == 'ok')\na.example", "192.0.2.1", "drop"},
+		// What an on lookup or for: rule keeps outlasts it, and lookups go there.
+		{"on lookup(a.example) -> route(for: 10m)", "", "route"},
+		{"var g = false\nif $g { a.example -> route(for: 1h) }", "", "route"},
+		{"var g = false\nif $g { a.example -> route }", "", "none"},
+		{"if app('nc') { a.example -> route(for: 1h) }", "", "none"},
+	} {
+		f := Flow{Names: []string{"a.example"}, Lookup: x.addr == "", Facts: know(here)}
+		if x.addr != "" {
+			f.Dst = netip.MustParseAddr(x.addr)
+		}
+		if got := Match(1, []*Rules{inHiss(t, x.rules)}, f).short(); got != x.want {
+			t.Errorf("%s\n%s: %s, not %s", x.rules, x.addr, got, x.want)
+		}
+	}
 	d := inHiss(t, "~a.ex -> drop\na.example")
 	if got := Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Lookup: true, PastDrops: true}); got.short() != "route" || got.Rule != "a.example" {
 		t.Error("past drops:", got)
@@ -104,6 +129,10 @@ func TestHissAnswers(t *testing.T) {
 	d = inHiss(t, "@rules 2\n# x\n10.0.0.0/8  ->   drop # why\na.example -> redirect(b.example)")
 	if got := Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: netip.MustParseAddr("192.0.2.1"), Lead: netip.MustParseAddr("10.0.0.1")}); got.short() != "drop" || got.Rule != "10.0.0.0/8 -> drop" {
 		t.Error("lead:", got)
+	}
+	d = inHiss(t, "a.example -> redirect(b.example)\n10.0.0.0/8 and network('Home') -> drop")
+	if got := Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: netip.MustParseAddr("192.0.2.1"), Lead: netip.MustParseAddr("10.0.0.1")}); got.short() != "drop" {
+		t.Error("lead, network not known:", got)
 	}
 	if n := inHiss(t, "AS13335\nif app('x') { AS64500 -> drop }"); len(n.ASNs()) != 2 || len(n.Missing()) != 1 {
 		t.Error("networks", n.ASNs(), n.Missing())
@@ -121,6 +150,7 @@ func TestHissExtensions(t *testing.T) {
 		{"c.example", "pick", "none unsure", nil},
 		{"c.example", "", "route", map[string]Says{"pick": {Word: "Work"}}},
 		{"c.example", "", "none", map[string]Says{"pick": {Yes: true}}},
+		{"c.example", "", "route", map[string]Says{"pick": {Yes: true, Word: "WORK"}}},
 		{"c.example", "", "drop", map[string]Says{"pick": {Block: true}}},
 		{"c.example", "", "none unsure", map[string]Says{"pick": {Failed: true}}},
 		{"b.example", "safe", "drop", map[string]Says{"pick": {}}},
@@ -219,6 +249,104 @@ func TestHissRemembers(t *testing.T) {
 	want("the policy is gone", ask(d, true, "x.example"), "none")
 }
 
+// What is kept counts only while its rule could be for the site and the app.
+func TestHissKeptFor(t *testing.T) {
+	at := netip.MustParseAddr("192.0.2.1")
+	for _, by := range []bool{false, true} {
+		s := NewSessions()
+		s.ByAddress = by
+		ask := func(d *Rules, app, name string) string {
+			f := Flow{Dst: at, Sessions: s, Opening: true, Facts: know("app=" + app)}
+			if name != "" {
+				f.Names = []string{name}
+			}
+			return Match(1, []*Rules{d}, f).short()
+		}
+		all := func(d *Rules) { s.Prune(func(int) map[string]bool { return d.Texts() }) }
+		d := inHiss(t, "if app('curl') { a.example -> drop(for: 10m) }")
+		for _, x := range [][3]string{{"curl", "a.example", "drop"}, {"curl", "", "drop"}, {"wget", "a.example", "none"}, {"wget", "", "none"}, {"curl", "b.example", "none"}, {"curl", "a.example", "drop"}} {
+			if got := ask(d, x[0], x[1]); got != x[2] {
+				t.Error(by, x, got)
+			}
+		}
+		d = inHiss(t, "const sites = a.example or b.example\n$sites -> drop(for: forever)")
+		ask(d, "curl", "a.example")
+		if l := s.Permanent(); len(l) != 1 || ShownRule(l[0].Rule) != "$sites -> drop(for: forever)" {
+			t.Error(l)
+		}
+		all(inHiss(t, "# more\nconst sites = a.example or b.example\n\n$sites -> drop(for: forever)"))
+		if n := len(s.Permanent()); n != 1 {
+			t.Error("the same rule:", n)
+		}
+		d = inHiss(t, "const sites = b.example\n$sites -> drop(for: forever)")
+		if got := ask(d, "curl", "a.example"); got != "none" {
+			t.Error("taken out:", got)
+		}
+		all(d)
+		if n := len(s.Permanent()); n != 0 {
+			t.Error("still there:", n)
+		}
+	}
+}
+
+// Rules ask what Sessions know, and platforms may lock what they like.
+func TestHissLocks(t *testing.T) {
+	s := NewSessions()
+	d := inHiss(t, "on lookup(a.example) -> route(for: 10m)\n!(192.0.2.0/24 and connected(v.example))\na.example and connected(v.example) and app('curl') -> drop(for: 10m)")
+	f := Flow{Names: []string{"a.example"}, Sessions: s, Opening: true, Facts: func(string, map[string]*hiss.Node) (hiss.Value, bool) {
+		if !s.mu.TryLock() {
+			t.Error("Sessions are locked")
+			return hiss.Value{}, false
+		}
+		s.mu.Unlock()
+		return hiss.Yes(true), true
+	}}
+	done := make(chan bool)
+	go func() {
+		at := netip.MustParseAddr("192.0.2.1")
+		d.Looked(1, f, []netip.Addr{at})
+		s.Opened("", []string{"v.example"}, at)
+		d.Looked(1, f, []netip.Addr{at})
+		f.Dst = netip.MustParseAddr("198.51.100.1")
+		for range 2 {
+			if got := Match(1, []*Rules{d}, f).short(); got != "drop" {
+				t.Error(got)
+			}
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stuck")
+	}
+}
+
+func TestHissVars(t *testing.T) {
+	s := NewSessions()
+	d := inHiss(t, "var n = false\na.example -> set($n, not $n)\nb.example and $n -> drop")
+	at := netip.MustParseAddr("192.0.2.1")
+	var wg sync.WaitGroup
+	for range 101 {
+		wg.Go(func() {
+			Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: s, Opening: true})
+		})
+	}
+	wg.Wait()
+	if got := Match(1, []*Rules{d}, Flow{Names: []string{"b.example"}, Dst: at, Sessions: s}).short(); got != "drop" {
+		t.Error("turned 101 times:", got)
+	}
+	now := time.Unix(1e9, 0)
+	s.Now = func() time.Time { return now }
+	for i := range maxVars + 10 {
+		now = now.Add(time.Millisecond)
+		Match(1, []*Rules{d}, Flow{Device: strconv.Itoa(i), Names: []string{"a.example"}, Dst: at, Sessions: s, Opening: true})
+	}
+	if n := len(s.vars); n > maxVars || n < maxVars/2 {
+		t.Error(n, "variables")
+	}
+}
+
 func TestHissAbout(t *testing.T) {
 	for _, x := range []struct {
 		rules, app  string
@@ -236,6 +364,7 @@ func TestHissAbout(t *testing.T) {
 		{"not app('curl') and port == 443 -> route", "curl", false, false},
 		{"app('curl') or a.example", "wget", true, false},
 		{"!a.example", "curl", false, false},
+		{"on join('Home') -> set($x, true)\nvar x = false\nif app('curl') { a.example }", "wget", false, false},
 	} {
 		if some, whole := inHiss(t, x.rules).About(Flow{Facts: know("app=" + x.app)}); some != x.some || whole != x.whole {
 			t.Errorf("%s: %s %v %v", x.rules, x.app, some, whole)

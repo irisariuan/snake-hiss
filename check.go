@@ -82,6 +82,8 @@ type Trigger struct {
 	// there is no connection yet that they could be about.
 	Actions []string
 	Lasting []string
+	// Without are facts that nothing is known of then.
+	Without []string
 }
 
 // Place is where rules stand, with what there is to ask for and to do.
@@ -159,6 +161,9 @@ type Set struct {
 	Vars  map[string]Value
 	place *Place
 	index index
+	// leaving are the rules with !, found by outside.
+	leaving []*Rule
+	outside index
 	// Also are the policy's other rules, those of its other places: * has the
 	// sites that they name too. Set it before the first Decide.
 	Also  []*Set
@@ -217,6 +222,12 @@ func Compile(src string, place *Place) (*Set, []error) {
 	c.defined(stmts)
 	c.rules(stmts, nil, nil)
 	c.set.index = newIndex(c.set.Rules)
+	for _, r := range c.set.Rules {
+		if r.Out {
+			c.set.leaving = append(c.set.leaving, r)
+		}
+	}
+	c.set.outside = newIndex(c.set.leaving)
 	return c.set, c.errs
 }
 
@@ -343,6 +354,27 @@ func (c *checker) defined(list []*stmt) {
 	}
 }
 
+// tooEarly finds a fact in a rule that its trigger knows nothing of.
+func (c *checker) tooEarly(r *Rule) *Node {
+	t := find(c.place.Triggers, r.Trigger, func(t Trigger) string { return t.Name })
+	if t == nil || len(t.Without) == 0 || r.Out {
+		return nil
+	}
+	var in func(n *Node) *Node
+	in = func(n *Node) *Node {
+		if n.Op == OpFact && slices.Contains(t.Without, n.Text) {
+			return n
+		}
+		for _, k := range n.Kids {
+			if x := in(k); x != nil {
+				return x
+			}
+		}
+		return nil
+	}
+	return in(r.Target)
+}
+
 func (c *checker) fact(name string) *Fact {
 	if i := slices.IndexFunc(c.place.Facts, func(f Fact) bool { return f.Name == name }); i >= 0 {
 		return &c.place.Facts[i]
@@ -392,6 +424,13 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 					break
 				}
 				made = append(made, r)
+			}
+			for _, r := range made {
+				if x := c.tooEarly(r); x != nil {
+					c.fail(errAt(x.tok, "on %s nothing is known of %s yet: ask for it in a rule for connections", r.Trigger, x.Text))
+					made = nil
+					break
+				}
 			}
 			for _, r := range made {
 				c.same(r)
@@ -1589,7 +1628,9 @@ type Value struct {
 	// Range: Num to To.
 	Range bool
 	To    float64
-	re    *regexp.Regexp
+	// Fold: capital letters do not count when a fact with this text is compared.
+	Fold bool
+	re   *regexp.Regexp
 }
 
 // Regexp of a /regular expression/; nil: it is a plain value.
