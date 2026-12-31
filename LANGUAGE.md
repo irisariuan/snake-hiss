@@ -304,7 +304,27 @@ shop.example and response_header("Content-Type") matches "text/html*"
 - `matches` takes a text with `*` or a `/regular expression/`, `contains` a text.
   `<` and `>` go with numbers and times. Anything else is refused.
 - `param("id")` alone asks whether it is there. When it is not, only `!=` holds.
+- `!=` is the same as `not ==`: of several headers with one name, none is that.
 - A path is known only in the MITM tab. In a policy a site with a path is refused.
+
+## What a policy's rules remember and do not know
+
+- `for: 10m` keeps what a rule decided for that site at its address, for the device
+  (`share:` says who else). The time counts from when it was last used: for a
+  route, from the end of its last connection. For a rule behind `on lookup` it
+  counts from the lookup.
+- What is remembered counts as if its rule still fitted, in the same order: a kept
+  `drop` before a `redirect` before a kept `route`. A line with `!` ends it, and so
+  does taking the rule out.
+- An app asks for the IPv4 and the IPv6 address of a name at once. For
+  `set($n, not $n)` lookups of a name within two seconds are one.
+- A lookup is asked where the connections to the name may go. A rule that routes the
+  site counts for it even while its `port` or `connected(...)` does not fit.
+- While something is not known, such as the network, a rule that asks for it and
+  blocks does block, and one with `!` leaves nothing out.
+- An extension that fails has said nothing. If it could have routed the connection,
+  that takes the more protected way. With `on_fail: drop` it is blocked.
+- `AS13335` fits nothing until its list of addresses is loaded; the app says so.
 
 ## Mistakes and limits
 

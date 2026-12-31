@@ -90,6 +90,9 @@ type Sessions struct {
 	// Limit, set before use, is how many sessions there can be (0:
 	// MaxSessions for each device). Those that end soonest give way.
 	Limit int
+	// vars are those that rules in Hiss set, looks when a lookup set some.
+	vars  map[varKey]varValue
+	looks map[varKey]time.Time
 }
 
 type devAddr struct {
@@ -779,6 +782,9 @@ func (s *Sessions) Prune(texts func(policy int) map[string]bool) {
 			rules[id.policy] = nil
 		}
 	}
+	for k := range s.vars {
+		rules[k.policy] = nil
+	}
 	s.mu.Unlock()
 	if len(rules) == 0 {
 		return
@@ -788,6 +794,11 @@ func (s *Sessions) Prune(texts func(policy int) map[string]bool) {
 		rules[id] = texts(id)
 	}
 	s.mu.Lock()
+	for k := range s.vars {
+		if texts, ok := rules[k.policy]; ok && texts == nil {
+			delete(s.vars, k)
+		}
+	}
 	for k, m := range s.m {
 		for id, x := range m {
 			if texts, ok := rules[id.policy]; ok && !texts[x.rule] {
@@ -954,7 +965,7 @@ func (t *steps) decide(s *Sessions, policy int, f Flow, list []match.Step) (rule
 	func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		rule, what, drop = t.locked(s, policy, f, t.actions(s, f, list), list, why)
+		rule, what, drop = t.locked(s, policy, f, t.actions(s, f, list), of(list), why)
 	}()
 	if f.Opening {
 		s.Changed()
@@ -996,8 +1007,16 @@ func (t *steps) actions(s *Sessions, f Flow, list []match.Step) (acts []action) 
 
 func (a action) lookupOnly() bool { return a.opts.OnLookup || a.opts.SetMode() == match.SetToggle }
 
-// locked is decide for one address. s.mu is held.
-func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, list []match.Step, why when) (rule string, what Found, drop string) {
+// of says which sessions count for a flow: those of the rules in list.
+func of(list []match.Step) func(rule string) bool {
+	return func(rule string) bool {
+		return slices.ContainsFunc(list, func(st match.Step) bool { return st.Raw() == rule })
+	}
+}
+
+// locked is decide for one address. counts says of which rules sessions count.
+// s.mu is held.
+func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts func(rule string) bool, why when) (rule string, what Found, drop string) {
 	now := s.Now()
 	device := f.Device
 	addr := f.Dst.Unmap()
@@ -1013,7 +1032,7 @@ func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, list []ma
 				ids[i] = s.site(policy, f.Names[0])
 				x, ok := s.m[k][ids[i]]
 				had[i] = ok
-				if ok && s.alive(k, x) && (s.ByAddress || slices.ContainsFunc(list, func(st match.Step) bool { return st.Raw() == x.rule })) {
+				if ok && s.alive(k, x) && (s.ByAddress || counts(x.rule)) {
 					if s.ByAddress {
 						x, _ = s.seen(k, x)
 					}
@@ -1171,24 +1190,30 @@ func (a action) apply(s *Sessions, x *session, name, by string, now time.Time) *
 }
 
 // Looked applies the if:, route: and drop[...]: rules for a name a device
-// looked up: names is the name and its CNAME chain, addrs what they led to.
-// Call Changed on s when all policies had their turn.
-func (d *Rules) Looked(s *Sessions, policy int, device string, names []string, addrs []netip.Addr) {
+// looked up: f.Names is the name and its CNAME chain, addrs what they led to,
+// and f.Sessions, which must be set, remembers it. Of f only these, Device and
+// Facts count. Call Changed on the sessions when all policies had their turn.
+func (d *Rules) Looked(policy int, f Flow, addrs []netip.Addr) {
+	if d.hiss != nil {
+		d.hiss.looked(policy, f, addrs)
+		return
+	}
 	if len(addrs) == 0 || len(d.steps.list) == 0 {
 		return
 	}
+	s, names := f.Sessions, f.Names
 	r := d.match(Flow{Names: names})
 	list, drops := d.steps.matching(names)
 	if len(list) == 0 || r.Excluded != "" || r.Drop || !drops && beforeSteps(r) {
 		return
 	}
-	f := Flow{Device: device, Names: names}
+	f = Flow{Device: f.Device, Names: names}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	acts := d.steps.actions(s, f, list)
 	for _, f.Dst = range addrs {
 		if _, out := inNets(d.excl, f.Dst); !out {
-			d.steps.locked(s, policy, f, acts, list, whenLooked)
+			d.steps.locked(s, policy, f, acts, of(list), whenLooked)
 		}
 	}
 }

@@ -28,6 +28,11 @@ type Case struct {
 	// In small letters, others than a to z as xn--.
 	Names []string
 	Addr  netip.Addr
+	// NoAddr: there is no address, as when a name is only looked up, so what
+	// asks for one does not fit. Else no Addr is one that is not known yet.
+	NoAddr bool
+	// Without leaves the rules out that do this, as drop.
+	Without string
 	// Path of the request, without escapes such as %20; "": not known yet.
 	Path string
 	// Ask tells a fact. in has the arguments by name. ok false: not known yet,
@@ -151,6 +156,13 @@ func (c *asking) site(n *Node, name string) bool {
 	return c.once(n, name, func() bool { return n.m.has(name) })
 }
 
+func (c *Case) noAddr() Sure {
+	if c.NoAddr {
+		return No
+	}
+	return Maybe
+}
+
 // is works a node out for one of the names. What not leaves out, it leaves out
 // for all names of an answer: neg says that the node is under one.
 func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
@@ -204,11 +216,14 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 		}))
 	case OpAddr:
 		if !c.Addr.IsValid() {
-			return Maybe
+			return c.noAddr()
 		}
 		return sure(n.m.net.Contains(c.Addr.Unmap().WithZone("")))
 	case OpNet:
-		if !c.Addr.IsValid() || c.Network == nil {
+		if !c.Addr.IsValid() {
+			return c.noAddr()
+		}
+		if c.Network == nil {
 			return Maybe
 		}
 		return sure(c.Network(n.Text, c.Addr.Unmap()))
@@ -338,6 +353,9 @@ func named(args []Arg) map[string]*Node {
 }
 
 func compare(v Value, op string, w Value) bool {
+	if v.List != nil && op == "!=" { // the same as not ==
+		return !compare(v, "==", w)
+	}
 	if v.List != nil { // several headers with this name: one of them is enough
 		return slices.ContainsFunc(v.List, func(x Value) bool { return compare(x, op, w) })
 	}
@@ -487,7 +505,7 @@ func (s *Set) Decide(c *Case) (d Decision) {
 	ask := &asking{Case: c}
 	for _, i := range s.index.near(c.Names) {
 		r := s.Rules[i]
-		if !s.starts(r, c) {
+		if !s.starts(r, c) || c.Without != "" && r.Does(c.Without) != nil {
 			continue
 		}
 		switch s.fits(r, ask) {
@@ -583,4 +601,63 @@ func (x *index) near(names []string) []int32 {
 		out = slices.Compact(out)
 	}
 	return out
+}
+
+// Does is what the rule does by this name, nil if it does not.
+func (r *Rule) Does(action string) *Do {
+	for _, d := range r.Do {
+		if d.Name == action {
+			return d
+		}
+	}
+	return nil
+}
+
+// Arg is an argument of what is done, nil if it was left out.
+func (d *Do) Arg(name string) *Node {
+	for _, a := range d.Args {
+		if a.Name == name {
+			return a.Value
+		}
+	}
+	return nil
+}
+
+// Fitting are the rules that certainly fit and do this action, from top to
+// bottom, also those that another one beats; none when a line leaves it out.
+func (s *Set) Fitting(c *Case, action string) (out []*Rule) {
+	ask := &asking{Case: c}
+	for _, i := range s.index.near(c.Names) {
+		r := s.Rules[i]
+		if s.starts(r, c) && (r.Out || r.Does(action) != nil) && s.fits(r, ask) == YesSure {
+			if r.Out {
+				return nil
+			}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// Eval is the value of an argument now, as of "not $n" in set($n, not $n). ok
+// false: not known yet.
+func (s *Set) Eval(n *Node, c *Case) (v Value, ok bool) {
+	ask := &asking{Case: c}
+	switch n.Op {
+	case OpFact, OpRef:
+		if n.Op == OpRef || n.m.fact != nil {
+			return s.fact(n, ask)
+		}
+	case OpNot:
+		x := s.is(n, ask, "", false)
+		return Yes(x == YesSure), x != Maybe
+	}
+	return n.m.value, true
+}
+
+// Names says whether the rule can be for the site, by what it says of sites,
+// whatever its conditions are. One that says nothing of any is about none.
+func (r *Rule) Names(site string) bool {
+	ok, _ := may(r.Target, site)
+	return ok
 }

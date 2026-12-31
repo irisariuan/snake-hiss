@@ -83,7 +83,7 @@ func TestDeviceSessions(t *testing.T) {
 	cdn := netip.MustParseAddr("192.0.2.2")
 	c := s.Opened("phone", []string{"a.example"}, netip.MustParseAddr("192.0.2.1"))
 	for _, device := range []string{"phone", "tv"} {
-		d.Looked(s, 1, device, []string{"cdn.example"}, []netip.Addr{cdn})
+		d.Looked(1, Flow{Device: device, Names: []string{"cdn.example"}, Sessions: s}, []netip.Addr{cdn})
 	}
 	what := func(device string) Found {
 		return Match(1, []*Rules{d}, Flow{Device: device, Dst: cdn, Sessions: s}).What

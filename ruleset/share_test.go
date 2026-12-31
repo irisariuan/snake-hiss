@@ -23,8 +23,8 @@ func TestSharedByName(t *testing.T) {
 	what := func(device string, a netip.Addr) Found {
 		return Match(1, []*Rules{d}, Flow{Device: device, Dst: a, Sessions: s}).What
 	}
-	d.Looked(s, 1, "tv", []string{"cdn.example"}, []netip.Addr{cdn})
-	d.Looked(s, 1, "tv", []string{"ads.example"}, []netip.Addr{ads})
+	d.Looked(1, Flow{Device: "tv", Names: []string{"cdn.example"}, Sessions: s}, []netip.Addr{cdn})
+	d.Looked(1, Flow{Device: "tv", Names: []string{"ads.example"}, Sessions: s}, []netip.Addr{ads})
 	for _, c := range []struct {
 		device   string
 		cdn, ads Found
@@ -66,7 +66,7 @@ func TestSharedByName(t *testing.T) {
 	}
 
 	// One that ended is told also when a connection took it out.
-	d.Looked(s, 1, "tv", []string{"ads.example"}, []netip.Addr{ads})
+	d.Looked(1, Flow{Device: "tv", Names: []string{"ads.example"}, Sessions: s}, []netip.Addr{ads})
 	now = now.Add(6 * time.Minute)
 	s.SetOpen([]Open{{Device: "tv", Addr: ads}})
 	if p := s.Sweep(); !slices.Equal(p, []int{1}) || s.Sweep() != nil {
@@ -75,7 +75,7 @@ func TestSharedByName(t *testing.T) {
 	s.SetOpen(nil)
 
 	// An attempt renews what blocks.
-	d.Looked(s, 1, "tv", []string{"ads.example"}, []netip.Addr{ads})
+	d.Looked(1, Flow{Device: "tv", Names: []string{"ads.example"}, Sessions: s}, []netip.Addr{ads})
 	now = now.Add(4 * time.Minute)
 	s.Used(1, "guest", ads)
 	s.Used(1, "ann", ads) // its own, not those shared with it
@@ -98,7 +98,7 @@ func TestSetOpen(t *testing.T) {
 	d := Compile("", []string{"if:video.example;then:route:cdn.example;else:drop:cdn.example"}, nil, nil, nil)
 	cdn, video := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.9")
 	look := func() Found {
-		d.Looked(s, 1, "tv", []string{"cdn.example"}, []netip.Addr{cdn})
+		d.Looked(1, Flow{Device: "tv", Names: []string{"cdn.example"}, Sessions: s}, []netip.Addr{cdn})
 		return Match(1, []*Rules{d}, Flow{Device: "tv", Dst: cdn, Sessions: s}).What
 	}
 	if got := look(); got != Drop {
@@ -128,7 +128,7 @@ func BenchmarkSetOpen(b *testing.B) {
 	for i := range 250 {
 		device := netip.AddrFrom4([4]byte{10, 0, 0, byte(i)}).String()
 		for j := range 5 {
-			d.Looked(s, 1, device, []string{string(rune('a'+j)) + ".x.example"}, []netip.Addr{cdn})
+			d.Looked(1, Flow{Device: device, Names: []string{string(rune('a'+j)) + ".x.example"}, Sessions: s}, []netip.Addr{cdn})
 			open = append(open, Open{Device: device, Addr: cdn}, Open{Device: device, Addr: cdn, Names: []string{"a.x.example"}})
 		}
 	}
@@ -149,12 +149,12 @@ func TestTrimKeepsUsed(t *testing.T) {
 	s.Now = func() time.Time { return now }
 	d := Compile("", []string{"route[ttl=1h]:x.example"}, nil, nil, nil)
 	first := netip.MustParseAddr("192.0.2.1")
-	d.Looked(s, 1, "tv", []string{"a.x.example"}, []netip.Addr{first})
+	d.Looked(1, Flow{Device: "tv", Names: []string{"a.x.example"}, Sessions: s}, []netip.Addr{first})
 	open := []Open{{"tv", []string{"a.x.example"}, first}}
 	s.SetOpen(open)
 	for i := range MaxSessions + 5 {
 		now = now.Add(time.Millisecond)
-		d.Looked(s, 1, "tv", []string{"b.x.example"}, []netip.Addr{netip.AddrFrom4([4]byte{198, 18, byte(i >> 8), byte(i)})})
+		d.Looked(1, Flow{Device: "tv", Names: []string{"b.x.example"}, Sessions: s}, []netip.Addr{netip.AddrFrom4([4]byte{198, 18, byte(i >> 8), byte(i)})})
 	}
 	s.SetOpen(open)
 	if _, n := s.Size("tv"); n > MaxSessions || n < MaxSessions/2 {
@@ -171,8 +171,8 @@ func TestEnd(t *testing.T) {
 	s.OnChange = func() { changed++ }
 	d := Compile("", []string{"route[ttl=-1]:a.example", "drop[ttl=5m;onlookup=1]:b.example"}, nil, nil, nil)
 	addr := netip.MustParseAddr("192.0.2.1")
-	d.Looked(s, 1, "tv", []string{"a.example"}, []netip.Addr{addr})
-	d.Looked(s, 1, "tv", []string{"b.example"}, []netip.Addr{addr})
+	d.Looked(1, Flow{Device: "tv", Names: []string{"a.example"}, Sessions: s}, []netip.Addr{addr})
+	d.Looked(1, Flow{Device: "tv", Names: []string{"b.example"}, Sessions: s}, []netip.Addr{addr})
 	s.Changed()
 	l := s.List()
 	if len(l) != 2 || !l[0].Permanent || l[0].TTL > 0 || !l[1].OnLookup || l[1].TTL != 5*time.Minute {
@@ -191,7 +191,7 @@ func TestByAddress(t *testing.T) {
 		s := NewSessions()
 		s.ByAddress = by
 		look := func(name string) (out []string) {
-			d.Looked(s, 1, "tv", []string{name}, []netip.Addr{addr})
+			d.Looked(1, Flow{Device: "tv", Names: []string{name}, Sessions: s}, []netip.Addr{addr})
 			for _, x := range s.List() {
 				out = append(out, x.Name)
 			}
