@@ -31,5 +31,6 @@ None yet.
 
 ## Memory
 
-All rules see the values of a `var` from before the match. What `set` changes
-counts from the next trigger on, so the order of the lines does not matter.
+All conditions see the values of a `var` from before the match. What `set` changes
+counts for them from the next trigger on, so the order of the lines does not matter.
+A text that an action writes has the value of that moment.

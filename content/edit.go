@@ -63,6 +63,25 @@ type Request struct {
 type Done struct {
 	mu sync.Mutex
 	m  map[any]bool
+	at map[any]any
+}
+
+// First is what get gave when the request first asked for the key: what a rule
+// goes by stays so until the request has ended.
+func (d *Done) First(k any, get func() any) any {
+	if d == nil {
+		return get()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	v, ok := d.at[k]
+	if !ok {
+		if v = get(); d.at == nil {
+			d.at = map[any]any{}
+		}
+		d.at[k] = v
+	}
+	return v
 }
 
 // Add notes something, and says whether it is new.
