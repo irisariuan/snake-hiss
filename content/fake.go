@@ -108,7 +108,10 @@ func FakeFor(rules []*Rule, req *http.Request, q Request, sized bool) (*Rule, er
 	var body []byte
 	read := false
 	for _, r := range rules {
-		if r.Action != Fake || !r.covers(q) {
+		if r.Action != Fake {
+			continue
+		}
+		if r = r.of(q); r == nil {
 			continue
 		}
 		hit := r.Fake.Always
@@ -245,6 +248,13 @@ func (b *atMost) WriteString(s string) (int, error) {
 // quoted text or a header line. markup: nor be a character reference, which
 // could stand for one of these.
 func vars(method, host string, u *url.URL, markup bool) *strings.Replacer {
+	p := Parts(method, host, u, markup)
+	return strings.NewReplacer("{url}", p["url"], "{host}", p["host"], "{path}", p["path"], "{query}", p["query"], "{method}", p["method"])
+}
+
+// Parts are url, host, path, query and method of a request, written so that
+// they are safe in what is made of them, see vars.
+func Parts(method, host string, u *url.URL, markup bool) map[string]string {
 	safe := func(s string) string {
 		var b strings.Builder
 		for i := range len(s) {
@@ -268,5 +278,5 @@ func vars(method, host string, u *url.URL, markup bool) *strings.Replacer {
 	if query != "" {
 		all += "?" + query
 	}
-	return strings.NewReplacer("{url}", begins(u)+safe(host)+all, "{host}", safe(host), "{path}", path, "{query}", query, "{method}", safe(method))
+	return map[string]string{"url": begins(u) + safe(host) + all, "host": safe(host), "path": path, "query": query, "method": safe(method)}
 }

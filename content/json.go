@@ -104,6 +104,9 @@ func JSONValue(s string, quoted bool) string {
 	return quoteJSON(s)
 }
 
+// JSONText is a text as JSON.
+func JSONText(s string) string { return quoteJSON(s) }
+
 func quoteJSON(s string) string {
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)

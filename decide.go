@@ -310,18 +310,22 @@ func (s *Set) name(site string) bool {
 // may says whether a node can be for a site, whatever its facts are. what
 // alone knows no site is about none: !app("curl").
 func may(n *Node, site string) (ok, about bool) {
+	return mayBe(n, func(m *matcher) bool { return m.named == nil && m.has(site) })
+}
+
+func mayBe(n *Node, has func(m *matcher) bool) (ok, about bool) {
 	switch n.Op {
 	case OpSite:
-		return n.m.named == nil && n.m.has(site), true
+		return has(n.m), true
 	case OpAddr:
 		return false, true
 	case OpNot:
-		ok, about = may(n.Kids[0], site)
+		ok, about = mayBe(n.Kids[0], has)
 		return !ok, about
 	case OpAnd, OpOr:
 		ok = n.Op == OpAnd
 		for _, k := range n.Kids {
-			if yes, on := may(k, site); on {
+			if yes, on := mayBe(k, has); on {
 				about = true
 				if n.Op == OpAnd {
 					ok = ok && yes
@@ -681,18 +685,22 @@ func (s *Set) LeavesOut(c *Case) (left *Rule, open []*Rule) {
 	return nil, open
 }
 
-// Could are the rules that do this action and could fit, whatever starts them.
+// Could are the rules that do this action ("": any) and could fit, whatever
+// starts them. Lines with ! are not among them.
 func (s *Set) Could(c *Case, action string) (out []*Rule) {
 	ask := &asking{Case: c}
 	for _, i := range s.index.near(c.Names) {
-		if r := s.Rules[i]; r.Does(action) != nil && s.fits(r, ask) != No {
+		if r := s.Rules[i]; !r.Out && (action == "" || r.Does(action) != nil) && s.fits(r, ask) != No {
 			out = append(out, r)
 		}
 	}
 	return out
 }
 
-// CouldFit says it of one rule.
+// Fits says how sure it is that one rule fits.
+func (s *Set) Fits(r *Rule, c *Case) Sure { return s.fits(r, &asking{Case: c}) }
+
+// CouldFit is Fits, but for No.
 func (s *Set) CouldFit(r *Rule, c *Case) bool { return s.fits(r, &asking{Case: c}) != No }
 
 // Key is the same text for rules that say the same, with all that stands around
@@ -727,4 +735,24 @@ func (s *Set) Eval(n *Node, c *Case) (v Value, ok bool) {
 func (r *Rule) Names(site string) bool {
 	ok, _ := may(r.Target, site)
 	return ok
+}
+
+// Covers is Names, and * counts for the sites it stands for.
+func (r *Rule) Covers(site string) bool {
+	ok, _ := mayBe(r.Target, func(m *matcher) bool {
+		if m.named != nil {
+			return m.named.names(site)
+		}
+		return m.has(site)
+	})
+	return ok
+}
+
+// Path is that of a site, as the path of a request is compared with it; "": it
+// has none.
+func (n *Node) Path() string {
+	if n.Op != OpSite || n.m == nil {
+		return ""
+	}
+	return n.m.path
 }

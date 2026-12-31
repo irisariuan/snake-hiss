@@ -69,6 +69,9 @@ func sameSite(host, name string) bool {
 	return strings.EqualFold(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(host, ":443"), ":80"), "."), hostText(name))
 }
 
+// Address is the whole address of a request to host, as rules see it.
+func Address(u *url.URL, host string) string { return begins(u) + host + u.RequestURI() }
+
 // begins is how the address u of a request begins: with http:// only where the
 // app came without TLS.
 func begins(u *url.URL) string {

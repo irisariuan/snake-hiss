@@ -34,6 +34,16 @@ func ParseQuery(query string) (q Query) {
 	return q
 }
 
+// Values are those of a parameter, in their order.
+func (q Query) Values(name string) (out []string) {
+	for _, p := range q {
+		if p.name == name {
+			out = append(out, p.value)
+		}
+	}
+	return out
+}
+
 func (c Condition) inQuery(q Query) bool {
 	return slices.ContainsFunc(q, func(p struct{ name, value string }) bool { return p.name == c.Name && c.fits(p.value) })
 }
@@ -105,9 +115,12 @@ func (r *Rule) has(q Request) bool {
 // Limited reports whether the rule is only for some of the requests with its
 // path, by how they were sent or what the site answered.
 func (r *Rule) Limited() bool {
-	return len(r.Methods) > 0 || len(r.Params) > 0 || len(r.Asked) > 0 || r.OfAnswer()
+	return len(r.Methods) > 0 || len(r.Params) > 0 || len(r.Asked) > 0 || r.Some || r.OfAnswer()
 }
 
 // OfAnswer reports whether the rule asks for something of the answer: nobody
 // knows before whether it applies.
-func (r *Rule) OfAnswer() bool { return len(r.Statuses) > 0 || len(r.Answered) > 0 }
+func (r *Rule) OfAnswer() bool { return len(r.Statuses) > 0 || r.AsksHeaders() }
+
+// AsksHeaders reports whether the rule may ask for a header of the answer.
+func (r *Rule) AsksHeaders() bool { return len(r.Answered) > 0 || r.Late }

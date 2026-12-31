@@ -22,6 +22,7 @@ The apps, their core and the router read, check and apply rules with this code, 
 | `cmd/hiss` | the tools on the command line |
 | `match` | site patterns, and the policy rules of version 1 |
 | `sitelist` | the MITM rules of version 1 |
+| `interception` | what the MITM rules in Hiss do: which sites are opened, and the rules for package `content` that they stand for |
 | `ruleset` | what one policy's rules decide, in version 1 or in Hiss, with what they remember |
 | `rulefile` | lists of rules in files |
 | `suggest` | suggestions while typing, for version 1 |

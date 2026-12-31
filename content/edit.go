@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -43,6 +44,8 @@ const Whole = "whole"
 type Request struct {
 	Host, Path string // the path as in the request, without the query
 	Method     string
+	// URL is the address that the app asked for. Only rules with Make need it.
+	URL *url.URL
 	// Query and Header are those that the app sent, whatever became of them.
 	Query  Query
 	Header http.Header
@@ -60,7 +63,18 @@ const AnyStatus = -1
 type Range struct{ From, To int }
 
 // Applies reports whether the rule is for a request, whatever is in it.
-func (r *Rule) Applies(q Request) bool { return r.covers(q) }
+func (r *Rule) Applies(q Request) bool { return r.of(q) != nil }
+
+// of is the rule for a request; nil: it is not for it.
+func (r *Rule) of(q Request) *Rule {
+	switch {
+	case !r.covers(q):
+		return nil
+	case r.Make != nil:
+		return r.Make(q)
+	}
+	return r
+}
 
 // covers reports whether the rule is for a request.
 func (r *Rule) covers(q Request) bool {

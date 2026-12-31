@@ -175,7 +175,7 @@ func (p *program) ask(policy int, f Flow) *asked {
 	if f.Sessions != nil {
 		a.now = f.Sessions.Now()
 		if len(p.set.Vars) > 0 {
-			a.vars = f.Sessions.varsOf(policy, f.Device, p.set.Vars)
+			a.vars = f.Sessions.varsOf(varKey{policy: policy, device: f.Device}, p.set.Vars)
 		}
 	}
 	// A network whose list is not there has no address, for all but the lines
@@ -226,10 +226,8 @@ func (a *asked) fact(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bo
 			}
 		}
 		return v, true
-	case "time":
-		return hiss.Value{Kind: hiss.Time, Num: float64(a.now.Hour()*60 + a.now.Minute())}, true
-	case "weekday":
-		return hiss.Value{Kind: hiss.Word, Text: strings.ToLower(a.now.Weekday().String()[:3])}, true
+	case "time", "weekday":
+		return clock(a.now, fact)
 	}
 	if a.f.Facts == nil || a.f.Lookup && (fact == "port" || fact == "protocol") {
 		return v, false
@@ -725,28 +723,85 @@ func ShownRule(rule string) string {
 func (p *program) do(a *asked, steps []hiss.Step) {
 	var set []varSet
 	for _, st := range steps {
-		if st.Do.Name != "set" {
-			continue
-		}
-		to := st.Do.Arg("to")
-		x := varSet{name: st.Do.Arg("var").Text}
-		if turns(to) {
-			// Worked out when it is set: two at once turn it twice.
-			x.v.Kind, x.turn = hiss.Bool, to
-		} else {
-			var ok bool
-			if x.v, ok = p.set.Eval(to, &a.c); !ok {
-				continue
+		if st.Do.Name == "set" {
+			if x, ok := newVar(p.set, st.Do, &a.c, nil); ok {
+				set = append(set, x)
 			}
 		}
-		if n := st.Do.Arg("for"); n != nil && n.Value().Num >= 0 {
-			x.long = seconds(n.Value().Num)
+	}
+	if len(set) > 0 && a.f.Sessions != nil && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
+		a.f.Sessions.setVars(varKey{policy: a.policy, device: a.f.Device}, set, p.set)
+	}
+}
+
+// newVar is what set(...) says. text, if not nil, tells a text with $name in it.
+func newVar(rules *hiss.Set, do *hiss.Do, c *hiss.Case, text func(n *hiss.Node) (string, bool)) (x varSet, ok bool) {
+	to := do.Arg("to")
+	x.name = do.Arg("var").Text
+	switch {
+	case turns(to):
+		// Worked out when it is set: two at once turn it twice.
+		x.v.Kind, x.turn = hiss.Bool, to
+	case to.Fills && text != nil:
+		s, ok := text(to)
+		if !ok {
+			return x, false
 		}
-		set = append(set, x)
+		x.v = hiss.Value{Kind: hiss.Text, Text: s}
+	default:
+		if x.v, ok = rules.Eval(to, c); !ok {
+			return x, false
+		}
 	}
-	if len(set) > 0 && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
-		a.f.Sessions.setVars(a.policy, a.f.Device, set, p.set)
+	if n := do.Arg("for"); n != nil && n.Value().Num >= 0 {
+		x.long = seconds(n.Value().Num)
 	}
+	return x, true
+}
+
+// Vars are the variables of the rules that a policy has for another place than
+// its connections, as its MITM tab, for one device.
+type Vars struct {
+	s   *Sessions
+	key varKey
+	set *hiss.Set
+}
+
+// Vars are those of rules for this place. They end with the policy, see Prune.
+func (s *Sessions) Vars(policy int, device, place string, rules *hiss.Set) *Vars {
+	return &Vars{s, varKey{policy: policy, device: device, place: place}, rules}
+}
+
+// Now tells them as they are now, for Case.Var.
+func (v *Vars) Now() func(name string) (hiss.Value, bool) {
+	now := v.s.varsOf(v.key, v.set.Vars)
+	return func(name string) (hiss.Value, bool) { x, ok := now[name]; return x, ok }
+}
+
+// Do carries out a set(...). text tells what a text with $name in it is.
+func (v *Vars) Do(do *hiss.Do, c *hiss.Case, text func(n *hiss.Node) (string, bool)) {
+	if x, ok := newVar(v.set, do, c, text); ok {
+		v.s.setVars(v.key, []varSet{x}, v.set)
+	}
+}
+
+// Fact answers what Sessions knows by itself: the time, and which sites the
+// device is connected with.
+func (s *Sessions) Fact(device, fact string, in map[string]*hiss.Node) (v hiss.Value, ok bool) {
+	if fact == "connected" {
+		return hiss.Yes(s.connected(device, in["to"].Site)), true
+	}
+	return clock(s.Now(), fact)
+}
+
+func clock(now time.Time, fact string) (v hiss.Value, ok bool) {
+	switch fact {
+	case "time":
+		return hiss.Value{Kind: hiss.Time, Num: float64(now.Hour()*60 + now.Minute())}, true
+	case "weekday":
+		return hiss.Value{Kind: hiss.Word, Text: strings.ToLower(now.Weekday().String()[:3])}, true
+	}
+	return v, false
 }
 
 // turns: it is "not $n", which asks for nothing but variables.
@@ -836,6 +891,7 @@ func (p *program) refusesLookup(policy int, f Flow) (string, bool) {
 type varKey struct {
 	policy       int
 	device, name string
+	place        string // "": its connections, see Vars
 }
 
 type varValue struct {
@@ -853,7 +909,7 @@ type varSet struct {
 
 // varsOf are the variables that were set and still hold. One that the rules now
 // have with another kind of value is as it was written.
-func (s *Sessions) varsOf(policy int, device string, vars map[string]hiss.Value) map[string]hiss.Value {
+func (s *Sessions) varsOf(k varKey, vars map[string]hiss.Value) map[string]hiss.Value {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.vars) == 0 {
@@ -862,7 +918,7 @@ func (s *Sessions) varsOf(policy int, device string, vars map[string]hiss.Value)
 	now := s.Now()
 	out := map[string]hiss.Value{}
 	for name, was := range vars {
-		k := varKey{policy, device, name}
+		k.name = name
 		x, ok := s.vars[k]
 		switch {
 		case !ok:
@@ -878,7 +934,7 @@ func (s *Sessions) varsOf(policy int, device string, vars map[string]hiss.Value)
 // maxVars bounds the variables of all devices together.
 const maxVars = 1 << 14
 
-func (s *Sessions) setVars(policy int, device string, set []varSet, rules *hiss.Set) {
+func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.vars == nil {
@@ -899,7 +955,8 @@ func (s *Sessions) setVars(policy int, device string, set []varSet, rules *hiss.
 	}
 	was := map[string]hiss.Value{}
 	for name, w := range rules.Vars {
-		if v, ok := s.vars[varKey{policy, device, name}]; ok && v.v.Kind == w.Kind && (v.until.IsZero() || now.Before(v.until)) {
+		k.name = name
+		if v, ok := s.vars[k]; ok && v.v.Kind == w.Kind && (v.until.IsZero() || now.Before(v.until)) {
 			was[name] = v.v
 		}
 	}
@@ -911,7 +968,8 @@ func (s *Sessions) setVars(policy int, device string, set []varSet, rules *hiss.
 		if x.long > 0 {
 			v.until = now.Add(x.long)
 		}
-		s.vars[varKey{policy, device, x.name}] = v
+		k.name = x.name
+		s.vars[k] = v
 	}
 }
 
@@ -928,7 +986,7 @@ func (s *Sessions) firstLook(policy int, device, name string) bool {
 			delete(s.looks, k)
 		}
 	}
-	k := varKey{policy, device, name}
+	k := varKey{policy: policy, device: device, name: name}
 	if _, had := s.looks[k]; had {
 		return false
 	}

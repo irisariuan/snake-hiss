@@ -14,6 +14,7 @@ import (
 
 	hiss "github.com/irisariuan/snake-hiss"
 	"github.com/irisariuan/snake-hiss/content"
+	_ "github.com/irisariuan/snake-hiss/interception" // what a MITM rule can be
 	"github.com/irisariuan/snake-hiss/match"
 	"github.com/irisariuan/snake-hiss/sitelist"
 )
