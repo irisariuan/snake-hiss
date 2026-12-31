@@ -186,6 +186,31 @@ and one that has no form in Hiss stays as a comment. What is not the same:
 | `part=message` of an extension | no form |
 | `example.com/ads -> drop`, Hiss without `@rules 2` above it: only the name was read | stays as a comment, and is told as not converted |
 
+### On a router
+
+The firewall of a router goes by addresses, which it learns when a device looks a
+name up. It does not see more of a connection, so a policy there can do what version 1
+could, written in Hiss (`convert.ForRouter`). Snake says what is wrong with every other
+rule when it is saved, and never leaves a part of one out.
+
+| Rule | On a router |
+|---|---|
+| sites, addresses, `AS13335`, `!SITE`, `drop`, `redirect` | yes |
+| `for:`, `share:`, `reply:`, `dns:`, `reverse_dns:`, `on lookup(...)` | yes; `for:` with names only |
+| `~ads and not ok.example -> drop` | yes |
+| the same with `route` | with `for:`. Without it write `!ok.example` in a line of its own |
+| `connected(a.example)` | yes, if `a.example` has a line of its own. It holds as long as the sessions of the router when `for:` does not say |
+| `extension("pick") == "work" -> route` | yes, by itself |
+| `const`, `fn`, `if` and `else` | yes, around all of these |
+| `port`, `protocol`, `app(...)`, `network(...)` | no: the router does not see it |
+| `device(...)`, `group(...)` | no: choose the devices in the policy |
+| `time`, `weekday`, `var`, `set`, `on time(...)` | not yet |
+| `*` alone in a policy's rules | no |
+| everything in the MITM tab but `app(...)` and `network(...)` | yes |
+
+A name counts by itself in `not` with `for:`, as in version 1: an alias of a site that
+is left out still fits.
+
 ## Sites
 
 All forms of version 1 stay as they are, groups too. In a text, as in
