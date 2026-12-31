@@ -170,6 +170,23 @@ func TestHissLists(t *testing.T) {
 			t.Error("* in a list")
 		}
 	}
+	// Lines at the same place in two texts are two.
+	d, errs = CompileHissAll([]string{"a.example -> set($p, true)\nvar p = false\nb.example and $p -> drop", "a.example -> set($q, true)\nvar q = false\nc.example and $q -> drop"}, nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	s := NewSessions()
+	for _, x := range [][2]string{{"c.example", "none"}, {"a.example", "none"}, {"b.example", "drop"}, {"c.example", "drop"}} {
+		if a := Match(1, []*Rules{d}, Flow{Names: []string{x[0]}, Dst: netip.MustParseAddr("192.0.2.1"), Sessions: s, Opening: true}); a.short() != x[1] {
+			t.Errorf("%s: %s, want %s", x[0], a.short(), x[1])
+		}
+	}
+	d, _ = CompileHissAll([]string{"b.example\na.example and extension('e') == 'yes' -> redirect(r.example)", "a.example -> redirect(s.example)"}, nil)
+	said := &Said{}
+	Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: netip.MustParseAddr("192.0.2.1"), Extensions: said})
+	if said.Needs() != "e" {
+		t.Error("the extension of the first text is not asked")
+	}
 	if _, errs := CompileHissAll([]string{"var a = 1", "var a = 2"}, nil); len(errs) != 1 {
 		t.Error("two with one name:", errs)
 	}

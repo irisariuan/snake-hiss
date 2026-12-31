@@ -1,6 +1,7 @@
 package hiss
 
 import (
+	"cmp"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -470,6 +471,9 @@ type Decision struct {
 	Open []*Rule
 }
 
+// order says which rule stands first; 0: they are of the same line.
+func (r *Rule) order(o *Rule) int { return cmp.Or(r.Part-o.Part, r.Pos-o.Pos) }
+
 // Sure: nothing that is still open can change what One says. Until then a
 // place waits or stops the traffic; it never goes on as if the answer were no.
 func (d *Decision) Sure() bool {
@@ -478,7 +482,7 @@ func (d *Decision) Sure() bool {
 			return r.Out || r.rank < 1<<30
 		}
 		// Of several with the same action the first counts.
-		return r.rank < d.One.rank || r.rank == d.One.rank && r.Pos < d.One.Pos
+		return r.rank < d.One.rank || r.rank == d.One.rank && r.order(d.One) < 0
 	})
 }
 
@@ -496,7 +500,7 @@ type Step struct {
 
 // same: each trigger of a line has a rule of its own, but the line is done once.
 func (s Step) same(o Step) bool {
-	return s.Rule.Pos == o.Rule.Pos && slices.Index(s.Rule.Do, s.Do) == slices.Index(o.Rule.Do, o.Do)
+	return s.Rule.order(o.Rule) == 0 && slices.Index(s.Rule.Do, s.Do) == slices.Index(o.Rule.Do, o.Do)
 }
 
 // Steps are all that is to be done, from top to bottom and in a line from left
@@ -513,7 +517,7 @@ func (s *Set) Steps(d *Decision, before ...Step) (out []Step) {
 	if d.One != nil && !slices.Contains(rules, d.One) {
 		rules = append(rules, d.One)
 	}
-	slices.SortStableFunc(rules, func(a, b *Rule) int { return a.Pos - b.Pos })
+	slices.SortStableFunc(rules, (*Rule).order)
 	for _, r := range rules {
 		for _, a := range r.Do {
 			if x := find(s.place.Actions, a.Name, func(x Action) string { return x.Name }); (r == d.One || x != nil && x.All) && !slices.ContainsFunc(before, Step{r, a}.same) {
@@ -553,7 +557,7 @@ func (s *Set) Decide(c *Case) (d Decision) {
 				return Decision{Left: r}
 			}
 			// A line with several triggers is done once, however many fit.
-			if k := len(d.All); r.all && (k == 0 || d.All[k-1].Pos != r.Pos) {
+			if k := len(d.All); r.all && (k == 0 || d.All[k-1].order(r) != 0) {
 				d.All = append(d.All, r)
 			}
 			if r.rank < 1<<30 && (d.One == nil || r.rank < d.One.rank) {

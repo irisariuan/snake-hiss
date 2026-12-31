@@ -59,7 +59,8 @@ func lex(s string) (out []token, errs []error) {
 	from := 0
 	if t := headRe.FindString(s); t != "" {
 		from = len(t)
-		out = append(out, token{kind: tHead, text: strings.TrimSpace(t), end: len(strings.TrimRight(t, " \t\r\n"))}, token{kind: tNewline, pos: from - 1, end: from})
+		at := strings.IndexByte(t, '@')
+		out = append(out, token{kind: tHead, text: strings.TrimSpace(t[at:]), pos: at, end: len(strings.TrimRight(t, " \t\r\n"))}, token{kind: tNewline, pos: from - 1, end: from})
 	}
 	// Inside ( ) and [ ] a line end counts for nothing, so it is only held: one
 	// that is never closed would else take all lines below with it.
@@ -164,11 +165,14 @@ var begins = map[string]bool{"if": true, "const": true, "var": true, "fn": true,
 
 // Headed says whether a text begins with the line that says the version of the
 // language: @rules 2. One without it is in version 1. It is true of a version that
-// is not known here too, so that Compile refuses it.
-func Headed(text string) bool { return strings.HasPrefix(text, "@rules") }
+// is not known here too, so that Compile refuses it. Empty lines before it and the
+// mark that some editors put at the start of a file count for nothing.
+func Headed(text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(text, "\ufeff")), "@rules")
+}
 
 // headRe is the line that says the version of the language, in a file.
-var headRe = regexp.MustCompile(`^@rules[ \t]+[0-9]+[ \t\r]*(?:\n|$)`)
+var headRe = regexp.MustCompile(`^\x{FEFF}?\s*@rules[ \t]+[0-9]+[ \t\r]*(?:\n|$)`)
 
 // dollarRe is $name or ${name} where a text begins.
 var dollarRe = regexp.MustCompile(`^\$(?:\{[a-z][a-z0-9_]*\}|[a-z][a-z0-9_]*)`)

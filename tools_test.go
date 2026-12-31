@@ -122,12 +122,12 @@ func TestComplete(t *testing.T) {
 }
 
 func TestHeader(t *testing.T) {
-	for text, want := range map[string]bool{"@rules 2\na.example": true, "@rules 9": true, "@rules": true, "a.example\n@rules 2": false, "": false} {
+	for text, want := range map[string]bool{"@rules 2\na.example": true, "@rules 9": true, "@rules": true, "\ufeff@rules 2\na.example": true, "\n  @rules 2\na.example": true, "a.example\n@rules 2": false, "": false} {
 		if Headed(text) != want {
 			t.Errorf("%q headed: %v", text, !want)
 		}
-		if _, errs := Compile(text, Connections); want && text[len("@rules"):] != " 2\na.example" && len(errs) == 0 {
-			t.Errorf("%q is taken", text)
+		if _, errs := Compile(text, Connections); want && (len(errs) == 0) != strings.HasSuffix(text, "@rules 2\na.example") {
+			t.Errorf("%q: %v", text, errs)
 		}
 	}
 	src := "@rules 2\nconst a = b.example\nfn f(x: site) = $x\n"
