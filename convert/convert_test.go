@@ -298,7 +298,7 @@ func anyPolicy(r *rand.Rand) (lines []string) {
 		case 3:
 			s = "redirect:" + pick(r, "", "=") + anyName(r) + ";to:other.example"
 		case 4:
-			s = pick(r, "cidr:192.0.2.0/24", "!cidr:192.0.2.1/32", "drop:cidr:192.0.2.0/25", "cidr:192.0.2.1/32")
+			s = pick(r, "cidr:192.0.2.0/24", "!cidr:192.0.2.1/32", "drop:cidr:192.0.2.0/25", "cidr:192.0.2.1/32", "drop:cidr:2001:db8::/32", "cidr:2001:db8:1::/48")
 		case 5:
 			s = pick(r, "session", "route", "drop") + "[ttl=10m]:" + form()
 		case 6:
@@ -657,5 +657,16 @@ func TestTaken(t *testing.T) {
 	r := Policy([]string{"route[ttl=-1;set=toggle]:sw.example"}, Options{Taken: []string{"switched_1"}})
 	if !strings.Contains(r.Text, "var switched_1_2 = false") {
 		t.Error(r.Text)
+	}
+}
+
+// Only what is one address is written as one.
+func TestSingleAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"drop:cidr:2001:db8::/32": "2001:db8::/32 -> drop", "drop:cidr:2001:db8::1/128": "2001:db8::1 -> drop", "drop:cidr:192.0.2.1/32": "192.0.2.1 -> drop", "drop:cidr:192.0.2.0/24": "192.0.2.0/24 -> drop",
+	} {
+		if got := Policy([]string{in}, Options{}).Text; got != "@rules 2\n"+want+"\n" {
+			t.Errorf("%s: %s", in, got)
+		}
 	}
 }
