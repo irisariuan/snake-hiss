@@ -18,9 +18,10 @@ func TestFormat(t *testing.T) {
 		"a.example\n-> set($x,\"a  b\"),\ndrop":                                            "a.example\n  -> set($x, \"a  b\"),\n  drop\n",
 		"app(\n\"a\",\n# note\nchildren: true\n) and x.example -> drop":                    "app(\n  \"a\",\n  # note\n  children: true\n) and x.example -> drop\n",
 		"fn below(name: site,word: text=\"ads\")=**.$name   and ~$word":                    "fn below(name: site, word: text = \"ads\") = **.$name and ~$word\n",
-		"!  bank.example":  "!bank.example\n",
-		"a.example -> 'it": "a.example -> 'it", // a mistake: as it was
-		"":                 "",
+		"!  bank.example":                "!bank.example\n",
+		"!=nas\nif $a {\n!=b.example\n}": "!=nas\nif $a {\n  !=b.example\n}\n",
+		"a.example -> 'it":               "a.example -> 'it", // a mistake: as it was
+		"":                               "",
 	} {
 		in := strings.ReplaceAll(in, "#why", "# why")
 		got := Format(in)

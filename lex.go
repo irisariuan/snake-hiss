@@ -130,6 +130,9 @@ func lex(s string) (out []token, errs []error) {
 			continue
 		}
 		if p := punctAt(s, i); p != "" {
+			if p == "!=" && depth == 0 && i+2 < len(s) && !isSpace(s[i+2]) && begun(out) {
+				p = "!" // !=nas leaves =nas out: no comparison begins a line
+			}
 			switch p {
 			case "(", "[":
 				depth++
@@ -158,6 +161,15 @@ func lex(s string) (out []token, errs []error) {
 	release()
 	out = append(out, token{kind: tNewline, pos: len(s), end: len(s)}, token{kind: tEOF, pos: len(s), end: len(s)})
 	return joinLines(out), errs
+}
+
+// begun reports whether a line begins behind these tokens.
+func begun(out []token) bool {
+	if len(out) == 0 {
+		return true
+	}
+	t := out[len(out)-1]
+	return t.kind == tNewline || t.kind == tPunct && (t.text == "{" || t.text == "}")
 }
 
 // begins are the words that only begin a line.
