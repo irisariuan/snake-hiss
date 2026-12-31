@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -166,7 +167,11 @@ func try(src string, place *hiss.Place, site string, known []string, out io.Writ
 		case name == "on":
 			c.Trigger = v
 		case name == "path":
-			c.Path = v
+			p, err := url.PathUnescape(v)
+			if err != nil {
+				return err
+			}
+			c.Path = p
 		case name == "address":
 			a, err := netip.ParseAddr(v)
 			if err != nil {

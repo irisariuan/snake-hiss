@@ -617,6 +617,9 @@ func (p *parser) group(t token, before string) (*Node, error) {
 				if len(out) == maxGroup {
 					return nil, errAt(t, "the parentheses stand for more than %d names: write several lines", maxGroup)
 				}
+				if len(k.Text)+len(q.text) > maxName {
+					return nil, errAt(q, "this is too long for a site")
+				}
 				out = append(out, &Node{Op: OpSite, Text: k.Text + q.text, tok: q})
 			}
 			if p.eat(")") {
@@ -632,10 +635,19 @@ func (p *parser) group(t token, before string) (*Node, error) {
 			}
 			after = p.next().text
 			for _, k := range n.Kids {
+				if len(k.Text)+len(after) > maxSite {
+					return nil, errAt(t, "this is too long for a site")
+				}
 				k.Text += after
 			}
 		}
-		if !opensGroup(after) || !p.is("(") || !p.cur().glued {
+		if !p.is("(") || !p.cur().glued {
+			break
+		}
+		if strings.Contains(after, "/") {
+			return nil, errAt(p.cur(), inPathText)
+		}
+		if !opensGroup(after) {
 			break
 		}
 		if p.next(); !p.names(true) {
@@ -648,13 +660,15 @@ func (p *parser) group(t token, before string) (*Node, error) {
 	return n, nil
 }
 
+const inPathText = `a group names sites, and the path goes behind it, as in (a.com|b.com)/news; for a path with ( in it write site("...")`
+
 // maxGroup is how many names one group can stand for, as in version 1.
 const maxGroup = 100
 
 // opensGroup: a ( glued to this text is a part of the name, not what a
 // function gets: example.(com|org), =(www|api).example.com, ~(ads|track).
 func opensGroup(text string) bool {
-	return text != "" && text[0] != '$' && !strings.Contains(text, "/") && strings.IndexByte(".-=~*", text[len(text)-1]) >= 0
+	return text != "" && !strings.Contains(text, "/") && strings.IndexByte(".-=~*", text[len(text)-1]) >= 0
 }
 
 // names: up to the ) stand only names and |, and there is a | (or one name
@@ -684,6 +698,9 @@ func (p *parser) word(t token) (*Node, error) {
 			return nil, errAt(p.cur(), "in parentheses inside a name go only names with | between them, as in example.(com|org)")
 		}
 		return p.group(t, t.text)
+	}
+	if c := p.cur(); c.text == "(" && c.glued && strings.Contains(t.text, "/") {
+		return nil, errAt(c, inPathText)
 	}
 	n := &Node{Text: t.text, tok: t}
 	name := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(t.text, "$"), "{"), "}")

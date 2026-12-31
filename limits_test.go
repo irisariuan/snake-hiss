@@ -48,6 +48,8 @@ func TestLimits(t *testing.T) {
 		"text of a function": "fn f(x: text) = -> fake(\"" + many("x", 1<<20-10) + "$x\")\n" + lines("h%d.example -> f('a')", 1200),
 		"list of a function": "fn f(x: site) = $x and port in [1" + many(",1", 50000) + "]\n" + lines("f(h%d.example) -> drop", 300),
 		"list with a name":   "fn f(x: number) = port in [$x" + many(",1", 50000) + "]\n" + lines("f(%d) -> drop", 300),
+		"chain of groups":    "(x0" + strings.ReplaceAll(lines("|x%d", 99), "\n", "") + ")" + many(".(a)", 200000) + " -> drop",
+		"groups of globs":    lines("*.(a|b|c|d|e|f|g|h|i|j).(a|b|c|d|e|f|g|h|i|j).h%d.example -> drop", 200),
 		"nothing closed":     many("a.example -> fake('{\n", 50000),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -387,4 +389,35 @@ func TestSharedIsAskedOnce(t *testing.T) {
 		fmt.Fprintf(&b, "h%d.example/api/v1/* -> drop\n", i)
 	}
 	must(t, b.String(), Interception)
+}
+
+func TestGlobsAreSmall(t *testing.T) {
+	src := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "*.(a|b|c|d|e|f|g|h|i|j).(a|b|c|d|e|f|g|h|i|j).h%d.example -> drop\n", i)
+		}
+		return b.String()
+	}
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	s, errs := Compile(src(1400), Interception)
+	runtime.GC()
+	runtime.ReadMemStats(&b)
+	if mb := (int64(b.HeapAlloc) - int64(a.HeapAlloc)) >> 20; mb > 150 {
+		t.Errorf("%d MB held", mb)
+	} else {
+		t.Logf("%d MB held", mb)
+	}
+	begun := time.Now()
+	s.Decide(&Case{Names: []string{"a.a.a.h7.example"}})
+	if d := time.Since(begun); d > 500*time.Millisecond {
+		t.Error(d)
+	} else {
+		t.Log(d)
+	}
+	if n := len(s.Rules); n != 1310 || len(errs) != 90 {
+		t.Errorf("%d rules, %d mistakes", n, len(errs))
+	}
 }

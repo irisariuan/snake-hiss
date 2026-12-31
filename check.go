@@ -112,8 +112,10 @@ const (
 	// conditions that all rules have together, with those of the ifs around them.
 	maxSteps  = 1 << 18
 	maxAsked  = 1 << 21
+	maxName   = 512     // letters of a site: a name has at most 253
 	maxSite   = 4096    // letters of a site with its path
 	maxPaths  = 1 << 16 // letters of all paths with a * before the end: each is compared with each request
+	maxGlobs  = 1 << 17 // names with a * or ?
 	maxNested = 100
 )
 
@@ -179,6 +181,7 @@ type checker struct {
 	errs   []error
 	nodes  int
 	paths  int
+	globs  int
 	src    string
 	seen   map[string]*Rule
 	texts  int
@@ -1319,7 +1322,7 @@ func (c *checker) site(text string, t token) (*Node, error) {
 		if i := strings.IndexByte(text, '/'); i >= 0 {
 			host, path = text[:i], text[i:]
 		}
-		if len(host) > 512 { // a name has at most 253 letters
+		if len(host) > maxName {
 			return nil, errAt(t, "this is too long for the name of a site")
 		}
 		if host == "*" {
@@ -1343,6 +1346,13 @@ func (c *checker) site(text string, t token) (*Node, error) {
 	}
 	if p.Kind == match.Expression { // it would be many sites that count as one
 		return nil, errAt(t, "a group goes outside of the text, as in (a.com|b.com)/news")
+	}
+	if p.Kind == match.Glob {
+		if c.globs++; c.globs > maxGlobs {
+			return nil, errAt(t, "there are too many names with a * or ?")
+		}
+		// What it was compiled to takes kilobytes: globMatch does without.
+		p = match.Pattern{Raw: p.Raw, Kind: p.Kind, Value: p.Value, Base: p.Base}
 	}
 	n.m.site = p
 	if stars := strings.Count(path, "*"); strings.Contains(path, "%") { // the path of a request is compared without
@@ -1405,6 +1415,56 @@ func inPath(p, path string) bool {
 		default:
 			return false
 		}
+	}
+}
+
+// has: the name fits the pattern of a site.
+func (m *matcher) has(name string) bool {
+	if m.site.Kind == match.Glob {
+		return globMatch(m.site.Value, name)
+	}
+	return m.site.Match(name)
+}
+
+// globMatch is what a name with stars means in match: * is any text up to the
+// next dot, ** any text but none, ? one letter but a dot.
+func globMatch(p, name string) bool {
+	if end := p[strings.LastIndexAny(p, "*?")+1:]; !strings.HasSuffix(name, end) || !strings.HasPrefix(name, p[:strings.IndexAny(p, "*?")]) {
+		return false
+	}
+	var a, b [128]bool // on: the places in p that fit what was read of the name
+	on, next := a[:], b[:]
+	if len(p) >= len(a) {
+		on, next = make([]bool, len(p)+1), make([]bool, len(p)+1)
+	}
+	on, next = on[:len(p)+1], next[:len(p)+1]
+	on[0] = true
+	for i := 0; ; i++ {
+		clear(next)
+		some := false
+		for j := range p {
+			switch {
+			case !on[j]:
+				continue
+			case p[j] == '*' && p[j+1:] != "" && p[j+1] == '*':
+				next[j], next[j+2] = true, true
+			case p[j] == '*':
+				on[j+1] = true
+				next[j] = next[j] || i < len(name) && name[i] != '.'
+			case i < len(name) && (p[j] == name[i] || p[j] == '?' && name[i] != '.'):
+				next[j+1] = true
+			default:
+				continue
+			}
+			some = true
+		}
+		if i == len(name) {
+			return on[len(p)]
+		}
+		if !some {
+			return false
+		}
+		on, next = next, on
 	}
 }
 

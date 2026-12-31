@@ -145,7 +145,7 @@ func (w *words) pass(t token) {
 		case "(", "[":
 			w.depth++
 			call := token{}
-			if t.text == "(" && w.prev.kind == tWord {
+			if t.text == "(" && w.prev.kind == tWord && (t.glued || !opensGroup(w.prev.text)) {
 				call = w.prev
 			}
 			w.calls = append(w.calls, call)
@@ -169,6 +169,11 @@ func (w *words) pass(t token) {
 // header: between the parentheses of fn name( ).
 func (w *words) header() bool { return w.first.text == "fn" && !w.equal && w.depth > 0 }
 
+// inName: in a ( ) that is a part of a name, as in example.(com|org).
+func (w *words) inName() bool {
+	return len(w.calls) > 0 && opensGroup(w.calls[len(w.calls)-1].text)
+}
+
 // argument is the length of NAME: at the start of a word in parentheses.
 func (w *words) argument(toks []token, i int) int {
 	t := toks[i]
@@ -188,6 +193,8 @@ func (w *words) kind(toks []token, i int, text string) string {
 	name := nameRe.MatchString(text)
 	_, addr := isAddress(text)
 	switch {
+	case w.inName():
+		return SpanSite
 	case w.header() && samples[text] != nil && w.prev.kind == tWord || w.header() && samples[text] != nil && text != toks[i].text:
 		return SpanType
 	case text == "true" || text == "false":
