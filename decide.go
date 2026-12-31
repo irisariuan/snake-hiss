@@ -117,7 +117,7 @@ func ParseValue(s string, k Kind) (Value, error) {
 	}
 	v, err := (&checker{}).wordValue(&Node{Text: s}, nil)
 	if err == nil && (v.Range || k != "" && v.Kind != k) {
-		err = fmt.Errorf("%q is no %s", s, k)
+		err = fmt.Errorf("%q does not read as %s", s, k)
 	}
 	return v, err
 }

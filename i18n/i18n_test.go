@@ -19,7 +19,7 @@ var where = []string{"..", "../convert", "../interception", "../ruleset"}
 
 // code are texts with several words that nobody reads as a sentence: rules, parts of
 // them and patterns.
-var code = regexp.MustCompile(`^(\W*$|# |@rules|const opened|\^|\*\* and |" and )|^[^a-z]*(->|and (not )?\$?"?$)|^\)|^(method|status) (==|in \[|in %d)|^on lookup($|\()|^[a-z_]+: (true|drop|pretend|refuse|response_body|\[|base64)|^X-Test|^, |^ = | is \$$|^} else|^: see|^rule %q|^%s: %w$|^site, address|= a\.example$|^ = false`)
+var code = regexp.MustCompile(`^(\W*$|# |@rules|const opened|\^|\*\* and |" and )|^[^a-z]*(->|and (not )?\$?"?$)|^\)|^(method|status) (==|in \[|in %d)|^on lookup($|\()|^[a-z_]+: (true|drop|pretend|refuse|response_body|base64|\[)$|^X-Test|^, |^ = | is \$$|^} else|^: see|^rule %q|^%s: %w$|^site, address|= a\.example$|^ = false`)
 
 var verb = regexp.MustCompile(`"?%[-+#0-9.]*[a-zA-Z]"?`)
 
@@ -74,10 +74,20 @@ func TestMessages(t *testing.T) {
 		slices.Sort(v)
 		return strings.Join(slices.Compact(v), "")
 	}
+	// Two languages may word a short text alike, so Chinese is only told from the others.
+	own := map[string]*regexp.Regexp{
+		"zh-Hans": regexp.MustCompile(`^[^\p{Hiragana}\p{Hangul}]*\p{Han}[^\p{Hiragana}\p{Hangul}]*$`),
+		"zh-Hant": regexp.MustCompile(`^[^\p{Hiragana}\p{Hangul}]*\p{Han}[^\p{Hiragana}\p{Hangul}]*$`),
+		"ja":      regexp.MustCompile(`[\p{Hiragana}\p{Katakana}\p{Han}]`),
+		"ko":      regexp.MustCompile(`\p{Hangul}`),
+	}
 	for _, lang := range []string{"zh-Hans", "zh-Hant", "ja", "ko"} {
 		b, err := os.ReadFile(lang + ".json")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if n := len(regexp.MustCompile(`(?m)^ "`).FindAll(b, -1)); n != len(all) {
+			t.Errorf("%s has %d lines for %d messages", lang, n, len(all))
 		}
 		have := map[string]string{}
 		if err := json.Unmarshal(b, &have); err != nil {
@@ -88,6 +98,8 @@ func TestMessages(t *testing.T) {
 				t.Errorf("%s lacks %q", lang, k)
 			} else if values(k) != values(have[k]) {
 				t.Errorf("%s: other values than in %q", lang, k)
+			} else if !own[lang].MatchString(have[k]) {
+				t.Errorf("%s: %q is not in this language", lang, k)
 			}
 			delete(have, k)
 		}
