@@ -216,7 +216,7 @@ func (c *converter) finish() Result {
 			r, line := at[i].r, &at[i].r.new[at[i].i]
 			switch again = true; {
 			case !strings.HasPrefix(e.Text, "this can never be"):
-				c.lose(r, "this has no form in version 2: "+e.Text)
+				c.lose(r, fmt.Sprintf("this has no form in version 2: %s", e.Text))
 			case len(r.new) == 1:
 				c.never(r, "no site fits all of it")
 			case !strings.HasPrefix(*line, "#"):
@@ -226,7 +226,7 @@ func (c *converter) finish() Result {
 		}
 		if !again {
 			if len(errs) > 0 { // of the text as a whole: it is too long, say
-				c.notes = append(c.notes, Note{Line: 1, Text: "Hiss does not take the text: " + errs[0].Error(), Lost: true})
+				c.notes = append(c.notes, Note{Line: 1, Text: fmt.Sprintf("Hiss does not take the text: %v", errs[0]), Lost: true})
 			}
 			slices.SortStableFunc(c.notes, func(a, b Note) int { return a.Line - b.Line })
 			return Result{Text: hiss.Format(text), Notes: c.notes}
