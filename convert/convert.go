@@ -332,61 +332,88 @@ func each(lines []string) []string {
 
 // already finds the lines that are Hiss already, without @rules 2 above them.
 // Version 1 leaves out what follows a path, so that example.com/ads -> drop would
-// open the site. A text that is Hiss as a whole is so in every line; otherwise
-// those with an arrow, "and" or "or", and what belongs to them. command: a line is
-// one of version 1 that may well have these in a value.
+// open the site. A rule may stand on several lines: it is Hiss if one of them has
+// an arrow, "and" or "or", or if it has a block that ends. If there is one, and
+// the text is Hiss as a whole, all lines are. command: a line is one of version 1
+// that may well have these in a value.
 func (c *converter) already(lines []string, command func(i int) bool) []bool {
 	is := make([]bool, len(lines))
-	some, next, depth, before := false, false, 0, -1
-	for i, s := range lines {
-		s = strings.TrimSpace(s)
-		if s == "" || s[0] == '#' || command(i) {
-			continue
-		}
-		if at := commentRe.FindStringIndex(s); at != nil {
-			s = s[:at[0]]
-		}
-		if appRe.MatchString(s) { // its name may have an "and" in it
-			is[i] = strings.Contains(s, " -> ")
-		} else {
-			is[i] = newerRe.MatchString(s)
-		}
-		goesOn := goesOnRe.MatchString(s)
-		is[i] = is[i] || next || depth > 0 || goesOn
-		if goesOn && before >= 0 {
-			for k := before; k >= 0 && !is[k]; k-- {
-				if t := strings.TrimSpace(lines[k]); t != "" && t[0] != '#' {
-					is[k] = !command(k)
-					break
-				}
+	some := false
+	// read reads the lines as rules. blocks: a "(" or "{" at the end of
+	// a line opens one. false: one of these never ends.
+	read := func(blocks bool) bool {
+		var rule []int
+		sure, goesOn := false, false // goesOn: the line before says that there is more
+		depth := 0
+		end := func() {
+			for _, i := range rule {
+				is[i] = is[i] || sure
 			}
+			some = some || sure
+			rule, sure, goesOn = rule[:0], false, false
 		}
-		if strings.HasPrefix(s, ")") || strings.HasPrefix(s, "}") {
-			depth = max(depth-1, 0)
+		for i := 0; i < len(lines); i++ {
+			s := strings.TrimSpace(lines[i])
+			if s == "" || s[0] == '#' {
+				continue
+			}
+			if depth == 0 && command(i) {
+				end()
+				continue
+			}
+			if at := commentRe.FindStringIndex(s); at != nil {
+				s = s[:at[0]]
+			}
+			app := appRe.MatchString(s)   // its name may have an "and" in it
+			alone := app || s[0] == '!'   // it goes on nowhere, and nothing with it
+			more := moreRe.MatchString(s) // the line before goes on here
+			if depth == 0 && !more && (alone || !goesOn) {
+				end()
+			}
+			rule = append(rule, i)
+			sure = sure || !app && newerRe.MatchString(s) || app && strings.Contains(s, " -> ")
+			if goesOn = false; alone {
+				continue
+			}
+			if blocks && depth > 0 && (s[0] == ')' || s[0] == '}') {
+				depth--
+				sure = true
+			}
+			if last := s[len(s)-1]; blocks && (last == '(' || last == '{') {
+				depth++
+			}
+			goesOn = goesOnRe.MatchString(s)
 		}
-		if strings.HasSuffix(s, "(") || strings.HasSuffix(s, "{") {
-			depth++
+		if depth > 0 {
+			return false
 		}
-		next = nextRe.MatchString(s)
-		some, before = some || is[i], i
+		end()
+		return true
+	}
+	if !read(true) {
+		read(false)
 	}
 	if !some {
 		return is
 	}
-	if _, errs := hiss.Compile("@rules 2\n"+strings.Join(lines, "\n"), c.place); len(errs) == 0 {
-		for i, s := range lines {
-			s = strings.TrimSpace(s)
-			is[i] = s != "" && s[0] != '#'
+	// In a policy a site with a path is a mistake, but no less Hiss.
+	for _, place := range []*hiss.Place{c.place, hiss.Interception} {
+		if _, errs := hiss.Compile("@rules 2\n"+strings.Join(lines, "\n"), place); len(errs) == 0 {
+			for i, s := range lines {
+				s = strings.TrimSpace(s)
+				is[i] = s != "" && s[0] != '#'
+			}
+			break
 		}
 	}
 	return is
 }
 
 var (
-	commentRe = regexp.MustCompile(`\s#`)
-	newerRe   = regexp.MustCompile(`->|\s(and|or)([\s(]|$)`)
-	goesOnRe  = regexp.MustCompile(`^(->|(and|or)([\s(]|$)|[)}])`)
-	nextRe    = regexp.MustCompile(`(,|->|\s(and|or))$`)
+	commentRe = regexp.MustCompile(`\s+#`)
+	newerRe   = regexp.MustCompile(`->|(^|\s)(and|or)([\s(]|$)`)
+	moreRe    = regexp.MustCompile(`^(->|(and|or)([\s(]|$)|[)}])`)
+	goesOnRe  = regexp.MustCompile(`(,|->|\s(and|or))$`)
 	errNewer  = errors.New("this is a rule of version 2 (Hiss) already, but the first line does not say @rules 2")
 )
 

@@ -676,7 +676,8 @@ func TestHissAlready(t *testing.T) {
 	for _, s := range []string{"example.com/ads -> drop", "https://example.com/a and method(GET)", "app:x/y -> drop", "!example.com/a -> drop", "example.com/a->drop", "example.com/a or(b.com/x)",
 		"example.com/a\n  -> drop", "example.com/a or\n  b.com/x\n  -> drop", "example.com/a\n# x\n  or b.com/x\n  -> drop", "(\nexample.com/a or\nb.com/x\n) -> drop",
 		"const ads = (example.com/a or\n b.com/x)\n$ads -> drop", "if port == 443 {\n  example.com/a\n  b.com/x\n}",
-		"(\nexample.com/a or\nb.com/x\n) -> drop\nnot right at all"} {
+		"(\nexample.com/a or\nb.com/x\n) -> drop\nnot right at all",
+		"example.com/a,\nb.com/x\n -> drop", "if app(\"x\") {  # web\n  example.com/a\n  !b.com/y\n  b.com/x -> drop\n}", "if app(\"x\") {  # web\n  example.com/a\n}\nnot right at all"} {
 		for i, r := range []Result{Policy([]string{s}, Options{}), Interception([]string{s}, Options{})} {
 			for _, l := range strings.Split(r.Text, "\n")[1:] {
 				if l != "" && l[0] != '#' {
@@ -692,12 +693,13 @@ func TestHissAlready(t *testing.T) {
 	if r := Interception([]string{"example.com/a -> drop", "b.com/x"}, Options{}); !strings.HasSuffix(r.Text, "\n# not converted: b.com/x\n") {
 		t.Error(r.Text)
 	}
-	for _, s := range []string{"example.com/ads # a -> b and c", "drop:example.com/ads", "replace:example.com/a;text:'x -> y';to:'a and b'", "https://example.com/a b", "!bank.example/x\t# mine and yours\nb.example", "example.com/\t# a -> b", "(a|b).example\nc.example/x"} {
+	for _, s := range []string{"example.com/ads # a -> b and c", "drop:example.com/ads", "replace:example.com/a;text:'x -> y';to:'a and b'", "https://example.com/a b", "!bank.example/x\t# mine and yours\nb.example", "example.com/\t# a -> b", "(a|b).example\nc.example/x",
+		"**\na.example/x,\n!bank.example", "**\na.example/x,\nc.example/y,\nb.example", "**\nhttps://a.example/x(\nb.example\n!bank.example"} {
 		if r := Interception([]string{s}, Options{}); strings.Contains(r.Text, "not converted") {
 			t.Errorf("%s: %q", s, r.Text)
 		}
 	}
-	for _, s := range []string{"app:/Applications/Research and Development.app", "app:/opt/a->b/x", "if:a.example;then:route:(\nb.example,\nc.example\n)\nd.example/x"} {
+	for _, s := range []string{"app:/Applications/Research and Development.app", "app:/opt/a->b/x", "app:Foo,\nb.example", "app:/opt/x (\nb.example", "app:/x/Research and\nb.example", "if:a.example;then:route:(\nb.example,\nc.example\n)\nd.example/x"} {
 		if r := Policy([]string{s}, Options{}); strings.Contains(r.Text, "not converted") {
 			t.Errorf("%s: %q %v", s, r.Text, r.Notes)
 		}
