@@ -60,6 +60,8 @@ type rule struct {
 	// comes before those for all.
 	app                string
 	plain, routes, own bool
+	gone               bool // it is not needed
+	extra              bool // a line that another rule needs
 }
 
 // is makes the rule a line.
@@ -91,6 +93,8 @@ type converter struct {
 	told map[string]bool
 	// who are the apps that the plain rules are for; "": all.
 	who string
+	// before are sites that come before what an if: blocks.
+	before []match.Pattern
 }
 
 func (c *converter) note(line int, format string, a ...any) {
@@ -158,6 +162,9 @@ func (c *converter) write() (string, []spot) {
 		}
 	}
 	for i, r := range c.rules {
+		if r.gone {
+			continue
+		}
 		n := 2
 		switch {
 		case r.defines:
@@ -275,6 +282,13 @@ func (c *converter) best(list []*rule) *rule {
 // only leaves the one that counts.
 func (c *converter) only(list []*rule) {
 	best := c.best(list)
+	list = slices.DeleteFunc(list, func(x *rule) bool {
+		if x == best || !x.extra {
+			return false
+		}
+		x.key, x.gone = "", true
+		return true
+	})
 	if best.rank == first && !best.dns && slices.ContainsFunc(list, func(x *rule) bool { return x.dns }) {
 		do := " -> drop(dns: true)"
 		if s, ok := strings.CutSuffix(best.do, ")"); ok {

@@ -563,11 +563,12 @@ func TestListOfHeaders(t *testing.T) {
 
 // * is what version 1 makes of it in a MITM tab: what the policy takes.
 func TestNamed(t *testing.T) {
-	rules := "a.example\nb.example -> drop\napp('curl') and c.example -> drop\napp('curl') and d.example\ne.example -> redirect(x.example)\n!no.a.example\n!(app('curl') and app.a.example)\n!app('wget')\nif connected(f.example) {\n  g.example\n}\n!(app('x') or h.a.example)"
+	rules := "a.example\nb.example -> drop\napp('curl') and c.example -> drop\napp('curl') and d.example\ne.example -> redirect(x.example)\n!no.a.example\n!(app('curl') and app.a.example)\n!app('wget')\nif connected(f.example) {\n  g.example\n}\n!(app('x') or h.a.example)\n~cdn and not bank.cdn.example and (.i.example or .j.example)"
 	mitm := must(t, "*\nm.example/x -> drop", Interception)
 	mitm.Also = []*Set{must(t, rules, Connections)}
 	for name, want := range map[string]bool{"a.example": true, "www.a.example": true, "b.example": false, "c.example": false, "d.example": true, "e.example": true, "x.example": false,
-		"no.a.example": false, "app.a.example": false, "h.a.example": false, "f.example": false, "g.example": true, "m.example": true} {
+		"no.a.example": false, "app.a.example": false, "h.a.example": false, "f.example": false, "g.example": true, "m.example": true,
+		"cdn.i.example": true, "x.i.example": false, "cdn.example": false, "bank.cdn.example": false} {
 		if got := len(mitm.Decide(&Case{Names: []string{name}, Path: "/"}).All) > 0; got != want {
 			t.Errorf("%s: %v", name, got)
 		}

@@ -82,9 +82,9 @@ var golden = []struct {
 	{in: "route[ttl=-1;set=toggle]:sw.example", want: "var switched_1 = false\non lookup(sw.example) -> set($switched_1, not $switched_1)\nsw.example and $switched_1"},
 	{in: "drop[ttl=-1]:sw.example\ndrop[ttl=-1;set=off]:off.example", want: "sw.example -> drop\n# not converted: drop[ttl=-1;set=off]:off.example", lost: 1},
 	{in: "if:or:(a.example,not:b.example);then:route[ttl=5m]:b.example;else:drop:and:(~x,not:c.example)",
-		want: "if connected(a.example) or not connected(b.example) {\n  b.example -> route(for: 5m)\n} else {\n  ~x and not c.example -> drop\n}"},
+		want: "if connected(a.example) or not connected(b.example) {\n  b.example -> route(for: 5m)\n} else {\n  ~x and not c.example and not a.example -> drop\n}\na.example # the if above asks about it"},
 	{in: "if:a.example;then:route:b.example;finally:drop:d.example",
-		want: "if connected(a.example) {\n  b.example\n  d.example and not b.example -> drop\n} else {\n  d.example -> drop\n}"},
+		want: "if connected(a.example) {\n  b.example\n  d.example and not b.example -> drop\n} else {\n  d.example -> drop\n}\na.example # the if above asks about it"},
 	{in: "extension:pick;is:Work;on_fail:drop", want: "", lost: -1},
 	{in: "app:curl\napp:folder:/Applications/X\napp:children[depth=2]:name:foo\n!app:children:/usr/bin/bar\napp:device:my phone\napp:group:kids",
 		want: "app('curl')\napp(folder: '/Applications/X')\napp('foo', children: 2)\n!app('/usr/bin/bar', children: true)\ndevice('my phone')\ngroup('kids')"},
@@ -104,8 +104,10 @@ var golden = []struct {
 	{mitm: true, in: "fake:a.example/x;body:hi\nrewrite:a.example/x;to:/y\ndrop:a.example/x", want: "# never counted: fake:a.example/x;body:hi\n# never counted: rewrite:a.example/x;to:/y\na.example/x -> drop"},
 	{mitm: true, in: "rewrite:a.example/x;to:/y\nfake:a.example/x;body:hi", want: "# never counted: rewrite:a.example/x;to:/y\na.example/x -> fake('hi')"},
 	// A part that never fits takes nothing else with it.
-	{in: "if:a.example;then:drop:and:(=x.a.example,=y.a.example);else:drop:b.example", want: "if connected(a.example) {\n  # never counted: =x.a.example and =y.a.example -> drop\n} else {\n  b.example -> drop\n}"},
+	{in: "if:a.example;then:drop:and:(=x.a.example,=y.a.example);else:drop:b.example", want: "if connected(a.example) {\n  # never counted: =x.a.example and =y.a.example and not a.example -> drop\n} else {\n  b.example -> drop\n}\na.example # the if above asks about it"},
 	{in: "if:a.example;then:drop[ttl=-1]:b.example", want: "# not converted: if:a.example;then:drop[ttl=-1]:b.example", lost: 1},
+	{in: "if:a.example;then:drop:b.a.example\ndrop:a.example", want: "if connected(a.example) {\nb.a.example and not a.example -> drop\n}\na.example -> drop"},
+	{in: "app[tag=web]:/bin/a\napp[tag=web]:~ads\napp[tag=web]:%x", want: "const web = app('/bin/a')\napp('/bin/a')\n$web and ~ads\n# not converted: app[tag=web]:%x", lost: 1},
 	{in: "redirect:203.0.113.9;to:b.example", want: "203.0.113.9 -> redirect(b.example)"},
 	{in: "app:(name:curl):session[ttl=5m]:a.example\napp:(name:curl):drop[ttl=5m]:a.example\napp:(name:curl):drop:asn:13335", want: "app('curl') and a.example -> route(for: 5m)\n# not converted: app:(name:curl):drop[ttl=5m]:a.example\n# not converted: app:(name:curl):drop:asn:13335", lost: 2},
 	// Apps and sites: those sites from those apps.
@@ -218,7 +220,7 @@ func compile1(lines []string) version1 {
 	return v
 }
 
-func (v *version1) decide(app string, f ruleset.Flow) string {
+func (v *version1) decide(app string, open []string, f ruleset.Flow) string {
 	if slices.Contains(v.noApps, app) {
 		return "none"
 	}
@@ -234,6 +236,9 @@ func (v *version1) decide(app string, f ruleset.Flow) string {
 		list = append(list, v.rules)
 	}
 	f.Sessions = ruleset.NewSessions()
+	if open != nil {
+		f.Sessions.Opened(f.Device, open, netip.MustParseAddr("203.0.113.77"))
+	}
 	switch a := ruleset.Match(1, list, f); {
 	case a.What == ruleset.Drop:
 		return "drop"
@@ -282,7 +287,7 @@ func anyPolicy(r *rand.Rand) (lines []string) {
 	}
 	for range 1 + r.IntN(5) {
 		s := ""
-		switch r.IntN(9) {
+		switch r.IntN(10) {
 		case 0:
 			s = "!" + form()
 		case 1, 2:
@@ -293,6 +298,16 @@ func anyPolicy(r *rand.Rand) (lines []string) {
 			s = pick(r, "cidr:192.0.2.0/24", "!cidr:192.0.2.1/32", "drop:cidr:192.0.2.0/25", "cidr:192.0.2.1/32")
 		case 5:
 			s = pick(r, "session", "route", "drop") + "[ttl=10m]:" + form()
+		case 6:
+			s = "if:" + pick(r, "", "", "not:") + form() + ";then:" + pick(r, "route:", "drop:", "drop:", "route[ttl=5m]:") + form()
+			if r.IntN(2) == 0 {
+				s += ";" + pick(r, "else", "finally") + ":" + pick(r, "route:", "drop:") + form()
+			}
+			if r.IntN(3) == 0 {
+				s = "if:or:(" + form() + ",not:" + form() + ");then:drop:" + form()
+			}
+			lines = append(lines, s)
+			continue
 		default:
 			s = form()
 		}
@@ -356,19 +371,26 @@ func TestPolicyDecides(t *testing.T) {
 			f := ruleset.Flow{Device: "d"}
 			if r.IntN(5) > 0 {
 				f.Names = append(f.Names, anyName(r))
-				if r.IntN(3) == 0 && !not {
+				if r.IntN(3) == 0 && !not && !slices.ContainsFunc(lines, func(s string) bool { return strings.HasPrefix(s, "if:") }) {
 					f.Names = append(f.Names, anyName(r))
 				}
 			}
 			if len(f.Names) == 0 || r.IntN(2) == 0 {
 				f.Dst = netip.MustParseAddr(pick(r, "192.0.2.1", "192.0.2.200", "198.51.100.1"))
 			}
-			want := old.decide(app, f)
+			var open []string
+			if r.IntN(2) == 0 {
+				open = []string{anyName(r)}
+			}
+			want := old.decide(app, open, f)
 			d := set.Decide(&hiss.Case{Names: f.Names, Addr: f.Dst, Ask: func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+				if fact == "connected" {
+					return hiss.Yes(open != nil && in["to"].Site(open[0])), true
+				}
 				return hiss.Yes(in["name"].Value().Text == app), true
 			}})
 			if says := says(d); says != want {
-				t.Fatalf("%s %v %v: %s, version 1 says %s\n%s\n---\n%s", app, f.Names, f.Dst, says, want, strings.Join(lines, "\n"), got.Text)
+				t.Fatalf("%s %v %v %v: %s, version 1 says %s\n%s\n---\n%s", app, open, f.Names, f.Dst, says, want, strings.Join(lines, "\n"), got.Text)
 			}
 			compared++
 			if want != "none" {
@@ -467,7 +489,7 @@ func TestInterceptionDecides(t *testing.T) {
 		if len(errs) > 0 {
 			t.Fatalf("%q: %v\n%s", lines, errs, got.Text)
 		}
-		if slices.Contains(sites, "**") || slices.Contains(sites, "*.*") {
+		if slices.ContainsFunc(sites, everyRe.MatchString) {
 			continue // the note tells of it
 		}
 		taken := Policy(policy, Options{})
@@ -547,6 +569,9 @@ func TestInterceptionDecides(t *testing.T) {
 		t.Error("too few hits:", hits, only)
 	}
 }
+
+// everyRe finds ** and the like as a site of their own.
+var everyRe = regexp.MustCompile(`(^|[:(,|])[*.]+($|[;:(),|])`)
 
 func finds(t *testing.T, x *content.Rule, text string) bool {
 	re, err := content.Regexp(x.Pattern, x.Regex)

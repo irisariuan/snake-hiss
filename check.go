@@ -165,8 +165,9 @@ type Set struct {
 	once  sync.Once
 	sites index
 	named []*Rule
-	outs  []*Rule // those with !
-	out   index
+	// namedBy are the rules that named is from, and outs those with !.
+	namedBy, outs []*Rule
+	out           index
 }
 
 type scope struct {
@@ -865,6 +866,12 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 		}
 		return n, nil
 	case Site, Target:
+		if n.Op == OpRegex {
+			var err error
+			if n, err = c.expand(n, c.consts, 0); err != nil {
+				return nil, err
+			}
+		}
 		if n.Op != OpSite && !(q.Kind == Target && n.Op == OpAddr) {
 			return nil, bad()
 		}

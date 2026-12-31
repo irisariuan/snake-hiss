@@ -165,7 +165,7 @@ func (c *converter) inside(r *rule, l sitelist.Line) error {
 		if l.Pattern.Negate {
 			s = leave(s)
 		} else if l.Named {
-			c.once(r.line, "* is every site that the policy takes, as before; if its rules have ** for every website, write ** here too")
+			c.once(r.line, "* is every site that the policy takes, as before; if its rules have ** or *.* for every website, write ** here too")
 		}
 		r.new = []string{s}
 		return nil

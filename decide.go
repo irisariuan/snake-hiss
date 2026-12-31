@@ -241,11 +241,13 @@ func (s *Set) names(site string) bool {
 func (s *Set) name(site string) bool {
 	s.once.Do(func() {
 		var list []*Rule
+		var of *Rule
 		var walk func(n *Node)
 		walk = func(n *Node) {
 			switch {
 			case n.Op == OpSite && n.m.named == nil && strings.Trim(n.m.site.Value, "*.") != "":
 				list = append(list, &Rule{Target: &Node{Op: OpSite, m: &matcher{site: n.m.site}}})
+				s.namedBy = append(s.namedBy, of)
 			case n.Op == OpAnd || n.Op == OpOr:
 				for _, k := range n.Kids {
 					walk(k)
@@ -256,6 +258,7 @@ func (s *Set) name(site string) bool {
 			if r.Out {
 				s.outs = append(s.outs, r)
 			} else if s.place.Names == nil || slices.ContainsFunc(r.Do, func(d *Do) bool { return slices.Contains(s.place.Names, d.Name) }) {
+				of = r
 				walk(r.Target)
 			}
 		}
@@ -264,7 +267,7 @@ func (s *Set) name(site string) bool {
 		s.out = newIndex(s.outs)
 	})
 	for _, i := range s.sites.near([]string{site}) {
-		if s.named[i].Target.m.has(site) {
+		if ok, _ := may(s.namedBy[i].Target, site); ok && s.named[i].Target.m.has(site) {
 			return !slices.ContainsFunc(s.out.near([]string{site}), func(i int32) bool {
 				ok, _ := may(s.outs[i].Target, site)
 				return ok

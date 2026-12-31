@@ -21,7 +21,11 @@ func Policy(lines []string, o Options) Result {
 	c := &converter{Options: o, place: hiss.Connections, tags: map[string]*tag{}, told: map[string]bool{}}
 	c.findTags(lines)
 	kinds := map[string]int{}
-	for _, l := range match.Group(lines) {
+	groups := match.Group(lines)
+	for _, l := range groups {
+		c.findFirst(strings.TrimSpace(l.Text))
+	}
+	for _, l := range groups {
 		r := &rule{line: l.First + 1, old: strings.TrimSpace(l.Text)}
 		c.rules = append(c.rules, r)
 		if err := c.policy(r, kinds); err != nil {
@@ -402,6 +406,66 @@ func (c *converter) extension(r *rule, p match.Pattern) {
 	}
 }
 
+// findFirst keeps the sites that come before what an if: blocks: those that an
+// if: asks about, and those of session: rules.
+func (c *converter) findFirst(s string) {
+	if match.IsRoute(s) {
+		if rt, err := match.ParseRoute(s); err == nil && rt.If != nil {
+			for _, x := range rt.If.Positive() {
+				c.before = append(c.before, *x.Atom)
+			}
+		}
+	} else if p, err := match.Parse(s); err == nil && p.Session {
+		c.before = append(c.before, p.Plain())
+	}
+}
+
+// under is a name that all sites of a pattern are or are below; "": any.
+func under(p match.Pattern) string {
+	switch p.Kind {
+	case match.Suffix, match.Exact, match.Subdomains:
+		return p.Value
+	case match.Glob:
+		_, s, _ := strings.Cut(p.Value[strings.LastIndexAny(p.Value, "*?")+1:], ".")
+		return s
+	}
+	return ""
+}
+
+// apart: no site fits both.
+func apart(a, b match.Pattern) bool {
+	x, y := under(a), under(b)
+	return x != "" && y != "" && !strings.HasSuffix("."+x, "."+y) && !strings.HasSuffix("."+y, "."+x)
+}
+
+// but leaves the sites out of a drop in an if: that come before it.
+func (c *converter) but(target string, x *match.Expr) (string, error) {
+	var list []string
+	for _, p := range c.before {
+		if !nameless(x) && !slices.ContainsFunc(x.Positive(), func(a *match.Expr) bool { return !apart(*a.Atom, p) }) {
+			continue
+		}
+		s, err := c.target(p)
+		if err != nil {
+			return "", err
+		}
+		if !slices.Contains(list, s) {
+			list = append(list, s)
+		}
+	}
+	if len(list) == 0 {
+		return target, nil
+	}
+	not := strings.Join(list, " or ")
+	if strings.Contains(not, " ") {
+		not = "(" + not + ")"
+	}
+	if strings.Contains(target, " or ") {
+		target = "(" + target + ")"
+	}
+	return target + " and not " + not, nil
+}
+
 // route converts if: and route: rules.
 func (c *converter) route(r *rule, kinds map[string]int) error {
 	rt, err := match.ParseRoute(r.old)
@@ -431,6 +495,11 @@ func (c *converter) route(r *rule, kinds map[string]int) error {
 		if err != nil {
 			return nil, err
 		}
+		if but != nil && but.Kind == a.Kind {
+			if same, err := names(but.Expr); err != nil || same == target {
+				return nil, err // the branch before it has all of it
+			}
+		}
 		if but != nil && but.Kind != a.Kind {
 			not, err := expr(but.Expr, true, site)
 			if err != nil {
@@ -440,6 +509,12 @@ func (c *converter) route(r *rule, kinds map[string]int) error {
 				target = "(" + target + ")"
 			}
 			target += " and not " + not
+		}
+		if a.Kind == match.ActDrop {
+			c.once(r.line, "a site that an if: asks about came before what an if: blocks, also as an alias of a blocked site: now the block counts for such an alias")
+			if target, err = c.but(target, a.Expr); err != nil {
+				return nil, err
+			}
 		}
 		if a.Opts.Permanent() {
 			return nil, errors.New("what holds for ever (ttl=-1) once an if: began it has no form in version 2")
@@ -484,6 +559,19 @@ func (c *converter) route(r *rule, kinds map[string]int) error {
 		r.new = append(r.new, other...)
 	}
 	r.new = append(r.new, "}")
+	// What it asks about is taken too.
+	if len(rt.If.Positive()) > 0 {
+		c.once(r.line, "an if: also takes the sites that it asks about: they have a line of their own now, and so a lone * in the MITM tab opens them too")
+	}
+	for _, x := range rt.If.Positive() {
+		s, err := site(*x.Atom)
+		if err != nil {
+			return err
+		}
+		e := &rule{line: r.line, old: r.old, plain: true, extra: true, comment: "# the if above asks about it"}
+		e.is(s, "", fourth)
+		c.rules = append(c.rules, e)
+	}
 	return nil
 }
 
@@ -614,7 +702,7 @@ func appOptions(s string) (o appOpts, rest string, err error) {
 
 var appWords = []string{"folder:", "exact:", "where:", "name:", "id:", "pid:", "path:", "device:", "group:", "children:", "children["}
 
-var driveRe = regexp.MustCompile(`^(?:[A-Za-z]:[\\/]|[\\/~]|%)`)
+var driveRe = regexp.MustCompile(`^(?:[A-Za-z]:[\\/]|/|\\\\)`)
 
 // isApp: what is behind the options is an app, not a site.
 func isApp(rest string, o appOpts) bool {
