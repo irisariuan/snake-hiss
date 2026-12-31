@@ -802,6 +802,9 @@ func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg,
 		}
 		seen[q.Name] = true
 		n := a.Value
+		if q.Kind == Word && n.Op == OpFact && len(n.Args) == 0 && slices.Contains(q.Words, n.Text) { // in: response_body
+			n = &Node{Op: OpWord, Text: n.Text, tok: n.tok}
+		}
 		var err error
 		if q.Kind != Var && n.m == nil {
 			if n, err = c.expandValue(n, c.consts, 0); err != nil {
@@ -860,6 +863,21 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 	}
 	if n.Fills && c.late && (q.Kind == Text || q.Kind == Any) {
 		return &Node{Op: OpText, Text: n.Text, Fills: true, late: true, tok: n.tok, m: &matcher{value: Value{Kind: Text}}}, nil
+	}
+	if n.Op == OpList && c.late && q.Kind == Any && slices.ContainsFunc(n.Kids, func(k *Node) bool { return k.Fills }) {
+		// The place asks for the Text of each of its Kids.
+		out := &Node{Op: OpList, Fills: true, late: true, tok: n.tok, m: &matcher{value: Value{Kind: Text}}}
+		for _, k := range n.Kids {
+			if k.Op != OpText {
+				return nil, errAt(k.tok, "a list has values of one kind")
+			}
+			k, err := c.fits(k, q)
+			if err != nil {
+				return nil, err
+			}
+			out.Kids, out.m.value.List = append(out.Kids, k), append(out.m.value.List, k.m.value)
+		}
+		return out, nil
 	}
 	v, err := c.value(n, q.Words)
 	if err != nil {

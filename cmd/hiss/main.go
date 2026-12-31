@@ -10,10 +10,12 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	hiss "github.com/irisariuan/snake-hiss"
+	"github.com/irisariuan/snake-hiss/convert"
 	"github.com/irisariuan/snake-hiss/lsp"
 )
 
@@ -21,6 +23,10 @@ const usage = `hiss check FILE...            tells what is wrong; exit code 1 if
 hiss format [-w] FILE...      prints the usual form; -w writes it to the file
 hiss try FILE SITE [KEY=VALUE...]
                               what the rules do with a site, and why
+hiss convert [-mitm] [-session 10m] FILE
+                              writes rules of version 1 in Hiss, and tells what
+                              changed; exit code 1 if a rule has no form there.
+                              -session is how long a session lasts in the settings
 hiss lsp                      language server on standard input and output
 
 FILE is - for standard input. NAME.mitm.hiss has rules of the MITM tab, any
@@ -42,6 +48,9 @@ func main() {
 	}
 }
 
+// notes is where convert tells what changed.
+var notes io.Writer = os.Stderr
+
 var errWrong = errors.New("mistakes were found")
 
 func run(args []string, in io.Reader, out io.Writer) error {
@@ -52,6 +61,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	set := flag.NewFlagSet("hiss "+args[0], flag.ContinueOnError)
 	mitm := set.Bool("mitm", false, "the rules are for the MITM tab")
 	write := set.Bool("w", false, "write the file")
+	session := set.Duration("session", 0, "how long a session lasts")
 	if err := set.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -106,6 +116,27 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			}
 		}
 		if wrong {
+			return errWrong
+		}
+		return nil
+	case "convert":
+		if len(files) != 1 {
+			return errors.New("convert takes one file, or - for standard input")
+		}
+		src, err := load(files[0])
+		if err != nil {
+			return err
+		}
+		do := convert.Policy
+		if place(files[0]) == hiss.Interception {
+			do = convert.Interception
+		}
+		r := do(strings.Split(strings.TrimSuffix(src, "\n"), "\n"), convert.Options{Session: *session})
+		fmt.Fprint(out, r.Text)
+		for _, n := range r.Notes {
+			fmt.Fprintf(notes, "%s:%d: %s\n", files[0], n.Line, n.Text)
+		}
+		if slices.ContainsFunc(r.Notes, func(n convert.Note) bool { return n.Lost }) {
 			return errWrong
 		}
 		return nil

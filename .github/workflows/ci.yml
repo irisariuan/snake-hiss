@@ -27,3 +27,4 @@ jobs:
           go test -run xxx -fuzz FuzzCompile -fuzztime 20s -fuzzminimizetime 1x -parallel 2 . &
           go test -run xxx -fuzz FuzzTools -fuzztime 20s -fuzzminimizetime 1x -parallel 2 .
           wait $!
+          go test -run xxx -fuzz FuzzConvert -fuzztime 15s -fuzzminimizetime 1x ./convert

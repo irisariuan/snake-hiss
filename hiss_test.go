@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -543,4 +544,23 @@ func TestInsideAGroup(t *testing.T) {
 	if c := Complete("(", 1, Interception, Known{}); len(c.Items) == 0 {
 		t.Error("nothing in ( )")
 	}
+}
+
+func TestListOfHeaders(t *testing.T) {
+	s := must(t, `const v = "1"`+"\n"+`a.example -> fake("x", header: ["X-A: $host", 'X-B: $host', "X-C: $v"])`, Interception)
+	head := s.Rules[0].Do[0].Args[1].Value
+	var got []string
+	for _, k := range head.Kids {
+		text, _ := s.Text(k, &Case{}, func(string) (string, bool) { return "a.example", true })
+		got = append(got, text)
+	}
+	if want := []string{"X-A: a.example", "X-B: $host", "X-C: 1"}; !slices.Equal(got, want) {
+		t.Error(got)
+	}
+	for _, bad := range []string{`fake("x", header: ["$host", 1])`, `fake("x", header: ["$host", ["a"]])`, `fake("x", header: ["$nothing"])`} {
+		if _, errs := Compile("a.example -> "+bad, Interception); len(errs) == 0 {
+			t.Error(bad, "is taken")
+		}
+	}
+	must(t, `a.example -> replace("a", "b", in: response_headers)`, Interception)
 }

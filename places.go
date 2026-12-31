@@ -14,6 +14,7 @@ var appParams = []Param{
 var connectionFacts = []Fact{
 	{Name: "app", Doc: "the app that connects", Kind: Bool, Params: appParams},
 	{Name: "device", Doc: "the device that connects", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
+	{Name: "group", Doc: "the group of devices, on a router, that the device is in", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
 	{Name: "network", Doc: "the Wi-Fi or other network the device is on", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
 	{Name: "port", Doc: "the port of the connection", Kind: Number, Max: 65535},
 	{Name: "protocol", Doc: "how it connects", Kind: Word, Words: []string{"tcp", "udp", "quic"}},
@@ -78,7 +79,7 @@ var Interception = &Place{
 	Actions: []Action{
 		{Name: "drop", Doc: "blocks it", Rank: 1},
 		{Name: "fake", Doc: "answers in place of the site", Rank: 2, Params: []Param{{Name: "body", Doc: "what is answered", Kind: Text}, {Name: "status", Doc: "the status, as 404", Kind: Number, Named: true}, {Name: "type", Doc: "the content type, as text/html", Kind: Text, Named: true},
-			{Name: "header", Doc: "a header of the answer, as \"Server: x\"", Kind: Text, Named: true}, {Name: "delay", Doc: "how long it waits first", Kind: Long, Named: true}, {Name: "encoding", Doc: "how the body is written here", Kind: Word, Words: []string{"text", "base64"}, Named: true}}},
+			{Name: "header", Doc: "a header of the answer, as \"Server: x\", or a list of them", Kind: Any, Named: true}, {Name: "delay", Doc: "how long it waits first", Kind: Long, Named: true}, {Name: "encoding", Doc: "how the body is written here", Kind: Word, Words: []string{"text", "base64"}, Named: true}}},
 		{Name: "rewrite", Doc: "asks for another address instead", Rank: 3, Params: []Param{{Name: "to", Doc: "the address or path to ask for", Kind: Any, Must: true}}},
 		{Name: "inspect", Doc: "opens the site for the MITM rules", All: true},
 		{Name: "record", Doc: "keeps the request and the answer in Activity", All: true},
@@ -88,11 +89,11 @@ var Interception = &Place{
 		{Name: "set_header", Doc: "gives a header this value", All: true, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Text, Must: true}, where(Word, []string{"request", "response"}, "in")}},
 		{Name: "add_header", Doc: "adds a header beside those there are", All: true, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Text, Must: true}, where(Word, []string{"request", "response"}, "in")}},
 		{Name: "remove_header", Doc: "takes a header out", All: true, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, where(Word, []string{"request", "response"}, "in")}},
-		{Name: "set_field", Doc: "changes a field of JSON or Protobuf", All: true, Params: []Param{{Name: "field", Doc: "the path of the field, as user.name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Any, Must: true}, where(Word, []string{"request", "response"}, "in")}},
-		{Name: "append_field", Doc: "adds to a list in JSON or Protobuf", All: true, Params: []Param{{Name: "field", Doc: "the path of the field, as user.name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Any, Must: true}, where(Word, []string{"request", "response"}, "in")}},
-		{Name: "remove_field", Doc: "takes a field of JSON or Protobuf out", All: true, Params: []Param{{Name: "field", Doc: "the path of the field, as user.name", Kind: Text, Must: true}, where(Word, []string{"request", "response"}, "in")}},
-		{Name: "slow", Doc: "delays or slows it", All: true, Params: []Param{{Name: "delay", Doc: "how long it waits first", Kind: Long, Named: true}, {Name: "speed", Doc: "how fast at most, as 50KB a second", Kind: Speed, Named: true}}},
-		{Name: "run", Doc: "lets an extension change it", All: true, Params: []Param{{Name: "extension", Doc: "the name of the extension", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}},
+		{Name: "set_field", Doc: "changes a field of JSON or Protobuf", All: true, Params: []Param{{Name: "field", Doc: "the path of the field, as user.name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Any, Must: true}, where(Word, []string{"request", "response", "messages", "messages_sent", "messages_received"}, "in"), {Name: "json", Doc: "the value is JSON, as in '[1, 2]'", Kind: Bool, Named: true}}},
+		{Name: "append_field", Doc: "adds to a list in JSON or Protobuf", All: true, Params: []Param{{Name: "field", Doc: "the path of the field, as user.name", Kind: Text, Must: true}, {Name: "value", Doc: "the new value", Kind: Any, Must: true}, where(Word, []string{"request", "response", "messages", "messages_sent", "messages_received"}, "in"), {Name: "json", Doc: "the value is JSON, as in '[1, 2]'", Kind: Bool, Named: true}}},
+		{Name: "remove_field", Doc: "takes a field of JSON or Protobuf out", All: true, Params: []Param{{Name: "field", Doc: "the path of the field, as user.name", Kind: Text, Must: true}, where(Word, []string{"request", "response", "messages", "messages_sent", "messages_received"}, "in")}},
+		{Name: "slow", Doc: "delays or slows it", All: true, Params: []Param{{Name: "delay", Doc: "how long it waits first", Kind: Long, Named: true}, {Name: "speed", Doc: "how fast at most, as 50KB a second", Kind: Speed, Named: true}, where(Word, []string{"request", "response"}, "in")}},
+		{Name: "run", Doc: "lets an extension change it", All: true, Params: []Param{{Name: "extension", Doc: "the name of the extension", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}, where(Word, []string{"request", "response"}, "in")}},
 		set,
 	},
 }

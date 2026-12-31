@@ -120,6 +120,25 @@ ads.example, track.example and port == 443, on lookup(cdn.example)
 | `drop[status=4xx]:example.com` | `example.com and status in 400..499 -> drop` |
 | `extension:example.com;run:clean` | `example.com -> run("clean")` |
 
+### Converting
+
+`hiss convert` (package `convert`) writes rules of version 1 in Hiss. A test
+compares what both decide for random lists. It tells of each rule that changed,
+and one that has no form in Hiss stays as a comment. What is not the same:
+
+| In version 1 | In Hiss |
+|---|---|
+| `extension:pick;is:work`: the answer `block` also blocks | a second line says so: `extension("pick") == "block" -> drop` |
+| a rule for a session that does not say how long: the settings do | counts while it fits, or `-session 10m` writes the time |
+| of several `if:`, `route:` and `drop[ttl=...]:` rules for one lookup the last counts | `drop` comes before `route` |
+| `ttl=-1`: from the first lookup on for ever | always counts; with `set=toggle` a `var` that a lookup switches |
+| `set=off`, `ttl=-1` with `share=` | no form |
+| `app[tag=web]:...` | `const web = app(...)`, and `$web and example.com` |
+| `finally:` | in both parts of the `if`, but for sites that the part before has |
+| `*` behind a command of the MITM tab: the sites that other lines open | `const opened = ...`, as `*` is all that the policy names |
+| a lone `*` in a policy's rules: names without a dot | `/^[^.]*$/` |
+| `part=message` of an extension | no form |
+
 ## Sites
 
 All forms of version 1 stay as they are, groups too. In a text, as in
