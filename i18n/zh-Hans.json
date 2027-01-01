@@ -74,6 +74,7 @@
  "a router cannot read who else it is for, or for how long": "路由器无法读取这条规则还适用于谁，或持续多久",
  "a router does not block a site that a connected(...) of this policy asks for: leave it out, as in and not {0}": "本策略的 connected(...) 用到了这个网站，路由器不会拦截它：请排除它，例如 and not {0}",
  "a router does not see which app connects: put this rule in a Snake App": "路由器看不到是哪个应用在连接：请把这条规则放到 Snake App 中",
+ "a router cannot ask the functions of an extension in a policy's rules yet: put this rule in a Snake App, or in the MITM tab": "路由器还不能在策略的规则中询问扩展的函数：请把这条规则放到 Snake App 或 MITM 标签页中",
  "a router has no variables (var) yet": "路由器还没有变量（var）",
  "a router looks at redirects of names first: put this one for an address below them": "路由器先处理名称的重定向：请把这条针对地址的规则放到它们下面",
  "a router sees connections to a site only if this policy takes it: add a line {0}": "只有本策略接管某个网站时，路由器才能看到到它的连接：请添加一行 {0}",

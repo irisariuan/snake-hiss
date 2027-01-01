@@ -577,6 +577,8 @@ func canAsk(n *hiss.Node) error {
 		}
 	case hiss.OpRef:
 		why = "a router has no variables (var) yet"
+	case hiss.OpCall:
+		why = "a router cannot ask the functions of an extension in a policy's rules yet: put this rule in a Snake App, or in the MITM tab"
 	case hiss.OpFact:
 		switch n.Text {
 		case "connected", "extension":
