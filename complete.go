@@ -122,7 +122,7 @@ func (c *completer) all() {
 		c.compared()
 	case w.do && w.depth == 0 && (is("->") || is(",")):
 		c.actions()
-	case w.depth > 0 && c.call() != nil && (is("(") || is(",") || c.arg != "" || p.kind == tWord && strings.HasSuffix(p.text, ":")):
+	case w.depth > 0 && c.call() != nil && (is("(") || is(",") || is("|") || c.arg != "" || p.kind == tWord && strings.HasSuffix(p.text, ":")):
 		c.arguments(c.call(), p)
 	case !w.begun || is("(") || is("|") || is(",") || is("and") || is("or") || is("not") || is("if") || is("!") || is("="):
 		c.conditions(!w.begun)
@@ -299,7 +299,7 @@ func (c *completer) arguments(list []Param, prev token) {
 	open := c.w.calls[len(c.w.calls)-1]
 	used := c.src[open.pos:c.w.prev.end]
 	n := 0 // how many stand there without a name
-	if c.w.prev.text == "," {
+	if c.w.prev.text == "," || c.w.prev.text == "|" {
 		n = strings.Count(used, ",")
 	}
 	at := 0
@@ -397,7 +397,7 @@ func At(src string, at int, place *Place) *Info {
 	switch s.Kind {
 	case SpanFact:
 		f := find(place.Facts, word, func(f Fact) string { return f.Name })
-		info.Text, info.Doc = f.Name+list(f.Params)+": "+typeOf(f.Kind, f.Words), f.Doc
+		info.Text, info.Doc = f.Name+list(f.Params)+": "+Param{Kind: f.Kind, Words: f.Words, Must: true}.Type(), f.Doc
 	case SpanAction:
 		a := find(place.Actions, word, func(a Action) string { return a.Name })
 		info.Text, info.Doc = a.Name+list(a.Params), a.Doc
@@ -412,7 +412,7 @@ func At(src string, at int, place *Place) *Info {
 		if q == nil {
 			return nil
 		}
-		info.Text, info.Doc = q.Name+": "+typeOf(q.Kind, q.Words), q.Doc
+		info.Text, info.Doc = q.Name+": "+q.Type(), q.Doc
 	case SpanName, SpanFunction:
 		name := strings.Trim(word, "${}")
 		for _, d := range definitions(src) {
@@ -454,26 +454,11 @@ func argument(src string, at int, name string, place *Place) *Param {
 	return find(c.call(), name, func(q Param) string { return q.Name })
 }
 
-func typeOf(k Kind, words []string) string {
-	if len(words) > 0 {
-		return strings.Join(words, " | ")
-	}
-	return string(k)
-}
-
 func list(ps []Param) string {
 	if len(ps) == 0 {
 		return ""
 	}
 	return "(" + join(ps, func(q Param) string {
-		s := q.Name
-		if q.Named {
-			s += ": "
-			s += typeOf(q.Kind, q.Words)
-		}
-		if !q.Must {
-			s += "?"
-		}
-		return s
+		return q.Name + ": " + q.Type()
 	}) + ")"
 }

@@ -212,8 +212,10 @@ func (w *words) kind(toks []token, i int, text string) string {
 		return SpanValue
 	case w.inName():
 		return SpanSite
-	case w.header() && samples[text] != nil && w.prev.kind == tWord || w.header() && samples[text] != nil && text != toks[i].text:
+	case w.header() && samples[strings.TrimSuffix(text, "?")] != nil && (w.prev.kind == tWord || text != toks[i].text), w.header() && strings.HasPrefix(text, "...") && w.prev.text == "|":
 		return SpanType
+	case text == "none" && w.depth > 0:
+		return SpanValue
 	case text == "true" || text == "false":
 		return SpanValue
 	case reserved[text]:

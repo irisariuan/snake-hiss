@@ -72,7 +72,7 @@ type stmt struct {
 
 type param struct {
 	name string
-	typ  string
+	typ  Type
 	def  *Node
 	tok  token
 }
@@ -347,7 +347,7 @@ func (p *parser) trigger() (part, error) {
 	}
 	q.on = &trigger{name: t.text, tok: t}
 	if p.is("(") && p.cur().glued {
-		if q.on.of, err = p.group(p.next(), ""); err != nil {
+		if q.on.of, err = p.starts(p.next()); err != nil {
 			return q, err
 		}
 	}
@@ -360,6 +360,24 @@ func (p *parser) trigger() (part, error) {
 		return q, errAt(p.cur(), "behind what starts the rule goes and with a condition, or -> with what to do")
 	}
 	return q, nil
+}
+
+// starts reads what stands in the parentheses of a trigger.
+func (p *parser) starts(t token) (*Node, error) {
+	if p.names(false) && !timeRe.MatchString(p.cur().text) {
+		return p.group(t, "")
+	}
+	n, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	if n, err = p.some(n); err != nil {
+		return nil, err
+	}
+	if !p.eat(")") {
+		return nil, errAt(p.cur(), "a ) is missing")
+	}
+	return n, nil
 }
 
 func (p *parser) ifs(errs *[]error) (*stmt, error) {
@@ -411,9 +429,16 @@ func (p *parser) define(what string) (*stmt, error) {
 			if ok && typ == "" {
 				typ = p.next().text
 			}
-			q := param{name: name, typ: typ, tok: t}
-			if samples[typ] == nil {
+			if samples[strings.TrimSuffix(typ, "?")] == nil {
 				return nil, errAt(t, "say what %s is, as in %s: site (%s)", name, name, typeNames)
+			}
+			if p.eat("|") {
+				typ += "|" + p.next().text
+			}
+			q := param{name: name, tok: t}
+			var err error
+			if q.typ, err = ParseType(typ); err != nil {
+				return nil, errAt(t, "%v", err)
 			}
 			if p.eat("=") {
 				v, err := p.value()
@@ -421,6 +446,8 @@ func (p *parser) define(what string) (*stmt, error) {
 					return nil, err
 				}
 				q.def = v
+			} else if q.typ.Left {
+				return nil, errAt(t, "say what %s is when it is left out, as in %s: %s = none", name, name, q.typ)
 			}
 			st.params = append(st.params, q)
 			if !p.eat(",") && !p.is(")") {
@@ -485,6 +512,9 @@ func (p *parser) args() (out []Arg, err error) {
 			}
 		}
 		if a.Value, err = p.expr(); err != nil {
+			return nil, err
+		}
+		if a.Value, err = p.some(a.Value); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
