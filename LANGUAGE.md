@@ -861,6 +861,31 @@ version 2.1.
   [VERSION-2.1.md](VERSION-2.1.md). A text with `@rules 2` stays as it is, and what it does not
   have yet is refused there with a hint.
 
+### From version 2 to version 2.1
+
+`hiss upgrade` (function `Upgrade`) writes rules of version 2 in version 2.1, so that they do
+the same. It is never done without being asked, and it tells each line that it changed. Only
+the lines whose order counted are written in another way:
+
+| Version 2 | Version 2.1 |
+| --- | --- |
+| `~ads -> redirect(a.example)`, and below it `~shop -> redirect(b.example)`: the first one counted | the second line gets `and not (~ads)` |
+| `a.example -> redirect(x.example)`, and below it `www.a.example -> redirect(y.example)`: the second one never counted | the second line is a comment |
+| `a.example -> replace("a", "b")`, and below it `a.example -> replace("b", "c")`: done from top to bottom | both stand in a `sequence { }` |
+| two lines give a variable different values: the last one counted | both stand in a `sequence { }` |
+| `weekday == fri and time in 22:00..07:00` | `weekday == fri and (time >= 22:00 or time <= 07:00)` |
+| the policy and its MITM tab | one text, with `@place mitm { }` for the second |
+
+What it cannot write that way it names, and such a text is not to be used before somebody
+looked at it: a line that looked at what another line had just made of the text, or at the
+value that another line had just given a variable, and a line that stands behind more than
+eight others that counted first.
+
+Four things are not kept, as version 2 did them in a way that nobody would want: `a, b ->
+append("x")` added it twice where both fit, `replace` left a header alone when its name had
+the text too, a request that was blocked was recorded only if `record` stood above `drop`, and
+`rewrite` changed a request that `fake` then answered.
+
 ## Where the rules go
 
 The same line can mean two things: `a.example` is routed in a policy and opened in the

@@ -38,6 +38,17 @@ func init() {
 		}
 	}
 	hiss.Interception.Changes = clashes
+	hiss.Interception.Orders = orders
+	hiss.Interception.When = func(s *hiss.Set, r *hiss.Rule) (step int, ok bool) {
+		x, err := make1(s, r, "")
+		if err != nil || len(x.texts) > 0 {
+			return 0, false
+		}
+		if x.late {
+			step = 1 // behind all that only the request tells
+		}
+		return step, true
+	}
 }
 
 // inside are the facts that only the contents tell, while they pass by. late

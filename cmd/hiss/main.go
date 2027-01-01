@@ -29,6 +29,10 @@ hiss convert [-mitm] [-session 10m] FILE
                               writes rules of version 1 in Hiss, and tells what
                               changed; exit code 1 if a rule has no form there.
                               -session is how long a session lasts in the settings
+hiss upgrade FILE [MITM FILE] writes rules of version 2 in version 2.1, so that they
+                              mean the same, and tells what changed; exit code 1
+                              if something has no form there. A policy and its MITM
+                              tab become one text
 hiss lsp                      language server on standard input and output
 
 FILE is - for standard input. NAME.mitm.hiss has rules of the MITM tab, any
@@ -145,6 +149,30 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			fmt.Fprintf(notes, "%s:%d: %s\n", files[0], n.Line, n.Text)
 		}
 		if slices.ContainsFunc(r.Notes, func(n convert.Note) bool { return n.Lost }) {
+			return errWrong
+		}
+		return nil
+	case "upgrade":
+		if len(files) != 1 && len(files) != 2 {
+			return errors.New("upgrade takes the file of a policy, that of its MITM tab, or both")
+		}
+		var text [2]string
+		for i, name := range files {
+			src, err := load(name)
+			if err != nil {
+				return err
+			}
+			if i == 0 && len(files) == 1 && place(name, src) == hiss.Interception {
+				i = 1
+			}
+			text[i] = src
+		}
+		u := hiss.Upgrade(text[0], text[1])
+		fmt.Fprint(out, u.Text)
+		for _, n := range u.Notes {
+			fmt.Fprintf(notes, "%s\n  %s\n", n.Rule, n.Text)
+		}
+		if slices.ContainsFunc(u.Notes, func(n hiss.UpgradeNote) bool { return n.Lost }) {
 			return errWrong
 		}
 		return nil

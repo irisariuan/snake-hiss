@@ -19,7 +19,7 @@ var where = []string{"..", "../convert", "../interception", "../ruleset"}
 
 // code are texts with several words that nobody reads as a sentence: rules, parts of
 // them and patterns.
-var code = regexp.MustCompile(`^(\W*$|# |@rules|const opened|\^|\*\* and |" and )|^[^a-z]*(->|and (not )?\$?"?$)|^\)|^(method|status) (==|in \[|in %d)|^on lookup($|\()|^[a-z_]+: (true|drop|pretend|refuse|response_body|base64|\[)$|^X-Test|^, |^ = | is \$$|^} else|^: see|^rule %q|^%s: %w$|^site, address|^text, site|^@(function|trigger) |= a\.example$|^ = false|^ from extension |^use over_limit`)
+var code = regexp.MustCompile(`^(\W*$|# |@rules|const opened|\^|\*\* and |" and )|^[^a-z]*(->|and (not )?\$?"?$)|^\)|^(method|status) (==|in \[|in %d)|^on lookup($|\()|^[a-z_]+: (true|drop|pretend|refuse|response_body|base64|\[)$|^X-Test|^, |^ = | is \$$|^} else|^: see|^rule %q|^%s: %w$|^site, address|^text, site|^@(function|trigger) |= a\.example$|^ = false|^ from extension |^use over_limit|^\s*@place \w+ {\n$|^ and not \($|^\(time >= $|^ or time <= $|^sequence {\n$`)
 
 var verb = regexp.MustCompile(`"?%[-+#0-9.]*[a-zA-Z]"?`)
 

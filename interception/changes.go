@@ -538,6 +538,94 @@ func clashes(s *hiss.Set, outside bool) (out []hiss.Clash) {
 	return out
 }
 
+// orders is Place.Orders.
+func orders(s *hiss.Set) (out []hiss.Order) {
+	var list []*change
+	by := map[[2]string][]*change{}
+	given := map[string][]*hiss.Rule{} // the lines that set a variable
+	var rules []*rule
+	for _, r := range s.Rules {
+		x, err := make1(s, r, "")
+		if err != nil || r.Out {
+			continue
+		}
+		rules = append(rules, x)
+		for _, d := range r.Do {
+			if d.Name == "set" {
+				given[d.Arg("var").Text] = append(given[d.Arg("var").Text], r)
+			}
+		}
+		for _, c := range changesOf(x, true) {
+			c.stage = stage(c.w)
+			k := [2]string{c.w.Direction, c.w.Where}
+			by[k] = append(by[k], c)
+			list = append(list, c)
+		}
+	}
+	met := 0
+	meet := func(a, b *hiss.Rule) bool {
+		met++
+		return a == b || met > maxMet || hiss.Meet(a, b)
+	}
+	for _, b := range list {
+		for _, a := range by[[2]string{b.w.Direction, b.w.Where}] {
+			if b.looks || a.order(b) <= 0 || a.looks && a.rule == b.rule {
+				continue
+			}
+			same := !a.looks && !counts(a, b)
+			if same && hiss.DoKey(a.part.do) != hiss.DoKey(b.part.do) {
+				continue
+			}
+			if meet(a.rule, b.rule) {
+				out = append(out, hiss.Order{One: b.rule, Other: a.rule, First: b.part.do, Then: a.part.do, Sees: a.looks, Same: same})
+			}
+		}
+	}
+	// In version 2 these see what a line before them has just set.
+	for _, x := range rules {
+		for _, d := range x.Do {
+			for _, n := range []*hiss.Node{finder(d), d.Arg("to")} {
+				if n == nil || n == d.Arg("to") && d.Name != "set" {
+					continue
+				}
+				for _, name := range namesIn(n) {
+					for _, r := range given[name] {
+						if (d.Name != "set" || d.Arg("var").Text != name || r != x.Rule || r.Does("set") != d) && meet(r, x.Rule) {
+							out = append(out, hiss.Order{One: r, Other: x.Rule, Sees: true, Var: name})
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// namesIn are the variables that a value is made of.
+func namesIn(n *hiss.Node) []string {
+	if n.Op == hiss.OpNot {
+		n = n.Kids[0]
+	}
+	return n.Within()
+}
+
+// counts: of two changes of the same place it makes a difference which one is made first,
+// or whether both are made.
+func counts(a, b *change) bool {
+	x, y := a.w, b.w
+	switch {
+	case a.stage != b.stage:
+		return false
+	case x.Action == content.Header && y.Action == content.Header:
+		return x.Header.Of(y.Header.Name) && !(hiss.DoKey(a.part.do) == hiss.DoKey(b.part.do) && a.part.do.Name != "add_header")
+	case x.Into != nil && y.Into != nil:
+		return false // one of them counts
+	case x.Field != nil && y.Field != nil:
+		return !x.Field.Apart(*y.Field)
+	}
+	return true
+}
+
 // back finds the lines of a sequence that change what an earlier one has let go already.
 func back(rules []*rule) (out []hiss.Clash) {
 	type line struct {
