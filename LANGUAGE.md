@@ -208,7 +208,7 @@ rule when it is saved, and never leaves a part of one out.
 | `port`, `app(...)`, `network(...)` | no: the router does not see it |
 | `protocol` | in the MITM tab, where it is always `tcp` |
 | `device(...)`, `group(...)` | no: choose the devices in the policy |
-| `time`, `weekday`, `on time(...)` | not yet |
+| `time`, `weekday`, `night_of`, `on time(...)` | not yet |
 | `var`, `set` | in the MITM tab; not yet in a policy's rules |
 | `*` alone in a policy's rules | no |
 | everything else in the MITM tab, but not `connected(...)` | yes |
@@ -468,6 +468,12 @@ shop.example and response_header("Content-Type") matches "text/html*"
 
 - `in` takes a list, a range or both: `[400..499, 503]`. A range of times can go
   past midnight; any other goes from the lower to the higher.
+- `night_of == fri` is the night that begins on Friday: from noon on Friday to noon on
+  Saturday. So `night_of == fri and time in 22:00..07:00` holds on Saturday at 01:00, and not
+  on Friday at 01:00. `weekday` is the day on the calendar. In version 2.1 it is refused
+  together with a range of times that goes past midnight, as nobody can see which day is
+  meant, and `night_of` is refused with a time that noon is in. Version 2 has no `night_of`,
+  and there `weekday == fri and time in 22:00..07:00` means Friday before 07:00 and from 22:00.
 - `matches` takes a text with `*` or a `/regular expression/`, `contains` a text.
   `<` and `>` go with numbers and times. Anything else is refused.
 - `param("id")` alone asks whether it is there. When it is not, only `!=` holds.

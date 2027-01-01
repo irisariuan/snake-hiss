@@ -194,7 +194,7 @@ func (c *completer) operators(all bool) {
 
 func (c *completer) actions() {
 	on := c.triggers()
-	for _, a := range c.place.actions(versionRe.FindString(headRe.FindString(c.src)) == "2") {
+	for _, a := range c.place.actions(c.old()) {
 		if !slices.ContainsFunc(on, func(t Trigger) bool {
 			return t.Actions != nil && !slices.Contains(t.Actions, a.Name) || a.On != nil && !slices.Contains(a.On, t.Name)
 		}) {
@@ -278,11 +278,14 @@ func (c *completer) conditions(begin bool) {
 			c.add("name", u.Name, u.d.as(u.Name))
 		}
 	}
-	for _, f := range c.place.Facts {
+	for _, f := range c.place.facts(c.old()) {
 		c.add("keyword", f.Name, f.Doc)
 	}
 	c.sites()
 }
+
+// old: the text is in version 2.
+func (c *completer) old() bool { return versionRe.FindString(headRe.FindString(c.src)) == "2" }
 
 func (c *completer) sites() {
 	for _, s := range c.known.Sites {

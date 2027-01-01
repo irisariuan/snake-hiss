@@ -265,6 +265,7 @@ In both places:
 | `protocol` | how it connects: `tcp`, `udp` or `quic` | `a.example and protocol == udp -> drop` |
 | `time` | the time of day | `a.example and time in 22:00..07:00 -> drop` |
 | `weekday` | the day: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` | `a.example and weekday in [sat, sun] -> drop` |
+| `night_of` | the day on which the night began, as `mon`, `tue`, `wed`, `thu`, `fri`, `sat` or `sun`: the night of `fri` goes from noon on Friday to noon on Saturday | `a.example and night_of == fri and time in 22:00..07:00 -> drop` |
 | `connected` | whether the device has a connection `to` that site now | `connected(a.example) and b.example -> drop` |
 
 In policy rules only:

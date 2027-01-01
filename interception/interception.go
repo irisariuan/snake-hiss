@@ -421,7 +421,7 @@ func watches(_ *hiss.Call, t ruleset.Told) bool { return t.Watches }
 func (c *conn) ask(q *content.Request, host string) *hiss.Case {
 	x := &hiss.Case{Names: []string{c.Site}, Addr: c.Addr, Ask: func(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bool) {
 		switch fact {
-		case "connected", "time", "weekday":
+		case "connected", "time", "weekday", "night_of":
 			if c.Sessions == nil {
 				return v, false
 			}

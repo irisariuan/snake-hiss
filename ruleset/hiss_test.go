@@ -552,6 +552,40 @@ func TestRoutesByLookup(t *testing.T) {
 	}
 }
 
+// The night of Friday goes from Friday noon to Saturday noon.
+func TestNightOf(t *testing.T) {
+	at := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC) // a Friday
+	now := at
+	s := NewSessions()
+	s.Now = func() time.Time { return now }
+	d := inHiss(t, "@rules 2.1\na.example and night_of == fri and time in 22:00..07:00 -> drop\nb.example and night_of == fri -> drop\non time(01:00) and night_of == fri -> turn_on('A')\non time(23:00) and night_of == fri -> turn_on('B')")
+	dropped := func(site string) bool {
+		return strings.Contains(Match(1, []*Rules{d}, Flow{Names: []string{site}, Dst: netip.MustParseAddr("192.0.2.1"), Sessions: s}).short(), "drop")
+	}
+	for i := range 48 * 4 {
+		now = at.Add(time.Duration(i) * 15 * time.Minute)
+		night := i >= 12*4 && i < 36*4
+		if got := dropped("b.example"); got != night {
+			t.Errorf("%v: %v", now, got)
+		}
+		if got, want := dropped("a.example"), i >= 22*4 && i <= 31*4; got != want {
+			t.Errorf("%v: %v", now, got)
+		}
+	}
+	var on []string
+	for h := range 48 {
+		from := at.Add(time.Duration(h)*time.Hour - time.Second)
+		for _, x := range d.Due(from, from.Add(time.Hour)) {
+			for _, turn := range d.Clock(s, 1, x, nil) {
+				on = append(on, turn.Policy+" "+x.At.Format("Mon 15:04"))
+			}
+		}
+	}
+	if got := strings.Join(on, ", "); got != "B Fri 23:00, A Sat 01:00" {
+		t.Error(got)
+	}
+}
+
 func TestClock(t *testing.T) {
 	d, errs := CompileHiss(`var night = false
 on time(22:00) -> set($night, true), turn_on("Work")

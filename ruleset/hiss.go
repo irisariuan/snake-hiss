@@ -319,7 +319,7 @@ func (a *asked) fact(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bo
 			}
 		}
 		return v, true
-	case "time", "weekday":
+	case "time", "weekday", "night_of":
 		return clock(a.now, fact)
 	}
 	if a.f.Facts == nil || a.f.Lookup && (fact == "port" || fact == "protocol") {
@@ -990,12 +990,26 @@ func (s *Sessions) Fact(device, fact string, in map[string]*hiss.Node) (v hiss.V
 	return clock(s.Now(), fact)
 }
 
+func day(d time.Weekday) hiss.Value {
+	return hiss.Value{Kind: hiss.Word, Text: strings.ToLower(d.String()[:3])}
+}
+
+// nightOf is the day on which the night began: one goes from noon to noon.
+func nightOf(d time.Weekday, minute int) hiss.Value {
+	if minute < 12*60 {
+		d = (d + 6) % 7
+	}
+	return day(d)
+}
+
 func clock(now time.Time, fact string) (v hiss.Value, ok bool) {
 	switch fact {
 	case "time":
 		return hiss.Value{Kind: hiss.Time, Num: float64(now.Hour()*60 + now.Minute())}, true
 	case "weekday":
-		return hiss.Value{Kind: hiss.Word, Text: strings.ToLower(now.Weekday().String()[:3])}, true
+		return day(now.Weekday()), true
+	case "night_of":
+		return nightOf(now.Weekday(), now.Hour()*60+now.Minute()), true
 	}
 	return v, false
 }
@@ -1153,6 +1167,8 @@ func (d *Rules) Clock(s *Sessions, policy int, at Moment, facts func(fact string
 			return hiss.Value{Kind: hiss.Time, Num: float64(at.Minute)}, true
 		case "weekday":
 			return clock(at.Day, fact)
+		case "night_of":
+			return nightOf(at.Day.Weekday(), at.Minute), true
 		}
 		return ask(fact, in)
 	}
