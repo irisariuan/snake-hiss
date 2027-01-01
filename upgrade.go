@@ -57,7 +57,7 @@ func Upgrade(policy, mitm string) Upgraded {
 		if strings.TrimSpace(src) == "" {
 			continue
 		}
-		u := &upgrade{src: src, place: place, plans: map[*stmt]*plan{}, at: map[*Rule]spotOf{}}
+		u := &upgrade{src: src, place: place, plans: map[*stmt]*plan{}, at: map[*Rule]spotOf{}, asked: map[*stmt]bool{}}
 		bodies[i] = u.write()
 		out.Notes = append(out.Notes, u.notes...)
 		broken = broken || u.broken
@@ -115,8 +115,11 @@ func lineAt(src string, pos int) string {
 
 // plan is how a line is written.
 type plan struct {
-	nots map[int][]string // of each part: what it does not count for
-	gone map[int]bool     // the parts of which what excludes others never counted
+	more  bool             // what excludes others is told by a function that does more than that
+	alias bool             // a site can have another name that the lines above see otherwise
+	twice bool             // of two of its actions it counts which one is done first
+	nots  map[int][]string // of each part: what it does not count for
+	gone  map[int]bool     // the parts of which what excludes others never counted
 }
 
 // spotOf is a rule in its text.
@@ -145,7 +148,6 @@ type stepped struct {
 }
 
 type seqLines struct {
-	in    block
 	has   []action
 	first *stmt // it is written where this line stood
 	text  []stepped
@@ -153,6 +155,9 @@ type seqLines struct {
 }
 
 type upgrade struct {
+	asked  map[*stmt]bool // it goes by the one name of a site that was asked for
+	toks   []token
+	edges  [][2]action // pairs of which the first one is done first
 	src    string
 	place  *Place
 	tops   []*stmt
@@ -228,6 +233,7 @@ func (u *upgrade) write() string {
 		w.part = part[r.Pos]
 		part[r.Pos]++
 		u.at[r] = w
+		u.asked[w.st] = u.asked[w.st] || r.asked && !u.place.Paths && r.Target.first(byName) != nil
 	}
 	u.broken = false
 	c := &comparing{Set: set, made: map[*Rule]*lying{}, left: maxUpgraded}
@@ -277,8 +283,7 @@ func (u *upgrade) first(c *comparing) {
 					continue
 				}
 				if c.left -= c.of(list[a]).weight() * c.of(list[b]).weight(); c.left < 0 {
-					u.note(u.at[r].st, true, "there are too many lines here to find out which ones counted because they stand first: look through them by hand")
-					u.broken = true // what else is wrong with them is nothing to read
+					u.tooMany(u.at[r].st)
 					return
 				}
 				seen[[2]int{a, b}] = true
@@ -288,29 +293,83 @@ func (u *upgrade) first(c *comparing) {
 		for i, r := range list {
 			slices.Sort(before[i])
 			w, left := u.at[r], &so{deep: true}
-			if left.add(r.Target) && len(before[i]) > 0 { // by what stands around it
-				u.plan(w.st).gone[w.part] = true
+			if len(before[i]) == 0 {
+				continue
+			}
+			more := slices.ContainsFunc(r.Do, func(d *Do) bool { return d.Name != r.does })
+			if left.add(r.Target) { // by what stands around it
+				u.plan(w.st).gone[w.part], u.plan(w.st).more = true, more
 				continue
 			}
 			var nots []string
+			alias, never := false, false
 			for _, j := range before[i] {
 				o := list[j]
 				at := u.at[o]
 				if p := u.plans[at.st]; p != nil && p.gone[at.part] || !c.touch(o, r) || w == at || c.smallerAlways(o, r) {
 					continue
 				}
+				alias = alias || !u.place.Paths && !plainly(o)
+				never = never || !u.place.Paths && o.Target.first(leavesOut) != nil
+				if c.left -= 4 * (size(r.Target) + size(o.Target)*(len(nots)+1)); c.left < 0 {
+					u.tooMany(w.st)
+					return
+				}
 				if left.add(&Node{Op: OpNot, Kids: []*Node{o.Target}, tok: o.Target.tok}) {
 					nots = nil
 					u.plan(w.st).gone[w.part] = true
+					alias = never // what a line leaves out it leaves out for each name of a site
 					break
 				}
-				nots = append(nots, u.condition(o))
+				if nots = append(nots, u.condition(o)); len(nots) > maxNots {
+					break
+				}
 			}
 			if len(nots) > 0 {
 				u.plan(w.st).nots[w.part] = nots
 			}
+			if p := u.plans[w.st]; p != nil && (len(nots) > 0 || p.gone[w.part]) {
+				p.more, p.alias = p.more || more, p.alias || alias
+			}
 		}
 	}
+}
+
+func (u *upgrade) tooMany(st *stmt) {
+	u.note(st, true, "there are too many lines here to find out which ones counted because they stand first: look through them by hand")
+	u.broken = true // what else is wrong with them is nothing to read
+}
+
+// byName: it goes by a name of the site.
+func byName(n *Node) bool { return n.Op == OpSite && (!n.m.every() || n.m.path != "") }
+
+// leavesOut: there is a "not" before the name of a site.
+func leavesOut(n *Node) bool { return n.Op == OpNot && n.first(byName) != nil }
+
+// plainly: "not" before what the rule is for fits just where the rule does not, also for a
+// site with several names. A line fits by one of them, and a redirect only by the first;
+// "not" looks at all of them, for each site by itself.
+func plainly(r *Rule) bool {
+	if r.Target.first(byName) == nil {
+		return true
+	}
+	ways := alternatives(r.Target)
+	return !r.asked && ways != nil && r.Target.first(leavesOut) == nil && !slices.ContainsFunc(ways, func(way []*Node) bool {
+		small := slices.IndexFunc(way, byName)
+		for i, n := range way {
+			if small >= 0 && byName(n) && relateSites(n, way[small]) == relIn {
+				small = i
+			}
+		}
+		// One that lies in all the others has them with it.
+		return slices.ContainsFunc(way, func(n *Node) bool {
+			if !byName(n) {
+				return false
+			}
+			r := relateSites(way[small], n)
+			return r != relIn && r != relSame
+		})
+	})
 }
 
 // condition is what the part of a line says, in the words of the person where they mean
@@ -318,7 +377,7 @@ func (u *upgrade) first(c *comparing) {
 func (u *upgrade) condition(r *Rule) string {
 	w := u.at[r]
 	if q := w.st.parts[w.part]; q.on == nil && u.tops[w.top] == w.st {
-		return strings.TrimSpace(u.src[q.tok.pos:q.end])
+		return u.bare(q.tok.pos, q.end)
 	}
 	return r.Target.String()
 }
@@ -378,6 +437,9 @@ func (u *upgrade) orders(c *comparing) {
 			u.note(b.st, true, fmt.Sprintf("in version 2 this line looked at what line %d had made of the text. In version 2.1 it looks at what came", line))
 			continue
 		}
+		if u.never(a.st, b.st) {
+			continue
+		}
 		one, other := action{a.st, a.st.which(x.First)}, action{b.st, b.st.which(x.Then)}
 		if x.First.Name == "set" && one != other && u.place.When != nil && !(u.step(c.Set, one, x.One) && u.step(c.Set, other, x.Other)) {
 			u.note(b.st, true, fmt.Sprintf("this line and line %d give $%s a value, and in version 2 the one counted that came last while the request and its answer passed by", 1+strings.Count(u.src[:x.One.Pos], "\n"), x.First.Args[0].Value.Text))
@@ -387,15 +449,20 @@ func (u *upgrade) orders(c *comparing) {
 			same = append(same, [2]action{one, other})
 			continue
 		}
-		u.join(one, other)
+		u.edges = append(u.edges, [2]action{one, other})
+	}
+	in := map[action]bool{}
+	for _, x := range u.edges {
+		in[x[0]], in[x[1]] = true, true
 	}
 	for n := -1; n != len(same); {
 		n = len(same)
 		same = slices.DeleteFunc(same, func(x [2]action) bool {
-			if u.seqOf[x[0]] == nil && u.seqOf[x[1]] == nil {
+			if !in[x[0]] && !in[x[1]] {
 				return false
 			}
-			u.join(x[0], x[1])
+			in[x[0]], in[x[1]] = true, true
+			u.edges = append(u.edges, x)
 			return true
 		})
 	}
@@ -446,7 +513,7 @@ func (u *upgrade) join(a, b action) {
 	of := func(a action) *seqLines {
 		s := u.seqOf[a]
 		if s == nil {
-			s = &seqLines{in: u.in[a.st], has: []action{a}}
+			s = &seqLines{has: []action{a}}
 			u.seqs = append(u.seqs, s)
 			u.seqOf[a] = s
 		}
@@ -465,41 +532,46 @@ func (u *upgrade) join(a, b action) {
 	y.into, x.has = x, append(x.has, y.has...)
 }
 
-// settle ends the joining: what is in one sequence stands in one block. Where it does not,
-// each if around it is taken whole.
+// settle makes the sequences. What is in one stands in one block: where it does not, the
+// ifs around it are taken whole, those inside of the block that has it all.
 func (u *upgrade) settle() {
-	for {
-		whole := map[*stmt]bool{}
+	whole := map[*stmt]bool{}
+	up := func(a action) action { // the outermost one counts
+		for st := a.st; st != nil; st = u.in[st].of {
+			if whole[st] {
+				a = action{st, -1}
+			}
+		}
+		return a
+	}
+	for n := -1; n != len(whole); {
+		n = len(whole)
+		u.seqs, u.seqOf = nil, nil
+		for _, x := range u.edges {
+			if x[0].st == x[1].st && x[0] != x[1] {
+				u.plan(x[0].st).twice = true
+			}
+			u.join(up(x[0]), up(x[1]))
+		}
 		for _, s := range u.seqs {
 			if s.into != nil {
 				continue
 			}
-			for _, a := range s.has {
-				if u.in[a.st] != s.in {
-					for _, a := range s.has {
-						whole[u.top(a.st)] = true
-					}
-					break
-				}
-			}
-		}
-		if len(whole) == 0 {
-			break
-		}
-		old := u.seqs
-		u.seqs, u.seqOf = nil, nil
-		for _, s := range old {
-			if s.into != nil {
-				continue
-			}
-			up := func(a action) action {
-				if top := u.top(a.st); whole[top] && top.what == "if" {
-					return action{top, -1}
-				}
-				return a
-			}
+			around := u.blocks(s.has[0].st) // those that have all of it, from the outermost one
 			for _, a := range s.has[1:] {
-				u.join(up(s.has[0]), up(a))
+				k := 0
+				for now := u.blocks(a.st); k < min(len(now), len(around)) && now[k] == around[k]; {
+					k++
+				}
+				around = around[:k]
+			}
+			in := around[len(around)-1]
+			for _, a := range s.has {
+				for st := a.st; u.in[st] != in; {
+					if st = u.in[st].of; u.in[st] == in {
+						whole[st] = true
+					}
+				}
 			}
 		}
 	}
@@ -517,12 +589,24 @@ func (u *upgrade) settle() {
 	}
 }
 
-// top is the line of the whole text in which another one stands.
-func (u *upgrade) top(st *stmt) *stmt {
-	for u.in[st].of != nil {
-		st = u.in[st].of
+// blocks are those in which a line stands, from the outermost one.
+func (u *upgrade) blocks(st *stmt) (out []block) {
+	for ; st != nil; st = u.in[st].of {
+		out = append(out, u.in[st])
 	}
-	return st
+	slices.Reverse(out)
+	return out
+}
+
+// never: the one stands in an if and the other one in its else, so only one of them fits.
+func (u *upgrade) never(a, b *stmt) bool {
+	x, y := u.blocks(a), u.blocks(b)
+	for i := range min(len(x), len(y)) {
+		if x[i] != y[i] {
+			return x[i].of == y[i].of
+		}
+	}
+	return false
 }
 
 // setsOther: the two lines do not give the variable the same.
@@ -578,6 +662,10 @@ func (u *upgrade) block(from, to int, list []*stmt) string {
 			if s.first == st {
 				x.first = append(x.first, s)
 			}
+		}
+		if x.text == "" && len(x.first) == 0 { // the line is gone, with its end
+			above := strings.TrimRight(u.src[from:x.from], " \t")
+			x.from = from + len(strings.TrimSuffix(above, "\n"))
 		}
 		all = append(all, x)
 	}
@@ -651,14 +739,15 @@ func (u *upgrade) line(st *stmt, to int) (text string, gone bool) {
 			apart = true
 		}
 	}
-	if len(in) == 0 && len(p.nots)+len(p.gone) == 0 || st.what != "rule" {
+	inside := len(in) == 0 && p.twice // of an if that stands in a sequence
+	if len(in) == 0 && !inside && len(p.nots)+len(p.gone) == 0 || st.what != "rule" {
 		return u.src[st.pos:st.end], false
 	}
 	function := slices.ContainsFunc(st.do, func(d *Do) bool {
 		return !slices.ContainsFunc(u.place.Actions, func(a Action) bool { return a.Name == d.Name })
 	})
 	split := len(in) > 0 && (twice || apart || slices.ContainsFunc(in, func(s *seqLines) bool { return s != in[0] }))
-	if function && len(st.do) > 1 && (split || len(p.nots)+len(p.gone) > 0) {
+	if function && (len(st.do) > 1 && (split || inside) || (len(st.do) > 1 || p.more) && len(p.nots)+len(p.gone) > 0) {
 		u.note(st, true, "the order counts in this line, and it uses a function: write its actions one by one in a sequence { }")
 		return u.src[st.pos:st.end], false
 	}
@@ -668,7 +757,23 @@ func (u *upgrade) line(st *stmt, to int) (text string, gone bool) {
 			return u.src[st.pos:st.end], false
 		}
 	}
-	lines := u.rule(st, p, split, function)
+	if !split && !inside && len(p.nots)+len(p.gone) == 0 {
+		whole(in[0], step, u.src[st.pos:st.end])
+		return "", true
+	}
+	was := 0
+	if split {
+		was = len(in[0].text)
+	}
+	lines := u.rule(st, p, split, inside, function)
+	said := u.comments(st.pos, st.end) // they stand above it now
+	if len(lines) > 0 {
+		lines = append(said, lines...)
+	} else {
+		a, b := u.around(st, 0, len(u.src))
+		said = slices.Concat(u.comments(a, st.pos), said, u.comments(st.end, b))
+		in[0].text[was].text = strings.Join(append(said, in[0].text[was].text), "\n")
+	}
 	if len(in) > 0 && !split {
 		whole(in[0], step, strings.Join(lines, "\n"))
 		return "", true
@@ -680,6 +785,47 @@ func (u *upgrade) line(st *stmt, to int) (text string, gone bool) {
 	return text, text == ""
 }
 
+// gaps calls f with each comment in a part of the text.
+func (u *upgrade) gaps(from, to int, f func(from, to int)) {
+	if u.toks == nil {
+		u.toks, _ = lex(u.src)
+	}
+	i, _ := slices.BinarySearchFunc(u.toks, from, func(t token, at int) int { return t.pos - at })
+	for at := from; at < to; i++ {
+		end := to
+		if i < len(u.toks) {
+			end = min(to, u.toks[i].pos)
+		}
+		for at < end {
+			k := strings.IndexByte(u.src[at:end], '#')
+			if k < 0 {
+				break
+			}
+			line, _, _ := strings.Cut(u.src[at+k:end], "\n")
+			f(at+k, at+k+len(line))
+			at += k + len(line)
+		}
+		if at = end; i < len(u.toks) {
+			at = max(at, u.toks[i].end)
+		}
+	}
+}
+
+func (u *upgrade) comments(from, to int) (out []string) {
+	u.gaps(from, to, func(a, b int) { out = append(out, strings.TrimSpace(u.src[a:b])) })
+	return out
+}
+
+// bare is a part of the text without its comments.
+func (u *upgrade) bare(from, to int) string {
+	var b strings.Builder
+	u.gaps(from, to, func(x, y int) {
+		b.WriteString(u.src[from:x])
+		from = y
+	})
+	return strings.TrimSpace(b.String() + u.src[from:to])
+}
+
 // excludes: only one line can say it.
 func (u *upgrade) excludes(d *Do) bool {
 	i := slices.IndexFunc(u.place.Actions, func(a Action) bool { return a.Name == d.Name })
@@ -687,15 +833,16 @@ func (u *upgrade) excludes(d *Do) bool {
 }
 
 // rule is a line, written in several where that is needed. split: what is in a sequence is
-// given to that one. function: what it does is told by a function.
-func (u *upgrade) rule(st *stmt, p *plan, split, function bool) (out []string) {
+// given to that one. inside: each action gets a
+// line of its own. function: what it does is told by a function.
+func (u *upgrade) rule(st *stmt, p *plan, split, inside, function bool) (out []string) {
 	head := func(nots bool) string {
 		var parts []string
 		for i, q := range st.parts {
 			if nots && p.gone[i] {
 				continue
 			}
-			s := strings.TrimSpace(u.src[q.tok.pos:q.end])
+			s := u.bare(q.tok.pos, q.end)
 			if nots && len(p.nots[i]) > 0 {
 				if q.on == nil && q.cond.Op == OpOr {
 					s = "(" + s + ")"
@@ -710,7 +857,7 @@ func (u *upgrade) rule(st *stmt, p *plan, split, function bool) (out []string) {
 	}
 	var main, rest []string
 	for i, d := range st.do {
-		text := u.src[d.tok.pos:d.end]
+		text := u.bare(d.tok.pos, d.end)
 		if s := u.seqOf[action{st, i}]; split && s != nil {
 			s.text = append(s.text, stepped{u.steps[action{st, i}], head(false) + " -> " + text})
 		} else if len(p.nots)+len(p.gone) > 0 && (u.excludes(d) || function) {
@@ -719,21 +866,35 @@ func (u *upgrade) rule(st *stmt, p *plan, split, function bool) (out []string) {
 			rest = append(rest, text)
 		}
 	}
+	// A redirect goes only by the name that was asked for, and so did all of its line.
+	isRedirect := func(d *Do) bool { return d.Name == "redirect" }
+	if moved := len(main)+len(rest) < len(st.do); slices.ContainsFunc(st.do, isRedirect) && len(st.do) > 1 && (moved || len(main) > 0) && u.asked[st] {
+		u.note(st, true, "a redirect goes by the name that was asked for, and so did what stands beside it. That stands in a line of its own now, which also goes by the names that this one is an alias of")
+	}
+	if p.alias {
+		u.note(st, true, "a line above counted first for a part of this. That is written down now, but where a site is an alias of another one, the line above can count in one version and not in the other")
+	}
 	switch never := len(p.gone) == len(st.parts); {
 	case never:
 		u.note(st, false, "a line above is for all of this too and stands first, so this one never counted: it is a comment now")
-		text := u.src[st.pos:st.end]
+		text := u.bare(st.pos, st.end)
 		if len(st.do) > 0 {
 			text = head(false) + " -> " + strings.Join(main, ", ")
 		}
 		out = append(out, "# never counted: "+strings.ReplaceAll(text, "\n", "\n#   "))
 	case len(p.nots)+len(p.gone) > 0:
-		u.note(st, false, "a line above counted first for a part of this: that is written down now")
+		if !p.alias {
+			u.note(st, false, "a line above counted first for a part of this: that is written down now")
+		}
 		if out = append(out, head(true)); len(main) > 0 {
 			out[0] += " -> " + strings.Join(main, ", ")
 		}
 	}
-	if len(rest) > 0 {
+	if inside {
+		for _, s := range rest {
+			out = append(out, head(false)+" -> "+s)
+		}
+	} else if len(rest) > 0 {
 		out = append(out, head(false)+" -> "+strings.Join(rest, ", "))
 	}
 	return out
