@@ -1,5 +1,7 @@
 # Hiss, version 2 of the rule language (proposal)
 
+What each part is called is in the [glossary](GLOSSARY.md).
+
 The language of today stays as version 1. Every example here is read by
 `doc_test.go`, so it is a rule that works.
 

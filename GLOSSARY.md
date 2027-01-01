@@ -1,0 +1,312 @@
+# The words of Hiss
+
+One name for each idea, what it means, and an example. Texts in the apps, messages
+and documents use these names. How the language works as a whole is in
+[LANGUAGE.md](LANGUAGE.md). The words of version 1 are in
+[RULES.md of snake-core](https://github.com/irisariuan/snake-core/blob/main/RULES.md),
+those of the product in the
+[glossary of snake-app](https://github.com/irisariuan/snake-app/blob/main/GLOSSARY.md).
+
+`doc_test.go` reads every example with the real checker, and tells when a trigger, a
+fact, an action or a type is missing here.
+
+1. [The parts of a rule](#the-parts-of-a-rule)
+2. [Collections](#collections)
+3. [Distributive rules](#distributive-rules)
+4. [Names that you give](#names-that-you-give)
+5. [Types](#types)
+6. [How a rule is decided](#how-a-rule-is-decided)
+7. [All triggers, facts and actions](#all-triggers-facts-and-actions)
+8. [Easy to mix up](#easy-to-mix-up)
+9. [What it was called in version 1](#what-it-was-called-in-version-1)
+
+## The parts of a rule
+
+```
+      collection
+   ───────┬───────
+   (a.com | b.com)   and   port == 443   ->   drop ( reply: pretend )   # no ads
+    ──┬──                  ─┬──    ─┬─        ─┬──   ──────┬───────     ───┬────
+    member                 fact   value      action     argument        comment
+   ───────┬───────         ─────┬─────
+       trigger              condition
+```
+
+<!-- check: connections -->
+
+| Name | What it is | Example |
+|---|---|---|
+| **Rule** | One instruction: a trigger, and what to do. It may go over several lines. | `ads.example -> drop` |
+| **Trigger** | What starts a rule. A site alone is short for `on connect(SITE)`, and in the MITM tab for `on request(SITE)`. | `on connect(a.example) -> drop` |
+| **Condition** | What also has to be so, behind `and`. | `a.example and port == 443` |
+| **Fact** | Something that Snake knows and a condition can ask for. | `a.example and network("Home")` |
+| **Comparison** | A fact and a value with `==`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `contains` or `matches` between them. | `a.example and port in [80, 443]` |
+| **Action** | What is done, behind `->`. | `a.example -> route` |
+| **Default action** | What a rule without `->` does: `route` in a policy, `inspect` in the MITM tab. | `a.example` |
+| **Argument** | What an action, a fact or a function is given in its parentheses. | `a.example -> redirect(b.example)` |
+| **Named argument** | An argument with its name and a `:` in front. | `a.example -> drop(reply: pretend)` |
+| **Exclusion** | A rule with `!` in front. It leaves a site out, whatever the other rules say. | `!bank.example` |
+| **Block** | The rules between `{` and `}` behind an `if` or an `else`. | `if network("Home") {`<br>`nas.example`<br>`}` |
+| **Comment** | Text for people, from `#` to the end of the line. | `a.example # my own site` |
+| **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2` |
+
+Where a rule stands:
+
+| Name | What it is |
+|---|---|
+| **Policy rule** | A rule among a policy's rules. It decides where a connection goes. |
+| **MITM rule** | A rule in a policy's MITM tab. It decides which sites are opened, and what happens to what is inside. |
+| **Rule list** | Policy rules under one name that several policies can use. |
+
+## Collections
+
+A **collection** is several things written as one. What it holds are its
+**members**.
+
+<!-- check: connections -->
+
+| Name | What it holds | Between the members | Example |
+|---|---|---|---|
+| **Group** | sites, or parts of a name | `\|` | `(a.example\|b.example)` |
+| **Choice** | sites or conditions, one of which has to fit | `or` | `(a.example or port == 443) -> drop` |
+| **List** | values of one type | `,` in `[ ]` | `a.example and port in [80, 443]` |
+| **Range** | all numbers or times from one to another | `..` | `a.example and time in 22:00..07:00` |
+| **Named collection** | any of these, under a name of your own | | `const shops = (a.example\|b.example)`<br>`$shops -> drop` |
+| **Star** | `*`: every site of this policy. `**`: every website. | | `** -> drop` |
+
+Of sites alone, a group and a choice mean the same: `(a.example|b.example)` and
+`(a.example or b.example)`. Only a group can have a path or more of a name behind it.
+
+A comma in `( )` makes no collection of sites: `(a.example, b.example)` is refused.
+Commas stand between whole triggers, between actions, and between values in `[ ]`.
+
+## Distributive rules
+
+A rule is **distributive** when what is written once counts for each member by
+itself. Both sides of each line decide the same:
+
+<!-- same: connections -->
+
+| What is shared out | Written once | The same, one by one |
+|---|---|---|
+| a condition, over a group | `(a.example\|b.example) and port == 443 -> drop` | `a.example and port == 443 -> drop`<br>`b.example and port == 443 -> drop` |
+| a condition, over a named collection | `const shops = (a.example\|b.example)`<br>`$shops and port == 443 -> drop` | `a.example and port == 443 -> drop`<br>`b.example and port == 443 -> drop` |
+| the rest of a name, over a group | `(www\|api).a.example -> drop` | `www.a.example -> drop`<br>`api.a.example -> drop` |
+| a fact, over a list | `a.example and port in [80, 443] -> drop` | `a.example and port == 80 -> drop`<br>`a.example and port == 443 -> drop` |
+| an action, over several triggers | `a.example, b.example -> drop` | `a.example -> drop`<br>`b.example -> drop` |
+| the condition of an `if`, over its block | `if port == 443 {`<br>`a.example -> drop`<br>`b.example`<br>`}` | `a.example and port == 443 -> drop`<br>`b.example and port == 443` |
+| `!`, over a group | `**`<br>`!(a.example\|b.example)` | `**`<br>`!a.example`<br>`!b.example` |
+| `not`, over a choice: each has to be untrue | `** and not (a.example or b.example) -> drop` | `** and not a.example and not b.example -> drop` |
+
+And in the MITM tab:
+
+<!-- same: interception -->
+
+| What is shared out | Written once | The same, one by one |
+|---|---|---|
+| a path, over a group | `(a.example\|b.example)/news -> drop` | `a.example/news -> drop`<br>`b.example/news -> drop` |
+
+**Not distributive:** a condition counts only for its own trigger. A comma ends the
+trigger, so here the port counts for `b.example` only:
+
+<!-- same: connections -->
+
+| | Written once | The same, one by one |
+|---|---|---|
+| a condition behind a comma | `a.example, b.example and port == 443 -> drop` | `a.example -> drop`<br>`b.example and port == 443 -> drop` |
+
+## Names that you give
+
+<!-- check: connections -->
+
+| Name | What it is | Example |
+|---|---|---|
+| **Constant** | A name for something used more than once. It never changes. | `const web = [80, 443]`<br>`a.example and port in $web` |
+| **Variable** | A value that Snake remembers for each device, and that `set` changes. | `var guests = false`<br>`door.example -> set($guests, true)`<br>`$guests and bank.example -> drop` |
+| **Function** | A name with parameters. It works out a site, a condition or what to do, and does nothing by itself. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
+| **Parameter** | What a function is to be given: a name and its type. What it then gets is the argument. | `fn quiet(time: duration = 10m) = -> drop(for: $time)`<br>`a.example -> quiet(1h)` |
+| **Use of a name** | `$` and the name: what it stands for goes there. | `const shop = a.example`<br>`$shop -> drop` |
+
+## Types
+
+Every value has one type, and it is never turned into another one by itself. In a
+`fn`, a type is written as in the last column; those without one cannot be a parameter.
+
+| Type | What it is | Examples | In a `fn` |
+|---|---|---|---|
+| **yes or no** | | `true`, `false` | `boolean` |
+| **number** | | `443` | `number` |
+| **text** | `'...'` as it stands, `"..."` with `$name` and `\n` in it | `'C:\x'`, `"Hello $who"` | `text` |
+| **time of day** | on the clock of the device | `22:30` | `time` |
+| **length of time** | `ms`, `s`, `m`, `h`, `d`, or `forever` | `10m` | `duration` |
+| **speed** | `KB`, `MB`, `Kbit` or `Mbit` a second | `50KB` | `speed` |
+| **word** | one of a few that the language knows | `tcp`, `sat`, `GET` | |
+| **site** | a name or a pattern for names | `a.example`, `~ads` | `site` |
+| **site or address** | also an address, a network or a network number | `10.0.0.0/8`, `AS13335` | `address` |
+| **condition** | something that is so or not | `port == 443` | `condition` |
+| **variable** | for `set` only | `$guests` | |
+| **value** | any of these, as the place allows | | |
+
+The forms of a site:
+
+<!-- check: connections -->
+
+| Name | It fits | Example |
+|---|---|---|
+| **Plain name** | the name and everything below it | `a.example` |
+| **Exact name** | only this name | `=a.example` |
+| **Subdomains** | only what is below it | `.a.example` |
+| **Wildcard** | `*` any text up to the next dot, `**` any text | `cdn*.a.example` |
+| **Keyword** | every name that has this text in it | `~ads` |
+| **Regular expression** | every name that it matches | `/^cdn\d+\./` |
+
+With a **path** behind it, as in `a.example/news`, a site is known in the MITM tab only.
+
+## How a rule is decided
+
+| Name | What it means |
+|---|---|
+| **Fits** | A rule fits when its trigger happened and its conditions are so. |
+| **Not known yet** | Snake cannot tell a fact at this moment, such as the network. It counts neither as yes nor as no. |
+| **Fails safe** | While something is not known, a rule that blocks does block, and an exclusion leaves nothing out. |
+| **Strength** | Which action counts when several rules fit: `!`, then `drop`, `redirect`, `route`. The order of the lines does not matter. Of several with the same action the first counts. |
+| **Kept decision** | What `for:` makes Snake remember for a site, its address and a device. |
+| **Alias** | Another name that a site's name leads to when it is looked up. |
+| **Open a site** | Take HTTPS apart, so that MITM rules can see what is inside. |
+| **Passive** | A rule only answers to what you, your traffic or the clock do. It never begins anything by itself. |
+
+## All triggers, facts and actions
+
+### Triggers
+
+<!-- check: connections -->
+
+| Name | It starts when | Example |
+|---|---|---|
+| `connect` | an app connects | `on connect(a.example) -> drop` |
+| `lookup` | an app looks the name up | `on lookup(a.example) -> route(for: 10m)` |
+| `join` | the device comes onto a network | `var home = false`<br>`on join("Home") -> set($home, true)` |
+| `leave` | the device leaves a network | `var home = true`<br>`on leave("Home") -> set($home, false)` |
+| `time` | the clock comes to a time of day | `on time(22:00) -> turn_on("Work VPN")` |
+
+<!-- check: interception -->
+
+| In the MITM tab | It starts when | Example |
+|---|---|---|
+| `request` | a request is sent | `on request(a.example) -> record` |
+
+### Facts
+
+In both places:
+
+<!-- check: connections interception -->
+
+| Name | What it asks | Example |
+|---|---|---|
+| `app` | which app connects: by its `name`, `id`, `folder` or process number (`pid`). `exact` and `where` (its folder) tell apps with one name apart, `children` has what the app starts too | `app("curl", children: true) and a.example -> drop` |
+| `device` | which device connects, by its `name` | `device("tv") and a.example -> drop` |
+| `group` | whether the device is in the group of devices with this `name`, on a router | `group("kids") and a.example -> drop` |
+| `network` | which network the device is on, by its `name` | `network("Home") and a.example -> drop` |
+| `port` | the port of the connection | `a.example and port == 443 -> drop` |
+| `protocol` | how it connects: `tcp`, `udp` or `quic` | `a.example and protocol == udp -> drop` |
+| `time` | the time of day | `a.example and time in 22:00..07:00 -> drop` |
+| `weekday` | the day: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` | `a.example and weekday in [sat, sun] -> drop` |
+| `connected` | whether the device has a connection `to` that site now | `connected(a.example) and b.example -> drop` |
+
+In policy rules only:
+
+<!-- check: connections -->
+
+| Name | What it asks | Example |
+|---|---|---|
+| `extension` | what the extension with this `name` answers. `on_fail`: `drop` blocks if it gives no answer | `a.example and extension("pick", on_fail: drop) == "work" -> route` |
+
+In MITM rules only:
+
+<!-- check: interception -->
+
+| Name | What it asks | Example |
+|---|---|---|
+| `method` | the method of the request | `a.example and method == POST -> record` |
+| `status` | the status of the answer | `a.example and status in 400..499 -> record` |
+| `param` | the parameter with this `name`, behind the `?` of the address | `a.example and param("id") == "1" -> record` |
+| `request_header` | the header with this `name` in the request | `a.example and request_header("Accept") contains "json" -> record` |
+| `response_header` | the header with this `name` in the answer | `a.example and response_header("Server") == "x" -> record` |
+| `request_url` | the whole address asked for | `a.example and request_url contains "/ads" -> drop` |
+| `request_headers` | all headers of the request | `a.example and request_headers contains "secret" -> drop` |
+| `request_body` | what is sent | `a.example and request_body contains "secret" -> drop` |
+| `response_headers` | all headers of the answer | `a.example and response_headers contains "secret" -> drop` |
+| `response_body` | what is answered | `a.example and response_body contains "secret" -> drop` |
+| `messages` | WebSocket messages, both ways | `a.example and messages contains "secret" -> drop` |
+| `messages_sent` | WebSocket messages that are sent | `a.example and messages_sent contains "secret" -> drop` |
+| `messages_received` | WebSocket messages that come back | `a.example and messages_received contains "secret" -> drop` |
+| `anywhere` | all of the request and the answer | `a.example and anywhere contains "secret" -> drop` |
+
+### Actions
+
+In policy rules:
+
+<!-- check: connections -->
+
+| Name | What it does | Arguments | Example |
+|---|---|---|---|
+| `drop` | blocks it | `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: 10m)` |
+| `redirect` | connects to another site or address | `to` | `a.example -> redirect(b.example)` |
+| `route` | sends it through this policy | `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: 10m, share: global)` |
+| `set` | gives a variable a value | `var`, `to`, `for` | `var open = false`<br>`a.example -> set($open, true, for: 2h)` |
+| `turn_on` | turns a policy on, by the clock only | `policy` | `on time(08:00) -> turn_on("Work VPN")` |
+| `turn_off` | turns a policy off, by the clock only | `policy` | `on time(18:00) -> turn_off("Work VPN")` |
+
+In MITM rules. `in` says where: in the `request` or the `response`, or in one of the
+parts that are facts above, as `request_body`:
+
+<!-- check: interception -->
+
+| Name | What it does | Arguments | Example |
+|---|---|---|---|
+| `inspect` | opens the site | | `a.example -> inspect` |
+| `drop` | blocks the request | | `a.example/ads -> drop` |
+| `record` | keeps the request and the answer in Activity | | `a.example -> record` |
+| `fake` | answers in place of the site | `body`, `status`, `type` of the content, `header`, `delay`, `encoding` of the body: `text` or `base64` | `a.example/api -> fake("gone", status: 410)` |
+| `rewrite` | asks for another address | `to` | `a.example/v1 -> rewrite("/v2")` |
+| `replace` | puts another text in place of one | `text`, `to`, `in` | `a.example -> replace("old", "new", in: response_body)` |
+| `remove` | takes a text out | `text`, `in` | `a.example -> remove("old")` |
+| `append` | adds a text at the end | `text`, `in` | `a.example -> append("<p>hi</p>")` |
+| `set_header` | gives a header this value | `name`, `value`, `in` | `a.example -> set_header("User-Agent", "Test")` |
+| `add_header` | adds a header beside those there are | `name`, `value`, `in` | `a.example -> add_header("X-Test", "1")` |
+| `remove_header` | takes a header out | `name`, `in` | `a.example -> remove_header("Cookie")` |
+| `set_field` | changes a field of JSON or Protobuf | `field`, `value`, `in`, `json`: the value is JSON | `a.example -> set_field("user.name", "Bob")` |
+| `append_field` | adds to a list in JSON or Protobuf | `field`, `value`, `in`, `json` | `a.example -> append_field("tags", "new")` |
+| `remove_field` | takes a field out | `field`, `in` | `a.example -> remove_field("user.age")` |
+| `slow` | delays or slows it | `delay`, `speed`, `in` | `a.example -> slow(delay: 2s, speed: 50KB)` |
+| `run` | lets an extension change it | `extension`, `on_fail`: `drop` blocks if it gives no answer, `in` | `a.example -> run("clean")` |
+| `set` | gives a variable a value | `var`, `to`, `for` | `var n = 0`<br>`a.example -> set($n, 1)` |
+
+## Easy to mix up
+
+| Word | Here | There |
+|---|---|---|
+| **group** | `(a.example\|b.example)`: sites written as one | `group("kids")`: devices on a router |
+| **list** | `[80, 443]`: values in a rule | a rule list: rules under a name |
+| **time** | the fact `time in 22:00..07:00`: rules count meanwhile | the trigger `on time(22:00)`: something happens once |
+| **`!` and `not`** | `!a.example` is a rule of its own and leaves the site out of all others | `not` is part of one rule and says nothing about others |
+| **comma and `or`** | a comma stands between whole triggers, each with its own condition | `or` stands inside one trigger, so the condition behind `)` counts for all |
+| **constant and variable** | `const` never changes | `var` changes while Snake runs |
+| **parameter and argument** | the parameter is the name in the `fn` | the argument is what you give it |
+| **fact and action** | a noun, in front of `->`: `status` asks | a verb, behind it: `drop` does |
+| **`*`** | alone: every site of this policy | in a name: any text up to the next dot |
+| **`drop`** | in a policy: no connection at all | in the MITM tab: this request only |
+| **`redirect` and `rewrite`** | policy: connects to another site or address | MITM tab: asks for another path or address |
+| **version line and header** | `@rules 2`, above all rules | a header of a request or an answer, as `User-Agent` |
+
+## What it was called in version 1
+
+| Version 1 | In Hiss |
+|---|---|
+| command (`drop:`) | action |
+| option (`[ttl=10m]`), part (`;to:new`) | argument |
+| target | site or address |
+| expression (`or:( )`, `and:( )`) | `or` is a choice; `and` joins conditions |
+| branch (`then:`, `else:`) | block |
+| session | kept decision |
+| tag (`app[tag=web]`) | constant |

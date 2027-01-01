@@ -38,6 +38,121 @@ func TestLanguageDoc(t *testing.T) {
 	}
 }
 
+var tableRe = regexp.MustCompile(`(?s)<!-- (check|same): ([\w ]+) -->\n\n(\|.*?)\n(?:\n|$)`)
+
+// cells are those of one line of a table, and codes what a cell has in `...`,
+// a line for each.
+func cells(line string) []string {
+	c := strings.Split(strings.ReplaceAll(line, `\|`, "\x00"), "|")
+	for i := range c {
+		c[i] = strings.TrimSpace(strings.ReplaceAll(c[i], "\x00", "|"))
+	}
+	return c[1 : len(c)-1]
+}
+
+func codes(cell string) string {
+	var out []string
+	for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(cell, -1) {
+		out = append(out, m[1])
+	}
+	return strings.Join(out, "\n")
+}
+
+// The examples of GLOSSARY.md can be read, what it calls the same decides the
+// same, and nothing that the language has is missing there.
+func TestGlossary(t *testing.T) {
+	b, err := os.ReadFile("GLOSSARY.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, n, same := string(b), 0, 0
+	rows := map[string]map[string]string{"connections": {}, "interception": {}} // by the name in front
+	for _, m := range tableRe.FindAllStringSubmatch(doc, -1) {
+		for _, l := range strings.Split(m[3], "\n")[2:] {
+			c := cells(l)
+			rule := codes(c[len(c)-1])
+			if rule == "" {
+				t.Errorf("no example: %s", l)
+				continue
+			}
+			for _, place := range strings.Fields(m[2]) {
+				p := placeOf[place]
+				set := must(t, rule, p)
+				if m[1] == "same" {
+					same++
+					sameRules(t, codes(c[1]), must(t, codes(c[1]), p), set)
+					continue
+				}
+				n++
+				rows[place][codes(c[0])] += l
+				if name := codes(c[0]); name != "" && !strings.Contains(rule, name) {
+					t.Errorf("the example of %s does not have it: %s", name, rule)
+				}
+			}
+		}
+	}
+	if n < 80 || same < 10 {
+		t.Errorf("only %d examples and %d pairs found", n, same)
+	}
+	for place, p := range placeOf {
+		has := func(name string, params []Param) {
+			row := rows[place][name]
+			if row == "" {
+				t.Errorf("%s: %s is missing", place, name)
+			}
+			for _, x := range params {
+				for _, w := range append([]string{x.Name}, x.Words...) {
+					// in: has its words above the table.
+					if !strings.Contains(row, "`"+w+"`") && !(x.Name == "in" && strings.Contains(row, "`in`")) {
+						t.Errorf("%s: %s lacks %s", place, name, w)
+					}
+				}
+			}
+		}
+		for _, x := range p.Triggers {
+			has(x.Name, nil)
+		}
+		for _, x := range p.Facts {
+			has(x.Name, append([]Param{{Name: x.Name, Words: x.Words}}, x.Params...))
+		}
+		for _, x := range p.Actions {
+			has(x.Name, x.Params)
+		}
+	}
+	for _, k := range []Kind{Bool, Number, Text, Time, Long, Speed, Word, Site, Target, Var, Any} {
+		if !strings.Contains(doc, "| **"+string(k)+"** |") {
+			t.Errorf("the type %s is missing", k)
+		}
+	}
+	for _, k := range strings.Split(typeNames, ", ") {
+		if !strings.Contains(doc, "| `"+k+"` |\n") {
+			t.Errorf("the type %s of a fn is missing", k)
+		}
+	}
+}
+
+func sameRules(t *testing.T, text string, a, b *Set) {
+	t.Helper()
+	did := map[string]bool{}
+	for _, site := range []string{"a.example", "b.example", "c.example", "www.a.example", "api.a.example", "x.b.example"} {
+		for _, path := range []string{"/", "/news", "/newspaper"} {
+			for _, port := range []float64{0, 80, 443, 8443} { // 0: not known yet
+				c := &Case{Names: []string{site}, Path: path, Ask: func(string, map[string]*Node) (Value, bool) {
+					return Value{Kind: Number, Num: port}, port != 0
+				}}
+				x, y := a.Decide(c), b.Decide(c)
+				if says(x) != says(y) || x.Sure() != y.Sure() {
+					t.Errorf("%s: for %s%s, port %v: %s and %s", text, site, path, port, says(x), says(y))
+				}
+				did[says(x)] = true
+			}
+		}
+	}
+	if len(did) < 2 {
+		t.Errorf("%s: always the same: %v", text, did)
+	}
+}
+
 func version1(s, place string) error {
 	if place == "interception" {
 		_, err := sitelist.Read(s)
