@@ -180,6 +180,7 @@ type Rule struct {
 	priority int    // what prioritize says
 	all      bool
 	asked    bool     // Action.Asked
+	can      *proof   // what the variables of its text can be
 	start    *Trigger // what it starts with, if the line says so
 	plain    bool     // it asks no function of an extension
 }
@@ -204,7 +205,9 @@ type Set struct {
 	whole *Set
 	// shared are the vars that the rules of the other place have too.
 	shared map[string]bool
-	old    []bool // of each text: it is in version 2, so its lines have an order
+	// can is what those of this set can be; nil: that was not looked for.
+	can *proof
+	old []bool // of each text: it is in version 2, so its lines have an order
 	// Also are the policy's other rules, those of its other places: * has the
 	// sites that they name too. Set it before the first Decide.
 	Also  []*Set
@@ -242,6 +245,7 @@ type checker struct {
 	stars     int
 	src       string
 	seen      map[string]*Rule
+	away      []*Do // of the lines for the other place
 	texts     int
 	steps     int
 	asked     int
@@ -301,6 +305,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 		}
 	}
 	c.rules(stmts, nil, nil)
+	c.prove()
 	c.collide()
 	c.set.index = newIndex(c.set.Rules)
 	for _, r := range c.set.Rules {
@@ -343,6 +348,12 @@ func Join(sets ...*Set) (*Set, error) {
 				err = fmt.Errorf("two of the texts have a var %s: give one of them another name", shown(name))
 			}
 			out.Vars[name], out.shared[name] = v, s.shared[name]
+			if s.can != nil {
+				if out.can == nil {
+					out.can = &proof{vars: map[string]*possible{}}
+				}
+				out.can.vars[name] = s.can.vars[name]
+			}
 		}
 		s.whole = out
 	}

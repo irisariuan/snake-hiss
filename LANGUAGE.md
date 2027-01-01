@@ -645,8 +645,7 @@ This makes `b c` out of `a b`, whichever of the two you write first.
   of the same text, `append` with two different texts, two values for one header or field,
   `run` twice. Two texts that can overlap are fine if the same is put in the place of both.
 - Two that are the same are one: `a.example, www.a.example -> append("x")` adds it once.
-- A text to look for with a variable in it can be anything, so it goes beside another one
-  only if both put the same text there.
+- A text to look for can have a variable in it: see "Proofs" below.
 - `prioritize` helps here too: of two changes that do not go together, the one of the line
   with the higher number is made, and the other one is left out for that request.
 - Conditions, `record` and `drop` see what came, not what was made of it. `record` also
@@ -679,6 +678,36 @@ sequence {
   an answer. A sequence that says it the other way round is refused.
 - If more than one of its lines changes the same text, no line outside of it can change that
   text for the same requests.
+
+## Proofs
+
+`replace("$v", "x"), replace("$w", "y")` is fine only if the two can never overlap. Snake
+does not guess that: it takes the lines if it can prove it, and refuses them if not.
+
+```
+@rules 2.1
+@place mitm
+var v = "one"
+var w = "two"
+a.example/start -> set($w, "three")
+a.example -> replace("$v", "x", in: response_body), replace("$w", "y", in: response_body)
+```
+
+- A variable is what it starts with, or what a `set` gives it. Here `$v` is always `one`, and
+  `$w` is `two` or `three`, so the two never overlap.
+- A condition takes values away: with `a.example and $w != "three"` the value `three` does not
+  count for that line.
+- A `set` on a line that can never count gives nothing. In `$mode == "on" -> set($w, "one")`
+  the value `one` is left out if nothing ever sets `$mode` to `on`. A condition on something
+  else does not help, as a variable keeps its value for other connections.
+- The same is used for all lines that say different things: with `var on = false`, lines with
+  `$on` and with `not $on` never meet, and if no line sets it, the ones with `$on` never count.
+- A variable with a value from outside, as `param("q")` or `"$path"`, can be anything. So can
+  one with more than 256 values, or several with more than 4096 ways to be at once.
+- Two changes that put the same text there need no proof, and neither does `append`.
+- What to look for goes by the variables as they were when the request began, as conditions do.
+- What a variable was set to before the rules were changed no longer counts if the new rules
+  cannot give it: it starts anew.
 
 ## then: only after success
 

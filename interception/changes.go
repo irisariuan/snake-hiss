@@ -104,6 +104,9 @@ type changes struct {
 	// tangled: what is made of them differs by what fits.
 	tangled bool
 	lines   int
+	// unknown are the names because of which two are taken not to go together.
+	unknown map[[2]*change]*hiss.Unknown
+	ways    int // that can still be looked at
 }
 
 // stages are the places in the order in which a message goes through them.
@@ -166,7 +169,7 @@ const maxMet, maxFolded = 1 << 17, 1 << 28
 
 // compare finds which changes do not go together, and which are the same one.
 func compare(s *hiss.Set, rules []*rule) *changes {
-	d := &changes{set: s}
+	d := &changes{set: s, ways: hiss.MaxWays}
 	by := map[[2]string][]int{}
 	keys := map[string]int{"": 0}
 	number := func(k string) int {
@@ -260,7 +263,7 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 						b.also = append(b.also, a.part.key)
 					}
 					d.tangled = true
-				case collide(a, b, &left) && meet(a, b):
+				case d.collides(a, b, &left) && meet(a, b):
 					a.against.put(j, n)
 					b.against.put(i, n)
 					d.tangled = true
@@ -333,7 +336,7 @@ func collide(a, b *change, left *int) bool {
 	case x.Action == content.Extension, x.Action == content.Slow:
 		return true
 	case x.Action == content.Header && y.Action == content.Header:
-		return fillsName(a) || fillsName(b) || x.Header.Of(y.Header.Name)
+		return x.Header.Of(y.Header.Name)
 	case x.Action == content.Header || y.Action == content.Header:
 		return true
 	case x.Into != nil && y.Into != nil: // one of them counts, as of two redirects
@@ -341,7 +344,7 @@ func collide(a, b *change, left *int) bool {
 	case x.Into != nil || y.Into != nil:
 		return true
 	case x.Field != nil && y.Field != nil:
-		return fillsField(a) || fillsField(b) || !x.Field.Apart(*y.Field)
+		return !x.Field.Apart(*y.Field)
 	case x.Action == content.Append && y.Action == content.Append:
 		return true
 	case !a_ && !b_ && (x.Action == content.Append || y.Action == content.Append):
@@ -350,15 +353,75 @@ func collide(a, b *change, left *int) bool {
 		return true
 	case a.to == b.to && !a.leads && !b.leads: // else the one that does not count has not succeeded
 		return false // the one that begins first counts, and what is put there is the same
-	case a.part.do.Arg("text").Fills || b.part.do.Arg("text").Fills:
-		return true // it could be any text
 	}
 	*left -= len(a.fold) + len(b.fold)
 	return *left < 0 || reaches(a, b) || reaches(b, a)
 }
 
-func fillsName(c *change) bool  { return c.part.do.Arg("name").Fills }
-func fillsField(c *change) bool { return c.part.do.Arg("field").Fills }
+// finder is the argument that says what place or text an action changes; nil: it has none.
+func finder(d *hiss.Do) *hiss.Node {
+	switch d.Name {
+	case "replace", "remove":
+		return d.Arg("text")
+	case "set_field", "append_field", "remove_field":
+		return d.Arg("field")
+	}
+	return nil
+}
+
+// where is c with what its finder is in this way; nil: it finds nothing then.
+func (d *changes) where(c *change, way map[string]hiss.Value) *change {
+	n := finder(c.part.do)
+	if n == nil || !later(n) {
+		return c
+	}
+	x := &hiss.Case{Var: func(name string) (hiss.Value, bool) { v, ok := way[name]; return v, ok }}
+	t, ok := d.set.Text(n, x, func(string) (string, bool) { return "", false })
+	if !ok || t == "" {
+		return nil
+	}
+	w, out := *c.w, *c
+	out.w = &w
+	if w.Field == nil {
+		out.fold = folded(t)
+		out.next = nexts(out.fold)
+		return &out
+	}
+	f, err := content.ParseField(t)
+	if err != nil {
+		return nil
+	}
+	w.Field = &f
+	return &out
+}
+
+// collides is collide for what names can stand for. Where it is not known what one is, it
+// takes it that they collide, and notes the name.
+func (d *changes) collides(a, b *change, left *int) bool {
+	x, y := finder(a.part.do), finder(b.part.do)
+	if x == nil || y == nil || !later(x) && !later(y) || a.stage != b.stage || (a.w.Field == nil) != (b.w.Field == nil) {
+		return collide(a, b, left)
+	}
+	names := append(x.Within(), y.Within()...)
+	if !collide(a, b, left) && a.to == b.to && a.w.Field == nil {
+		return false // whatever it is that they look for
+	}
+	ways, not := hiss.Ways(a.rule, b.rule, names, &d.ways)
+	if not != nil {
+		if d.unknown == nil {
+			d.unknown = map[[2]*change]*hiss.Unknown{}
+		}
+		d.unknown[[2]*change{a, b}], d.unknown[[2]*change{b, a}] = not, not
+		return true
+	}
+	for _, way := range ways {
+		*left--
+		if x, y := d.where(a, way), d.where(b, way); *left < 0 || x != nil && y != nil && collide(x, y, left) {
+			return true
+		}
+	}
+	return false
+}
 
 // reaches: the text of b stands in that of a, or begins as that one ends.
 func reaches(a, b *change) bool {
@@ -423,7 +486,7 @@ func clashes(s *hiss.Set, outside bool) (out []hiss.Clash) {
 			}
 			for j := range a.against.both(text) {
 				if b := d.all[j]; a.weight[k] == b.weight[k] && a.order(b) >= 0 {
-					out = append(out, hiss.Clash{One: a.rule, Other: b.rule, Change: true})
+					out = append(out, hiss.Clash{One: a.rule, Other: b.rule, Change: true, Unknown: d.unknown[[2]*change{a, b}]})
 					break
 				}
 			}
