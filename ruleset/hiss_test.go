@@ -693,3 +693,46 @@ func TestClockLeftOut(t *testing.T) {
 		}
 	}
 }
+
+// Without an order of the lines, what is kept and what becomes of a lookup go by the
+// lines that count, not by all that fit.
+func TestHissUnorderedKept(t *testing.T) {
+	now := time.Unix(1e9, 0)
+	at := netip.MustParseAddr("192.0.2.1")
+	for _, x := range []struct{ rules, after5m, after30m string }{
+		{"a.example -> route(for: 10m)\n~a -> route(for: 1h)", "route", "route"},
+		{"~a -> route(for: 1h)\na.example -> route(for: 10m)", "route", "route"},
+		{"~a -> drop(for: 1h)\na.example -> route(for: 10m), prioritize(1)", "route", "none"},
+	} {
+		s := NewSessions()
+		s.Now = func() time.Time { return now }
+		d := inHiss(t, strings.ReplaceAll("v.example\n"+x.rules, " ->", " and connected(v.example) ->"))
+		ask := func() string {
+			return Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: s, Opening: now.Unix() == 1e9}).short()
+		}
+		v := s.Opened("", []string{"v.example"}, netip.MustParseAddr("192.0.2.9"))
+		ask()
+		v.Close()
+		now = now.Add(5 * time.Minute)
+		a := ask()
+		now = now.Add(25 * time.Minute)
+		if b := ask(); a != x.after5m || b != x.after30m {
+			t.Errorf("%s: %s, %s", x.rules, a, b)
+		}
+		now = time.Unix(1e9, 0)
+	}
+	for _, x := range []struct {
+		rules string
+		want  bool
+	}{
+		{"~a -> drop(dns: true)", true},
+		{"~a -> drop(dns: true)\na.example -> drop(reply: pretend)", true},
+		{"~a -> drop(dns: true)\na.example -> route, prioritize(1)", false},
+		{"~a -> route, prioritize(1)\na.example -> drop(dns: true)", false},
+	} {
+		_, got := inHiss(t, x.rules).RefusesLookup(1, Flow{Names: []string{"a.example"}, Sessions: NewSessions()})
+		if got != x.want {
+			t.Errorf("%s: %v", x.rules, got)
+		}
+	}
+}

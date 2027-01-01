@@ -181,8 +181,6 @@ type part struct {
 	// after: it is done with the answer, if it was not with the request.
 	after bool
 	in    string
-	// rivals are the rules that can come before it.
-	rivals []*hiss.Rule
 }
 
 type rule struct {
@@ -192,7 +190,8 @@ type rule struct {
 	index int
 	label string
 	some  bool
-	torn  []*content.Rule // blocks, see conn.torn
+	// rivals: another rule can be done in its place.
+	rivals bool
 }
 
 // make1 checks a rule and makes what it does. nil: it only opens or leaves out.

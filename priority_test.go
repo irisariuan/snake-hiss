@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // does is what a decision says, with all arguments.
@@ -19,7 +20,7 @@ func does(d Decision) string {
 	case d.One == nil:
 		return "none"
 	}
-	out := d.One.kind()
+	out := d.One.does
 	for _, name := range []string{"to", "reply", "dns"} {
 		if n := d.Arg(name); n != nil {
 			out += " " + name + "=" + n.String()
@@ -108,7 +109,9 @@ func TestPriority(t *testing.T) {
 			// The same by hand.
 			want, best, small := "none", -1<<30, 0
 			for _, l := range all {
-				i := slices.IndexFunc(s.Rules, func(x *Rule) bool { return strings.HasPrefix(src[x.Pos:], strings.TrimSuffix(l.site+" and "+l.cond, " and ")) || l.site == "" && strings.HasPrefix(src[x.Pos:], l.cond) })
+				i := slices.IndexFunc(s.Rules, func(x *Rule) bool {
+					return strings.HasPrefix(src[x.Pos:], strings.TrimSuffix(l.site+" and "+l.cond, " and ")) || l.site == "" && strings.HasPrefix(src[x.Pos:], l.cond)
+				})
 				fit := false
 				for _, x := range s.Rules[max(i, 0):] { // the condition is asked of the engine: the laws are tested elsewhere
 					line, _, _ := strings.Cut(src[x.Pos:], "\n")
@@ -174,12 +177,22 @@ func TestPrioritize(t *testing.T) {
 		{"a.example -> route(for: 10m)\n~a -> route(for: 1h)", ""},
 		{"var v = false\na.example -> set($v, true)\n~a -> set($v, true)", ""},
 		{"var v = 1\na.example -> set($v, 2)\nwww.a.example -> set($v, 3)", ""},
+		{"var v = false\na.example -> set($v, true, for: 1h)\n~ads -> set($v, true, for: 2h)", ""},
+		{"on lookup(a.example) -> route(for: 1h), prioritize(5)", ""},
+		{"var v = false\non join('Home') -> set($v, true)\non join('Office') -> set($v, false), prioritize(1)", ""},
+		{"on time(08:00) -> turn_off('W'), prioritize(5)", ""},
+		{"cdn*.a.example -> redirect(x.test)\n*.a.example -> redirect(y.test)\nimg*.a.example -> redirect(z.test)", ""},
+		{"~ads -> redirect(x.test)\n~shop -> redirect(y.test)\n** -> redirect(z.test), prioritize(1)", ""},
+		{"a.example -> route(for: 1h, share: global)\n~a -> route(for: 1h, share: 'Kids')", ""},
 		{"10.0.0.0/8 -> redirect(x.test)\n10.1.0.0/16 -> redirect(y.test)", ""},
 
 		{"~ads -> redirect(x.test)\na.example -> redirect(y.test)", "both fit"},
 		{"a.example -> redirect(x.test)\na.example and port == 443 -> redirect(y.test)", "both fit"},
 		{"a.example -> redirect(x.test)\n10.0.0.0/8 -> redirect(y.test)", "both fit"},
 		{`a.example and network("Home") -> redirect(x.test)` + "\n" + `a.example and network("Office") -> redirect(y.test)`, "both fit"},
+		{`a.example and extension("x") == "block" -> redirect(x.test)` + "\n" + `a.example and extension("x") == "yes" -> redirect(y.test)`, "both fit"},
+		{"c.example\nnot * and ~ads -> redirect(x.test)\n~shop -> redirect(y.test)", "both fit"},
+		{"~ads -> redirect(x.test)\na.example -> redirect(y.test)\nnot b.example -> redirect(z.test), prioritize(1)", "both fit"},
 		{"/a/ -> redirect(x.test)\n/b/ -> redirect(y.test)", "both fit"},
 		{"a.example -> drop(reply: refuse)\n~ads -> drop(reply: pretend)", "both fit"},
 		{"var v = 1\na.example -> set($v, 2)\n~ads -> set($v, 3)", "both fit"},
@@ -209,6 +222,9 @@ func TestPrioritize(t *testing.T) {
 		{"a.example/x -> fake('1')\na.example/y -> fake('2')", ""},
 		{"a.example and method == GET -> fake('1')\na.example and method == POST -> fake('2')", ""},
 		{"a.example/x -> fake('1')\na.example -> drop", ""},
+		{"a.example -> record, fake('1')\na.example -> fake('2')", "both fit"},
+		{"a.example/api* -> fake('1')\na.example/api -> fake('2')", ""},
+		{"a.example/api* and not a.example/api -> fake('1')\na.example/*x -> fake('2')", "both fit"},
 	} {
 		if _, errs := Compile(x.src, Interception); x.want == "" && len(errs) > 0 || x.want != "" && (len(errs) == 0 || !strings.Contains(errs[0].Error(), x.want)) {
 			t.Errorf("%s\n%v, not %q", x.src, errs, x.want)
@@ -241,6 +257,8 @@ func TestPriorityOfLists(t *testing.T) {
 		{[]string{"a.example -> redirect(x.test), prioritize(1)", "a.example -> redirect(y.test)"}, "redirect to=x.test", false},
 		{[]string{"~a -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=y.test", false},
 		{[]string{"b.example", "a.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "against", true},
+		{[]string{"a.example -> redirect(z.test), prioritize(10)", "a.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=z.test", false},
+		{[]string{"b.example", "a.example -> redirect(x.test)\na.example -> redirect(q.test), prioritize(1)", "a.example -> redirect(q.test)"}, "redirect to=q.test", false},
 		{[]string{"@rules 2\na.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=x.test", false},
 		{[]string{"b.example", "@rules 2\na.example -> redirect(x.test)\n~a -> redirect(y.test)"}, "redirect to=x.test", false},
 	} {
@@ -260,5 +278,86 @@ func TestPriorityOfLists(t *testing.T) {
 				t.Errorf("%q: %v", x.texts, s.Clashes())
 			}
 		}
+	}
+}
+
+// Long lists, and groups with many names, take no longer than in version 2 by much.
+func TestPriorityIsQuick(t *testing.T) {
+	var ports, plain, group, same strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&group, "k%d.example|", i)
+	}
+	fmt.Fprintf(&ports, "const g = (%sz.example)\n", group.String())
+	for i := range 400 {
+		fmt.Fprintf(&ports, "$g and port == %d -> redirect(b%d.test)\n", i+1, i)
+	}
+	for i := range 60 {
+		fmt.Fprintf(&plain, "**.g%d.test -> redirect(c%d.test)\n", i, i)
+	}
+	for i := range 20000 {
+		fmt.Fprintf(&plain, "n%d.example -> redirect(d%d.test)\n", i, i)
+	}
+	for range 50000 {
+		same.WriteString("ads.example -> drop\n")
+	}
+	for _, src := range []string{ports.String(), plain.String(), same.String()} {
+		began := time.Now()
+		s := must(t, src, Connections)
+		for range 10 {
+			s.Decide(&Case{Names: []string{"ads.example"}})
+		}
+		if took := time.Since(began); took > 5*time.Second {
+			t.Errorf("%s...: %v", src[:60], took)
+		}
+	}
+	// It stops, and says so.
+	var b strings.Builder
+	for i := range 6000 {
+		fmt.Fprintf(&b, "/a%d/ -> redirect(d%d.test)\n", i, i)
+	}
+	began := time.Now()
+	if _, errs := Compile(b.String(), Connections); len(errs) == 0 {
+		t.Error("taken")
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Error(took)
+	}
+}
+
+// A line with several triggers is done once, and for the one that counts.
+func TestPriorityOfTriggers(t *testing.T) {
+	for _, src := range []string{"a.example, x.www.a.example -> set($v, 1)\nwww.a.example -> set($v, 2)", "x.www.a.example, a.example -> set($v, 1)\nwww.a.example -> set($v, 2)"} {
+		s := must(t, "var v = 0\n"+src, Connections)
+		d := s.Decide(&Case{Names: []string{"x.www.a.example"}})
+		if steps := s.Steps(&d); len(steps) != 1 || steps[0].Do.String() != "set($v, 1)" {
+			t.Errorf("%s: %v", src, steps)
+		}
+	}
+}
+
+func TestGlobIn(t *testing.T) {
+	r := rand.New(rand.NewPCG(9, 9))
+	word := func(set string, n int) string {
+		var b strings.Builder
+		for range 1 + r.IntN(n) {
+			b.WriteByte(set[r.IntN(len(set))])
+		}
+		return b.String()
+	}
+	in := 0
+	for range 30000 {
+		p, q := word("ab.*?", 5), word("ab.**?", 5)
+		if !strings.ContainsAny(p, "*?") || !strings.ContainsAny(q, "*?") || strings.Contains(p+" "+q, "***") || !globIn(p, q) {
+			continue
+		}
+		in++
+		for range 60 {
+			if name := word("ab.", 7); globMatch(p, name) && !globMatch(q, name) {
+				t.Fatalf("%s is not in %s: %s", p, q, name)
+			}
+		}
+	}
+	if in < 500 {
+		t.Error(in)
 	}
 }

@@ -481,15 +481,15 @@ func (s *Set) fits(r *Rule, c *asking) Sure {
 
 // Decision is what the rules say.
 type Decision struct {
-	Left *Rule   // this line leaves it out: nothing else counts
-	One  *Rule   // the rule that decides, of the actions that exclude each other
+	Left *Rule // this line leaves it out: nothing else counts
+	One  *Rule // the rule that decides, of the actions that exclude each other
 	// With are the rules that say the same as One or go together with it, One too.
 	// Against is one that says something else, where nothing tells which of the two
 	// counts: what they are about is then blocked. It can be only where a list has
 	// changed by itself, as it is refused when rules are saved.
 	With    []*Rule
 	Against *Rule
-	All  []*Rule // those that are all done, from top to bottom
+	All     []*Rule // those that are all done, from top to bottom
 	// Open are rules that could still fit once more is known: ask again then.
 	// While one of them would come before One, One is not certain.
 	Open []*Rule
@@ -505,7 +505,7 @@ func (d *Decision) Arg(name string) *Node {
 		return n
 	}
 	for _, do := range d.One.Do {
-		if n := do.Arg(name); n != nil && do.Name == d.One.kind() {
+		if n := do.Arg(name); n != nil && do.Name == d.One.does {
 			return n
 		}
 	}
@@ -539,9 +539,32 @@ func (s *Set) waits(r *Rule, d *Decision, ask *asking) bool {
 		// larger site.
 		return slices.ContainsFunc(claims(r), func(c claim) bool {
 			x := claimOf(o, c.name)
-			return x.value != c.value && (x.value == "" || !s.smaller(o, r, ask))
+			if x.value == c.value {
+				return false
+			}
+			at := s.here(o, ask)
+			return x.value == "" || at.unsure || !at.smaller(s.could(r, ask))
 		})
 	})
+}
+
+// could is here for a rule that is not known to fit: all that it names and that could.
+func (s *Set) could(r *Rule, ask *asking) here {
+	all := alternatives(r.Target)
+	h := here{name: -1, unknown: all == nil}
+	for i, name := range append(slices.Clone(r.names(ask.Case)), "") {
+		for _, a := range all {
+			if !slices.ContainsFunc(a, func(n *Node) bool { return s.is(n, ask, name, false) == No }) {
+				if h.sites = append(h.sites, a); h.name < 0 && name != "" && len(a) > 0 && a[0].Op == OpSite {
+					h.name = i
+				}
+			}
+		}
+		if h.name >= 0 {
+			break
+		}
+	}
+	return h
 }
 
 // Settled: nothing is open, so asking again brings nothing new. A decision can
@@ -601,7 +624,7 @@ func (s *Set) starts(r *Rule, c *Case) bool {
 // Decide asks the rules.
 func (s *Set) Decide(c *Case) (d Decision) {
 	ask := &asking{Case: c}
-	var list []*Rule
+	var list, fitting []*Rule
 	for _, i := range s.index.near(c.Names) {
 		r := s.Rules[i]
 		if !s.starts(r, c) || r.Out && c.NoOuts || c.Without != "" && r.Does(c.Without) != nil {
@@ -615,6 +638,9 @@ func (s *Set) Decide(c *Case) (d Decision) {
 			if r.Out {
 				return Decision{Left: r}
 			}
+			if r.all {
+				fitting = append(fitting, r)
+			}
 			// A line with several triggers is done once, however many fit.
 			if k := len(d.All); r.all && (k == 0 || d.All[k-1].order(r) != 0) {
 				d.All = append(d.All, r)
@@ -624,13 +650,16 @@ func (s *Set) Decide(c *Case) (d Decision) {
 			}
 		}
 	}
-	d.not = s.beaten(d.All, ask)
+	d.not = s.beaten(fitting, ask)
 	v := s.choose(list, ask)
 	d.One, d.With, d.Against, d.args = v.one, v.with, v.against, v.args
 	for _, r := range d.Open {
 		if s.waits(r, &d, ask) {
 			d.waiting = append(d.waiting, r)
 		}
+	}
+	if v.waits {
+		d.waiting = append(d.waiting, d.One)
 	}
 	return d
 }

@@ -165,8 +165,9 @@ type Rule struct {
 	// texts that is (Join).
 	Pos, End int
 	Part     int
-	number   int // of its action, 0: it excludes no other
-	priority int // what prioritize says
+	does     string // the action of it that excludes others, "": none
+	number   int    // and its number
+	priority int    // what prioritize says
 	all      bool
 	asked    bool // Action.Asked
 }
@@ -831,7 +832,7 @@ func (s *so) closer(n *Node) bool {
 	if not {
 		n = n.Kids[0]
 	}
-	if n.Op != OpSite && n.Op != OpAddr && n.Op != OpNet {
+	if n.Op != OpSite && n.Op != OpAddr && n.Op != OpNet || n.m.named != nil { // what * has is not known here
 		return false
 	}
 	if s.has(func(s *so) bool {
@@ -889,7 +890,7 @@ func (s *so) add(n *Node) bool {
 	}
 	s.yes[k] = true
 	switch {
-	case n.Op == OpCompare && n.Text == "==" && n.Kids[0].Text != "request_header" && n.Kids[0].Text != "response_header" && n.Kids[0].Text != "param":
+	case n.Op == OpCompare && n.Text == "==" && !(s.deep && slices.Contains(severalOf, n.Kids[0].Text)) && n.Kids[0].Text != "request_header" && n.Kids[0].Text != "response_header" && n.Kids[0].Text != "param":
 		k, v := key(n.Kids[0]), n.m.value
 		if s.has(func(s *so) bool { w, ok := s.is[k]; return ok && (v.Text != w.Text || v.Num != w.Num) }) {
 			return true
@@ -961,7 +962,7 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 	t := c.place.Triggers[i]
 	r.Trigger = t.Name
 	for _, d := range c.done(do) {
-		if t.Actions != nil && !slices.Contains(t.Actions, d.Name) && c.action(d.Name) != nil {
+		if t.Actions != nil && !slices.Contains(t.Actions, d.Name) && c.action(d.Name) != nil && d.Name != prioritize {
 			return nil, errAt(d.tok, "on %s there is nothing to %s (%s)", t.Name, d.Name, strings.Join(t.Actions, ", "))
 		}
 	}
@@ -1141,7 +1142,7 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		}
 		if d.Name == "set" {
 			if !c.old && slices.ContainsFunc(r.Do, func(o *Do) bool {
-				return o.Name == "set" && o.Args[0].Value.Text == args[0].Value.Text && o.key() != (&Do{Name: "set", Args: args}).key()
+				return o.Name == "set" && o.Args[0].Value.Text == args[0].Value.Text && key(o.Args[1].Value) != key(args[1].Value)
 			}) {
 				return errAt(d.tok, "this line gives $%s two values", args[0].Value.Text)
 			}
@@ -1156,7 +1157,7 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		r.all = r.all || a.All
 		r.asked = r.asked || a.Asked
 		if !a.All {
-			r.number = a.Number
+			r.does, r.number = a.Name, a.Number
 		}
 	}
 	if len(r.Do) == 0 && len(all) > 0 {

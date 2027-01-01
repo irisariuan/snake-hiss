@@ -567,6 +567,10 @@ func TestPriority(t *testing.T) {
 		{"/x", "drop", "one", []string{"a.example -> fake('one')", "a.example -> fake('two')"}},
 		{"/x", "one", "two", []string{"a.example -> fake('one'), prioritize(1)", "a.example -> fake('two')"}},
 		{"/x", "two", "one", []string{"a.example -> fake('one')", "www.a.example -> fake('two')"}},
+		{"/x", "drop", "one", []string{"a.example -> record, fake('one')", "a.example -> record, fake('two')"}},
+		{"/x", "'2'", "'1'", []string{"a.example -> fake(\"'2'\")", "~a.ex -> fake(\"'1'\")\nwww.a.example -> fake(\"'1'\"), prioritize(-1)\nb.example -> fake(\"'2'\"), prioritize(1)"}},
+		{"/x", "policy", "list", []string{"a.example -> fake('policy')", "www.a.example -> fake('list-low')\na.example -> rewrite('/list'), prioritize(5)"}},
+		{"/x", "policy", "list", []string{"www.a.example -> fake('policy')", "@rules 2\na.example -> fake('list1')\n=www.a.example -> fake('list2')"}},
 		{"/x", "one", "two", []string{"@rules 2\na.example -> fake('one')", "a.example -> fake('two')"}},
 	} {
 		if got := get(x.path, x.texts...); !strings.Contains(got, x.want) || strings.Contains(got, x.not) {

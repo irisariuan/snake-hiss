@@ -548,9 +548,10 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 	}
 	// The rules are asked before Sessions are locked.
 	fits := p.stillFit(a, f)
-	act, lasts := p.lasting(a, d.One)
-	lasts = lasts && f.Opening && now.What != None && now.Rule == p.text(d.One)
-	act.reverse = f.reverse
+	var acts []action
+	if f.Opening && now.What != None && now.Rule == p.text(d.One) {
+		acts = p.lasting(a, d)
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -582,7 +583,8 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 	if stronger {
 		return before
 	}
-	if lasts {
+	for _, act := range acts {
+		act.reverse = f.reverse
 		s.keep(p, a.policy, f, act, fits)
 	}
 	return now
@@ -722,19 +724,41 @@ func (s *Sessions) at(policy int, device string, addr netip.Addr) (out []session
 	return out
 }
 
-// lasting is what a rule keeps for a while, by the rule that fits and does the
-// same for the longest time.
-func (p *program) lasting(a *asked, one *hiss.Rule) (act action, ok bool) {
-	w := what(one)
+// lasting is what is kept for a while of what was decided. In a text in version 2 it is
+// what the rule keeps that fits and does the same for the longest time; else each of
+// those that count (hiss.Decision.With) keeps its own, the longest last.
+func (p *program) lasting(a *asked, d *hiss.Decision) (out []action) {
+	w := what(d.One)
 	if w != "drop" && w != "route" {
-		return act, false
+		return nil
 	}
-	for _, r := range p.set.Fitting(&a.c, w) {
-		if x, lasts := p.kept(r, w); lasts && (!ok || act.opts.TTL >= 0 && (x.opts.TTL < 0 || x.opts.TTL > act.opts.TTL)) {
-			act, ok = x, true
+	longer := func(x, y action) bool { return y.opts.TTL >= 0 && (x.opts.TTL < 0 || x.opts.TTL > y.opts.TTL) }
+	if p.set.Ordered() {
+		for _, r := range p.set.Fitting(&a.c, w) {
+			if x, lasts := p.kept(r, w); lasts && (len(out) == 0 || longer(x, out[0])) {
+				out = []action{x}
+			}
+		}
+		return out
+	}
+	for _, r := range d.With {
+		if x, lasts := p.kept(r, w); lasts {
+			if x.drop {
+				x.opts.Type = typeOf(d.Arg("reply"))
+			}
+			out = append(out, x)
 		}
 	}
-	return act, ok
+	slices.SortStableFunc(out, func(x, y action) int {
+		switch {
+		case longer(x, y):
+			return 1
+		case longer(y, x):
+			return -1
+		}
+		return 0
+	})
+	return out
 }
 
 // kept is what is kept of a rule that says for how long.
@@ -880,7 +904,7 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 	a.c.Trigger = "lookup"
 	type kept struct {
 		f    Flow
-		act  action
+		acts []action
 		fits func(session) bool
 	}
 	var all []kept
@@ -892,14 +916,16 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 		}
 		d := p.set.Decide(&a.c)
 		steps = append(steps, p.set.Steps(&d, steps...)...)
-		x, lasts := kept{f: f}, false
+		x := kept{f: f}
 		// While something is not known, what blocks does.
 		if r := blocks(&d); r != nil && r != d.One {
-			x.act, lasts = p.kept(r, "drop")
+			if act, lasts := p.kept(r, "drop"); lasts {
+				x.acts = []action{act}
+			}
 		} else {
-			x.act, lasts = p.lasting(a, d.One)
+			x.acts = p.lasting(a, &d)
 		}
-		if lasts {
+		if len(x.acts) > 0 {
 			x.fits = p.stillFit(a, f)
 			all = append(all, x)
 		}
@@ -907,8 +933,10 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 	s.mu.Lock()
 	for _, x := range all {
 		// With ByAddress a route does not take the place of a drop.
-		if _, _, was, had := s.before(policy, x.f, x.fits, p.weigh); !had || !s.ByAddress || !was.drop || x.act.drop {
-			s.keep(p, policy, x.f, x.act, x.fits)
+		for _, act := range x.acts {
+			if _, _, was, had := s.before(policy, x.f, x.fits, p.weigh); !had || !s.ByAddress || !was.drop || act.drop {
+				s.keep(p, policy, x.f, act, x.fits)
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -1054,8 +1082,7 @@ func (d *Rules) RoutesByLookup(policy int, f Flow) bool {
 	if r := blocks(&x); r != nil || what(x.One) != "route" {
 		return false
 	}
-	_, lasts := p.lasting(a, x.One)
-	return lasts
+	return len(p.lasting(a, &x)) > 0
 }
 
 func (p *program) refusesLookup(policy int, f Flow) (string, bool) {
@@ -1063,8 +1090,12 @@ func (p *program) refusesLookup(policy int, f Flow) (string, bool) {
 	if left, _ := a.leaves(f.Names); left {
 		return "", false
 	}
-	if x := p.set.Decide(&a.c); x.One != nil && what(x.One) != "drop" {
-		return "", false // it comes before all that block
+	if !p.set.Ordered() {
+		x := p.set.Decide(&a.c)
+		if what(x.One) == "drop" && yes(x.Arg("dns")) {
+			return p.text(x.One), true
+		}
+		return "", false
 	}
 	for _, r := range p.set.Fitting(&a.c, "drop") {
 		if yes(r.Does("drop").Arg("dns")) {

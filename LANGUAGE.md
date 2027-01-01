@@ -568,9 +568,11 @@ www.a.example    -> redirect(y.example)     # the smaller site: it counts here
   are a condition that only one has, as `~ads and not a.example`, or `prioritize`. Snake takes
   them if it is sure that they never meet, as with `port == 80` and `port == 443`.
 - It is the same for two answers of `fake`, two addresses of `rewrite`, two values that `set`
-  gives a variable, and for an argument of `drop` and `route`. What one line leaves out, the
+  gives a variable, and for an argument of `drop`. What one line leaves out, the
   other can say: `~ads -> drop` and `a.example -> drop(reply: pretend)` go together. Of two
-  lengths of time for `for:` the longer one counts.
+  lengths of time for `for:` the longer one counts, also for the same value of `set`.
+- An extension that fails with `on_fail: drop` has not decided anything: what it was asked
+  about is blocked in any case, and no `prioritize` of another line changes that.
 - While a line that would come first is not known yet, the traffic waits or stops. A line that
   waits for the answer of a site does not count where `fake` answers, as no site does then.
 - A site can have several names, as an alias leads to another one. A rule counts if one of
