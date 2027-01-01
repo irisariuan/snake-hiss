@@ -712,7 +712,9 @@ a.example -> replace("$v", "x", in: response_body), replace("$w", "y", in: respo
   ways and 4 million letters for all lines together. The message says so.
 - Two changes that put the same text there need no proof, unless a `then` waits for one of
   them. Neither does `append`.
-- What to look for goes by the variables as they were when the request began, as conditions do.
+- What to look for goes by the variables as they were when the request began, as conditions do,
+  and so does what a `set` gives: with `a.example -> set($v, "x")` and `a.example -> set($w, $v)`
+  the second one gives `$w` what `$v` was before.
 - What a variable was set to before the rules were changed no longer counts if the new rules
   cannot give it: it starts anew.
 

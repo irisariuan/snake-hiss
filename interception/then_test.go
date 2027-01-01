@@ -1,6 +1,7 @@
 package interception_test
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -222,5 +223,29 @@ func TestThenFast(t *testing.T) {
 		t.Error(took)
 	} else {
 		t.Log(took)
+	}
+}
+
+// A set goes by what the variables were before, in whichever order the lines stand.
+func TestSetSeesNoOther(t *testing.T) {
+	const body = "a.example/%s -> replace('q', 'z', in: response_body) then set(%s)\n"
+	see := "b.example -> set_header('X-See', \"$m$n\", in: request)\n"
+	for _, x := range []struct{ one, two, path, want string }{
+		{fmt.Sprintf(body, "2", "$m, not $m"), fmt.Sprintf(body, "*", "$m, true"), "/2", "truex"},
+		{fmt.Sprintf(body, "2", "$m, not $m"), fmt.Sprintf(body, "*", "$m, false"), "/2", "truex"},
+		{"a.example/2 -> set($n, \"<$n>\")\n", "a.example -> set($n, 'y')\n", "/2", "false<x>"},
+		{"a.example/2 -> set($n, \"<$m>\")\n", "a.example -> set($m, true)\n", "/2", "true<false>"},
+		{"sequence {\na.example/2 -> set($n, 'y')\na.example -> set($n, \"<$n>\")\n}\n", "", "/2", "false<x>"},
+	} {
+		for _, rules := range []string{x.one + x.two, x.two + x.one} {
+			c := Conn{Site: "a.example", Sessions: ruleset.NewSessions()}
+			r := compiled(t, "var m = false\nvar n = 'x'\n"+rules+see)
+			(exchange{method: "GET", url: "https://a.example" + x.path, status: 200, got: "a q"}).run(t, r.For(c))
+			c.Site = "b.example"
+			got := (exchange{method: "GET", url: "https://b.example/", status: 200}).run(t, r.For(c))
+			if !strings.Contains(got, "x-see: "+x.want+";") {
+				t.Errorf("%s\n%s\nwant %s", rules, got, x.want)
+			}
+		}
 	}
 }
