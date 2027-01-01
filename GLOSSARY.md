@@ -55,7 +55,7 @@ fact, an action or a type is missing here.
 | **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. | `@place mitm` |
 | **Place block** | Rules with a place of their own: those between `{` and `}` go there, and all others are policy rules. | `@place mitm {`<br>`a.example`<br>`}` |
 | **Global name** | A name that counts in the whole text. Every name is one, also without the word. | `global const nas = nas.example`<br>`$nas` |
-| **Local name** | A name that counts only in its place block. | `@place mitm {`<br>`local const ads = "/ads/"`<br>`a.example and request_url contains $ads -> drop`<br>`}` |
+| **Local name** | A name that counts only in its place block: `local` in front of `const`, `var`, `fn` or `use`. | `@place mitm {`<br>`local const ads = "/ads/"`<br>`a.example and request_url contains $ads -> drop`<br>`}` |
 
 In a comparison stands one of these:
 

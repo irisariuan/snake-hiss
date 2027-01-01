@@ -524,3 +524,77 @@ func TestUseShared(t *testing.T) {
 		t.Error(errs)
 	}
 }
+
+// A local use line brings names in for its place block only.
+func TestUseLocal(t *testing.T) {
+	const kid = ` from extension "Kids time"`
+	src := "@rules 2.1\n@place mitm {\nlocal use lucky as f, risk as level" + kid + "\na.example/x and f and level(3) > 1 -> drop\n}\n" +
+		"@place policy {\nlocal use over_limit as f, lesson_done as bell" + kid + "\nglobal use risk" + kid + "\nvar on_ = false\na.example and f(60) -> drop\non bell -> set($on_, true)\n}\nb.example and risk(1) > 5 -> drop"
+	p, m, errs := CompileBothWith(src, kids(t))
+	if len(errs) > 0 || len(p.OnSave)+len(m.OnSave) > 0 {
+		t.Fatal(errs, p.OnSave, m.OnSave)
+	}
+	for _, s := range []*Set{p, m} {
+		for _, r := range s.Rules {
+			if strings.Contains(r.Target.String()+r.Trigger, ofBlock) {
+				t.Errorf("%q", r.Target.String())
+			}
+		}
+		for _, u := range s.Uses {
+			if strings.Contains(u.Name, ofBlock) {
+				t.Errorf("%q", u.Name)
+			}
+		}
+	}
+	ask := func(s *Set, i int) string {
+		for _, q := range s.Waits(s.Rules[i], &Case{Names: []string{"a.example", "b.example"}}) {
+			return q.Function
+		}
+		return ""
+	}
+	if got := ask(p, 0); got != "over_limit" {
+		t.Error(got)
+	}
+	if f := Format(src); Format(f) != f || !strings.Contains(f, "  local use lucky as f, risk as level from extension") {
+		t.Error(f)
+	}
+	for src, want := range map[string]string{
+		"@rules 2\nlocal use lucky" + kid + "\na.example":                                                             "came with version 2.1",
+		"local use lucky" + kid + "\na.example and lucky -> drop":                                                     "local goes with a name in a place block",
+		"@place policy {\nlocal use lucky" + kid + "\n}\na.example and lucky -> drop":                                 "lucky",
+		"@place policy {\nlocal use lesson_done as bell" + kid + "\n}\nvar x = false\non bell -> set($x, true)":       "bell",
+		"use lucky" + kid + "\n@place policy {\nlocal use lucky" + kid + "\na.example and lucky -> drop\n}":           "already something called lucky",
+		"@place policy {\nlocal use lucky, lucky" + kid + "\na.example and lucky -> drop\n}":                          "already something called lucky",
+		"@place policy {\nlocal use lucky" + kid + "\nlocal fn lucky() = port == 1\na.example and lucky() -> drop\n}": "already something called lucky",
+		"@place policy {\na.example -> drop\nlocal use lucky" + kid + "\n}":                                           "above the first rule",
+		"@place policy {\nlocal use risk as app" + kid + "\na.example and app(1) > 1 -> drop\n}":                      "app means something already",
+		"@place policy {\nlocal use nothing_here as f" + kid + "\na.example and f -> drop\n}":                         "declares no nothing_here",
+		"@place policy {\nlocal use lesson_done as f" + kid + "\na.example and f -> drop\n}":                          "f starts a rule",
+	} {
+		if !strings.HasPrefix(src, "@rules") {
+			src = "@rules 2.1\n" + src
+		}
+		p, _, errs := CompileBothWith(src, kids(t))
+		if got := texts(errs) + texts(p.OnSave); !strings.Contains(got, want) || strings.Contains(got, ofBlock) {
+			t.Errorf("%s\n%q\nwant %s", src, got, want)
+		}
+	}
+	// The editor knows them in their block only.
+	known := Known{Declares: kids(t)}
+	has := func(at int, name string) bool {
+		return slices.ContainsFunc(Complete(src, at, Connections, known).Items, func(x suggest.Item) bool { return x.Text == name })
+	}
+	first, second, last := strings.Index(src, "a.example/x"), strings.Index(src, "a.example and f(60)"), strings.Index(src, "b.example")
+	if !has(first, "level") || has(second, "level") || has(last, "level") || has(last, "f") || !has(last, "risk") || !has(second, "f") {
+		t.Error("completion")
+	}
+	if !has(strings.Index(src, "use lucky"), useWord) {
+		t.Error("no use behind local")
+	}
+	for at, want := range map[int]string{strings.Index(src, "level(3)"): "risk", strings.Index(src, "f(60)"): "over_limit"} {
+		i := AtWith(src, at, Connections, kids(t))
+		if i == nil || i.Defined == nil || !strings.Contains(i.Defined.Line, want) {
+			t.Errorf("%s: %+v", want, i)
+		}
+	}
+}

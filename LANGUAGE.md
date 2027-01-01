@@ -390,7 +390,7 @@ chat.example and danger(5) > 7 -> drop
 
 | | |
 |---|---|
-| Where it stands | above the first rule of the text, or of its place block; its names count in the whole text |
+| Where it stands | above the first rule of the text, or of its place block; its names count in the whole text, with `local use` only in [that block](#where-the-rules-go) |
 | `as` | gives a name that is taken already another one here |
 | A function that answers with yes or no | is a condition by itself: `over_limit(60)` |
 | One that answers with a number or a text | is compared: `danger(5) > 7` |
@@ -847,6 +847,8 @@ $shops and $seen -> drop
 - When the text is changed, a local `var` is again as it is written. A global one keeps
   what it was set to. What a rule with `for:` keeps on doing ends too, if it asks for a
   local `var`.
+- `global` and `local` stand in front of `const`, `var`, `fn` and
+  [`use`](#names-of-an-extension).
 - A `var` is one value for the policy rules and the MITM rules of the text.
 - A block stands by itself: not in an `if` or in another block.
 

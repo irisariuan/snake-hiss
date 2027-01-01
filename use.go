@@ -82,8 +82,9 @@ type Use struct {
 // used is a name of a use line.
 type used struct {
 	Use
-	tok token
-	d   *Declared // nil: not known, or it is not there
+	tok   token
+	d     *Declared // nil: not known, or it is not there
+	block int       // that it is local to, 0: none; only from usesIn
 	// Of a function: what it is as a fact, for the parentheses.
 	params []Param
 }
@@ -146,7 +147,9 @@ func (p *parser) use() (*stmt, error) {
 
 // onSave tells of what is wrong with a name of an extension, each thing once.
 func (c *checker) onSave(err error) {
-	k := *err.(*Error)
+	e := err.(*Error)
+	e.Text = shown(e.Text)
+	k := *e
 	if !c.saved[k] {
 		c.saved[k] = true
 		c.set.OnSave = append(c.set.OnSave, err)
@@ -192,11 +195,14 @@ func (c *checker) bring(st *stmt) {
 			continue
 		}
 		// Hiss can get a word later that the text has here: then it stays what the line says.
-		if c.taken(u.Name) || u.Name == "site" || slices.Contains(parts, u.Name) || c.triggers(u.Name) {
+		plain := shown(u.Name)
+		if c.taken(plain) || plain == "site" || slices.Contains(parts, plain) || c.triggers(plain) {
 			c.onSave(errAt(u.tok, "%s means something already: give this one another name, as in use %s as my_%s from extension %s", u.Name, u.Of, u.Of, quote(u.Extension, false)))
 		}
 		c.uses[u.Name] = u
-		c.set.Uses = append(c.set.Uses, u.Use)
+		as := u.Use
+		as.Name = plain
+		c.set.Uses = append(c.set.Uses, as)
 		if c.have == nil {
 			continue
 		}
@@ -569,9 +575,22 @@ func (c *checker) above(list []*stmt) {
 
 // usesIn are the names of extensions that a text has, also of one with mistakes.
 func usesIn(toks []token) (out []*used) {
+	var in []int
 	for i := range toks {
-		if p := (&parser{toks: toks, i: i}); p.uses() && (i == 0 || toks[i-1].kind == tNewline || toks[i-1].text == "{") {
+		at := i // of the line
+		if i > 0 && toks[i-1].kind == tWord && (toks[i-1].text == "global" || toks[i-1].text == "local") {
+			at--
+		}
+		if p := (&parser{toks: toks, i: i}); p.uses() && (at == 0 || toks[at-1].kind == tNewline || toks[at-1].text == "{") {
 			if st, err := p.use(); err == nil {
+				if at < i && toks[at].text == "local" {
+					if in == nil {
+						in = blocksOf(toks)
+					}
+					for _, u := range st.uses {
+						u.block = in[i]
+					}
+				}
 				out = append(out, st.uses...)
 			}
 		}

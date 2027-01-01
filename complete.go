@@ -46,7 +46,7 @@ func Complete(src string, cursor int, place *Place, k Known) *suggest.Completion
 	c := completer{w: w, src: src, place: w.place, known: k, names: visible(definitions(src), w.block), whole: Whole(src)}
 	if k.Declares != nil {
 		for _, u := range usesIn(all) {
-			if d := u.declared(k.Declares); d != nil {
+			if d := u.declared(k.Declares); d != nil && (u.block == 0 || u.block == w.block) {
 				c.uses = append(c.uses, known{u, d})
 			}
 		}
@@ -147,6 +147,9 @@ func (c *completer) all() {
 			}
 		}
 	case !w.begun && (is("global") || is("local")):
+		if c.newer {
+			c.add("keyword", useWord, "brings functions and triggers of an extension in")
+		}
 		for _, k := range definers {
 			c.add("keyword", k[0], k[1])
 		}
@@ -507,7 +510,7 @@ func definitions(src string) (out []Definition) {
 		out = append(out, d)
 	}
 	for _, u := range usesIn(toks) {
-		out = append(out, Definition{Name: u.Name, Kind: useWord, Start: u.tok.end - len(u.Name), End: u.tok.end, Line: useWord + " " + u.Of + " from extension " + quote(u.Extension, false)})
+		out = append(out, Definition{Name: u.Name, Kind: useWord, block: u.block, Start: u.tok.end - len(u.Name), End: u.tok.end, Line: useWord + " " + u.Of + " from extension " + quote(u.Extension, false)})
 	}
 	slices.SortStableFunc(out, func(a, b Definition) int { return a.Start - b.Start })
 	return out
@@ -556,12 +559,20 @@ func AtWith(src string, at int, place *Place, have Extensions) *Info {
 	info := &Info{Start: s.Start, End: s.End}
 	if s.Kind == SpanFunction || s.Kind == SpanTrigger {
 		toks, _ := lex(src)
-		for _, u := range usesIn(toks) {
+		uses := usesIn(toks)
+		block := 0
+		if slices.ContainsFunc(uses, func(u *used) bool { return u.block > 0 }) {
+			block = wordsAt(src, s.Start, place).block
+		}
+		for _, u := range uses {
+			if u.block != 0 && u.block != block {
+				continue
+			}
 			if u.Name != word && (u.Of != word || s.Start != u.tok.pos) {
 				continue
 			}
 			for _, d := range definitions(src) {
-				if d.Name == u.Name {
+				if d.Name == u.Name && d.block == u.block {
 					info.Text, info.Defined = d.Line, &d
 				}
 			}

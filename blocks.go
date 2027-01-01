@@ -115,7 +115,9 @@ func (c *checker) blocks(list []*stmt, main *Place) (rules, names []*stmt) {
 				global[in.name] = true
 			}
 			for _, u := range in.uses {
-				global[u.Name] = true
+				if !in.local {
+					global[u.Name] = true
+				}
 			}
 		}
 	}
@@ -176,7 +178,8 @@ func (c *checker) elsewhere(st *stmt) {
 // and where they are used.
 func (c *checker) locals(list []*stmt, global map[string]bool, block int, sum [sha256.Size]byte) {
 	own := map[string]bool{}
-	fns := map[string]bool{} // of these, what a name without $ can mean
+	fns := map[string]bool{}     // of these, what a name without $ can mean
+	brought := map[string]bool{} // of these, what a use line brings in: it can also start a rule
 	for _, st := range list {
 		if !st.local {
 			continue
@@ -184,7 +187,15 @@ func (c *checker) locals(list []*stmt, global map[string]bool, block int, sum [s
 		if global[st.name] { // twice in the block: names tells of it
 			c.fail(errAt(token{pos: st.pos, end: st.end}, "there is already something called %s", st.name))
 		}
-		own[st.name], fns[st.name] = true, st.what == "fn"
+		for _, u := range st.uses {
+			if global[u.Name] {
+				c.fail(errAt(u.tok, "there is already something called %s", u.Name))
+			}
+			own[u.Name], fns[u.Name], brought[u.Name] = true, true, true
+		}
+		if st.name != "" {
+			own[st.name], fns[st.name] = true, fns[st.name] || st.what == "fn"
+		}
 	}
 	if len(own) == 0 {
 		return
@@ -233,10 +244,16 @@ func (c *checker) locals(list []*stmt, global map[string]bool, block int, sum [s
 			}
 			if st.local {
 				st.name = name(st.name)
+				for _, u := range st.uses {
+					u.Name += sign
+				}
 			}
 			node(st.target)
 			for _, q := range st.parts {
 				if node(q.cond); q.on != nil {
+					if brought[q.on.name] {
+						q.on.name += sign
+					}
 					node(q.on.of)
 				}
 			}
