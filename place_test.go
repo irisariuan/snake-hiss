@@ -46,7 +46,7 @@ func TestPlace(t *testing.T) {
 		"if port == 1 {\n@place policy\na.example\n}":       "stands once",
 		"(a.example or\n@place policy\nb.example":           "is missing",
 		"@place mitm\n!a.example":                           "for the MITM tab",
-		"# a\n\n@rules 2\n@place mitm\na.example/x -> drop": "",
+		"# a\n\n@rules 2\n@place mitm\na.example/x -> drop": "unexpected",
 	} {
 		_, errs := Compile(src, Connections)
 		if !slices.ContainsFunc(errs, func(err error) bool { return strings.Contains(err.Error(), want) }) {

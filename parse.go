@@ -190,7 +190,11 @@ func parse(src string, place *Place) (out []*stmt, outs int, errs []error) {
 		}
 	}
 	if at, value, end := placeLine(toks); end > 0 {
-		switch goesIn(value) {
+		to := goesIn(value)
+		if place == nil {
+			to = nil
+		}
+		switch to {
 		case place:
 			p.i = end
 		case Interception:
