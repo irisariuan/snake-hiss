@@ -66,9 +66,10 @@ func TestLimits(t *testing.T) {
 					}
 					runtime.KeepAlive(s)
 				},
-				"Format": func() { Format(src) },
-				"Spans":  func() { Spans(src, Interception) },
-				"other":  func() { Complete(src, len(src), Interception, Known{}); At(src, len(src)/2, Interception) },
+				"Format":   func() { Format(src) },
+				"Spans":    func() { Spans(src, Interception) },
+				"Complete": func() { Complete(src, len(src), Interception, Known{}) },
+				"At":       func() { At(src, len(src)/2, Interception) },
 			} {
 				// The best of three, as in TestPathsTogether.
 				d := time.Hour
