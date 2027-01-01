@@ -24,8 +24,10 @@ does not change in 2.1. With each part, [LANGUAGE.md](LANGUAGE.md),
 | 14 | A night belongs to the day on which it began | `night_of == fri` |
 | 15 | Redirect to another port, and a second destination if the first fails | `redirect(x.example else y.example, port: 8443)` |
 | 16 | Time and variables in the rules of a router | |
-| 17 | A comma is parallel, or the line is refused | `replace("a", "b"), replace("b", "c")` |
+| 17 | Everything is unordered, unless you write an order | `replace("a", "b"), replace("b", "c")` |
 | 18 | Notes: a line can be right and still deserve a word | |
+| 19 | Lines that run in order | `sequence { ... }` |
+| 20 | Which line wins where two collide | `a.example -> route, prioritize(10)` |
 
 ```
 @rules 2.1                                         1  version line
@@ -153,9 +155,7 @@ written form is tried with transposition and equivalence.
 | Where | What is different |
 |---|---|
 | Something is not known yet, as the port at a lookup | There is a third answer, "not known". The laws above hold with it. But `x or not x` is then also not known instead of always true, and the connection waits (standard 8). Two lines can also wait where one line with `or` would not. What is done in the end is the same. |
-| Lines that overlap, with the same action and different arguments, as `drop` and `drop(reply: pretend)` | The smaller site says how it is done (10), else the first line. What is done is the same. |
-| `then` and `else` | are sequences: their order is their meaning (11, 15). |
-| A policy and its rule lists | are a sequence too (17). |
+| `then`, `sequence { }` and `else` | are ordered: their order is their meaning (11, 15, 19). Nothing else is. |
 | `not` with the contents of a body or a message | That a text is not in there is known only at the end, so `not` is refused there, also twice. |
 | A router | It takes some forms only as they are, such as `redirect` for a site by itself. What it cannot do, it refuses with the reason. |
 | A variable | All conditions see its value from before the match, so the order of the lines does not matter. |
@@ -243,8 +243,8 @@ on join("Home"|"Office") -> set($safe, true)
 
 ## 5. Types of a parameter
 
-`?` means "or nothing" for what stands in front of it. `[]` means several, parallel: the
-order does not matter. `<>` means several in sequence: one after the other.
+`?` means "or nothing" for what stands in front of it. `[]` means several, unordered: the
+order does not matter. `<>` means several, ordered: one after the other.
 
 | Type | Takes | `fn f(a: TYPE)` can be called as |
 |---|---|---|
@@ -257,7 +257,7 @@ order does not matter. `<>` means several in sequence: one after the other.
 | `site<>` | one or more sites, tried in this order | `f(x.example)` `f(x.example else y.example)` |
 
 - Inside of the function a parameter with `[]` is one value, as each call gets one (4).
-- `<>` goes with `site` only: the one sequence of values there is, is where `redirect`
+- `<>` goes with `site` only: the one ordered choice of values there is, is where `redirect`
   leads (15). For the others it is refused, and the message says so.
 - `[]` works for every type that a parameter can have, but for `condition`: several
   conditions are one, joined with `or`. A function that says what to do takes no `[]`.
@@ -422,17 +422,21 @@ www.a.example                   -> redirect(y.example)
 | Case | What happens |
 |---|---|
 | One site is in the other: a name below it, `=name`, a name in a group or pattern that it fits, a smaller network, a longer path | The smaller one counts for its part, the larger one for the rest. If the smaller line has a condition that is not true, the larger one counts there too. |
+| A line has a `prioritize` | The higher number counts first, whatever the size of the site (20). |
 | The same destination | They can overlap as they like. |
 | Nothing in common: other sites, `x` and `not x`, `if` and `else`, `port == 80` and `port == 443`, two times that do not meet | fine |
-| They overlap, and none is in the other: `~ads` and `a.example`, the same site with two conditions, a name and an address | **Refused** when you save, and `and not` is offered: `~ads and not a.example`. |
+| They overlap, and none is in the other: `~ads` and `a.example`, the same site with two conditions, a name and an address | **Refused** when you save, and `and not` or `prioritize` is offered: `~ads and not a.example`. |
 | Snake cannot tell whether they overlap, as two regular expressions, or `network("Home")` and `network("Office")` | counts as an overlap |
 | `redirect(x.example\|y.example)` | **refused**: that is two destinations |
-| A policy and its rule lists | The policy's own lines come first, then each list in its order, as today: you cannot always change a list. |
+| A policy and its rule lists | the same: see 20 |
 | A connection that not everything is known about | waits as long as a smaller line could still count (standard 8). |
 
-It is the same for `fake` and `rewrite`, and for the value that `set` gives one variable.
-`!` and `drop` come before all of them, then `redirect`, then `route`, as today. It costs
-no protection, as the tunnel and the kill switch are those of the policy in any case.
+It is the same for `fake` and `rewrite`, and for the value that `set` gives one variable. It
+costs no protection, as the tunnel and the kill switch are those of the policy in any case.
+
+Two lines can say the same action with different arguments. What one leaves out, the other
+can say: `~ads -> drop` and `a.example -> drop(reply: pretend)` go together. Only two
+different values for the same argument collide.
 
 ## 11. then: one action after another succeeded
 
@@ -609,26 +613,30 @@ nas.example and port == 443 -> redirect(192.0.2.10 else 192.0.2.11, port: 8443)
 **Stays refused there, with the reason:** `port`, `protocol`, `app`, `network`, `on join`, `on leave`
 (the router does not see them), `device` and `group` (chosen in the policy).
 
-## 17. A comma is parallel, or the line is refused
+## 17. Everything is unordered, unless you write an order
 
-| | **Parallel** | **Sequence** |
+| | **Unordered** | **Ordered** |
 |---|---|---|
 | Means | The order does not matter. All see the same original, and are done at once. | One after the other; the next one depends on the one before. |
 | Values | `(a\|b)`, `or`, `[80, 443]`, `"A"\|"B"`: type `text[]` | `x else y`: the next one after a failure, type `site<>` |
 | Actions | `,` | `then`: the next one after success |
-| Lines of a text | always | |
-| A policy, then its rule lists | | always, as you cannot always change a list |
+| Lines of a text | always | only in `sequence { }` (19) |
+| A policy and its rule lists | always | |
+
+**Everything is unordered. An order exists only where you write it**, with `then`, `sequence { }` or
+`else`. That is standard 17. That the headers of a request leave before its body is no order
+of rules: a request is made that way.
 
 So `replace("a", "b"), replace("b", "c")` makes `b c` out of `a b`, in whichever order the
 two are written. Today it makes `c c`.
 
-**If Snake cannot be sure that two things are parallel, that is an error** when you save. The
-message offers `then` where that fits. It is the same for two actions behind one comma and
+**If Snake cannot be sure that two things are unordered, that is an error** when you save. The
+message offers `then`, `sequence { }` or `prioritize` where they fit. It is the same for two actions behind one comma and
 for two lines whose sites overlap.
 
-| Two of these, for the same request | Parallel, if |
+| Two of these, for the same request | Unordered, if |
 |---|---|
-| `replace`, `remove` in the same part | both look for plain texts, and these can never overlap: none is in the other, and none begins as the other ends. A regular expression beside another change of the same part is refused. |
+| `replace`, `remove` in the same part | both look for plain texts, and these can never overlap: none is in the other, and none begins as the other ends. A regular expression beside another change of the same part collides. |
 | the same, and both put the same text there | always, for plain texts, also if they overlap: the match that begins first counts, then the longest. `replace("ab", "x"), replace("bc", "x")` makes `xc` out of `abc`, in any order. |
 | the same, and a text to look for has a `$name` in it | A `const` is known when you save, so it is like any text. For a `var` Snake looks for a proof, see below. A part of the request such as `$path` can be anything. |
 | `replace` or `remove`, and `append` | always: what is added is not searched |
@@ -654,15 +662,13 @@ line if it finds a **proof**:
 | It takes too long to tell | Snake stops at a fixed limit. What is not proven is refused. |
 | None | `$v` can get a value from outside, as from a part of the request or a fact. The line is refused, and the message names `$v` and the line that gives it that value. |
 
-The ways out are a condition, a `const`, or `then`. The same proof is used for every pair in
+The ways out are a condition, a `const`, `then`, `sequence { }` or `prioritize`. The same proof is used for every pair in
 the table. A value that was kept from before the text was changed, and is not among those that
 the text can give, no longer counts: the variable starts anew.
 
 - Two exact doubles are one: `a.example, www.a.example -> append("x")` adds it once, and so do
   the two lines that it stands for.
-- **There is no form for "B after A, whatever A did".** It is missed in one case: two regular
-  expressions that change the same body. They can be joined into one, or follow each other
-  with `then`.
+- "B after A, whatever A did" is `sequence { }` with a line for each.
 - A text to look for that is empty at the moment, as of a `var` that was never set, finds nothing.
 - Snake does such things in one pass, so it costs no more than today.
 
@@ -675,10 +681,94 @@ is saved, and the editor shows a note on it.
 |---|---|
 | `a.example, b.example and port == 443` | "The port counts for `b.example` only." It is short for `a.example, (b.example and port == 443)`, as × comes before +. |
 | `$mode == "x" -> drop`, and nothing ever gives `$mode` that value | "This line never counts: `$mode` is never `x`." |
-| `www.a.example -> route` below `a.example -> redirect(x.example)` | "This line never counts: line 1 redirects it, and `redirect` comes before `route`." |
+| `www.a.example -> route` and `a.example -> redirect(x.example)` | "This line never counts: line 1 redirects it, and `redirect` comes before `route`." |
+| `a.example -> route` and `ads.a.example -> drop` | "`drop` takes 1 site away from this line: ads.a.example." For many, the count and three examples. |
+| `a.example -> route, prioritize(10)` and `a.example -> drop` | "This line lifts a block: line 2." |
 
 `a.example or b.example and port == 443` stays refused, as today: `or` and `and` look alike,
 and a comma does not. It was never a short form.
+
+## 19. sequence { }: lines that run in order
+
+| | |
+|---|---|
+| **Form** | `sequence {`, the rules, and `}` on a line of its own |
+| **Means** | The changes of these lines are made from top to bottom, and each sees what those before it made. A line that does not match, or finds nothing, is skipped, and the next one goes on. |
+| **The difference to `then`** | `then` goes on only after a success. |
+| **Conditions** | of all its lines are asked before the first one does anything, as everywhere. So a `set` in one line does not change whether the next one matches. |
+| **`set` twice** | of one variable: the last one that matches stays. |
+| **What it does not change** | which of `drop`, `redirect`, `fake`, `rewrite` and `route` wins: that is a matter of priority (20). |
+| **Towards other lines** | The block as a whole is unordered towards all lines outside, and the same proofs are asked for (17). |
+| **Where** | in policy rules and in MITM rules, in a place block, in an `if`, and in a rule list. An `if` can stand in it. |
+| **Refused** | a `sequence` in a `sequence`, as it says nothing more; `const`, `var`, `fn`, `use` or a place block in it; a line that changes what an earlier line of the block lets go already, as headers behind a body (the parts are in 11). |
+| **Cost** | as the changes of one line behind the other today |
+
+```
+@rules 2.1
+@place mitm
+sequence {
+  a.example -> replace(/[0-9]+/, "n", in: response_body)
+  a.example -> replace(/n+/, "N", in: response_body)
+}
+```
+
+## 20. prioritize, and who wins
+
+Where two lines collide, the one with the higher **priority** counts. Priority has two numbers,
+and they are compared in this order:
+
+| | Number | Who says it |
+|---|---|---|
+| 1 | the one from `prioritize(N)`; without it 0 | you, for a line |
+| 2 | the **built-in number** of the action | Hiss. Nobody can change it. |
+
+| In policy rules | Built-in number | In MITM rules | Built-in number |
+|---|---|---|---|
+| `drop` | 30 | `drop` | 40 |
+| `redirect` | 20 | `fake` | 30 |
+| `route` | 10 | `rewrite` | 20 |
+
+These are in the same order as today, so nothing changes its result. All other actions have
+no number, as they never exclude each other. If both numbers are equal, the smaller site
+counts (10). If there are still two results, the line is refused.
+
+It is a **maximum**, and a maximum does not care for order: *max(a, b) = max(b, a)*. So it is no
+hidden order (standard 17).
+
+| | |
+|---|---|
+| **Form** | `TRIGGER -> ACTION, prioritize(10)` |
+| **Number** | a whole number from -1000 to 1000, known when you save: a `const` can stand there, a `var` cannot |
+| **Counts for** | the whole line. Once in a line. |
+| **Above a `drop`** | A higher number lifts a line above a `drop`, as you wrote it down. The editor shows each block that it lifts. |
+| **Changes that collide** | `replace("a", "b")` and `replace("a", "c")` in two lines: only the one with the higher number is done. What does not collide is done in any case. |
+| **Not known yet** | If a line with a higher number could still match, nothing is decided, and the traffic waits or stops (standard 8). |
+| **`!`** | stands above all numbers: it leaves the site to other policies, and has no `->`. |
+| **Protection** | It compares lines of rules, and nothing else. The kill switch, the tunnel, and the privacy settings of a policy are not rules, and no number reaches them. |
+| **Refused** | alone on a line (`-> prioritize(10)`); twice; with `!`; a broken number |
+
+```
+@rules 2.1
+~ads                -> drop
+ads.shop.example    -> route, prioritize(10)
+```
+
+**A policy and its rule lists** are unordered as well:
+
+1. Each text finds the line that counts in it, by both numbers.
+2. These lines are compared with each other. The number of a list does not count there, it
+   is 0: a list that comes from elsewhere cannot lift itself above your policy. The number of a
+   line of the policy itself counts.
+3. If there are still two results, you get an error when you save. It names the list and the line. The
+   way out is a line of your own with `prioritize`.
+
+**A list that changes later by itself** can collide only then. The policy goes on working. The
+connections or requests for which there are two results are blocked, Activity says why, and
+the policy shows a note. So nothing is guessed, and a list gains no power, as it can block
+with `drop` already.
+
+A policy or a list in version 2 keeps its order, as before. Which **policy** takes a connection
+is no question of Hiss: it is the order that you give the policies in the app.
 
 ## Corrections to the documents
 
@@ -688,9 +778,9 @@ Nothing changes in what rules do.
 |---|---|---|
 | LANGUAGE.md, "Which rule wins" | It says "whatever the order of the lines", and then "the first counts". | Goes away with 10. In a 2.1 text the order of lines never counts. |
 | STANDARDS.md, 4 | It forbids abbreviations, but `fn`, `var`, `const`, `param`, `id`, `pid`, `tcp`, `mon` and the units exist. | Write these down as the exception, as you agreed. New ones need a yes. |
-| STANDARDS.md | It has no standard for the laws. | Add standard 16. |
+| STANDARDS.md | It has no standard for the laws, and none for order. | Add standards 16 and 17. |
 | STANDARDS.md, 1 | It allows no new signs. | Write `[]`, `<>` and `?` in types, the markers, `use`, `then` and `else` between values down as exceptions. |
-| STANDARDS.md, 10 | It says that nothing changes when lines are sorted. | Holds from 2.1 on, by 10 and 17. |
+| STANDARDS.md, 10 | It says that nothing changes when lines are sorted. | Holds from 2.1 on. It is written anew: priority decides, not the line (20). |
 | GLOSSARY.md | `connected(SITE)` "takes no group and no choice". | Changes with section 4. |
 | LANGUAGE.md, commas between actions | It does not say in which order they are done. | Write down sections 11 and 17. |
 | LANGUAGE.md and the help for `network` | They say "the Wi-Fi or other network the device is on". It is the name of a saved router. | Say that. |
@@ -698,7 +788,7 @@ Nothing changes in what rules do.
 ## Order of the work
 
 1. The tests of the laws, and standard 16
-2. The language here: sections 1 to 6, 10 to 12, 14, 17, 18, and the forms of 13 and 15
+2. The language here: sections 1 to 6, 10 to 12, 14, 17 to 20, and the forms of 13 and 15
 3. Section 7, here and in the apps' core
 4. The apps' core: 8, 9, 13, 15
 5. The router: 8, 9, 15, 16. Its converter writes the smaller site of two redirects first.
