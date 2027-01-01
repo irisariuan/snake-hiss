@@ -936,6 +936,21 @@ func (v values) and(w values) values {
 	return v
 }
 
+// apart: they have nothing in common.
+func (v *values) apart(w *values) bool {
+	if !v.number {
+		return v.and(*w).none()
+	}
+	for _, a := range v.spans {
+		for _, b := range w.spans {
+			if a[0] <= b[1] && b[0] <= a[1] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (v values) none() bool {
 	if v.number {
 		return len(v.spans) == 0
@@ -998,7 +1013,13 @@ type lying struct {
 	sites [][]*Node // nil: too many to tell
 	only  bool      // nothing but these decides
 	facts *so       // what it says of facts
+	can   []canBe   // the same, to go through it quickly
 	never bool
+}
+
+type canBe struct {
+	fact string
+	values
 }
 
 func (c *comparing) of(r *Rule) *lying {
@@ -1013,6 +1034,9 @@ func (c *comparing) of(r *Rule) *lying {
 			} else if _, _, ok := valuesOf(k); ok {
 				l.never = l.never || l.facts.add(k)
 			}
+		}
+		for fact, v := range l.facts.can {
+			l.can = append(l.can, canBe{fact, v})
 		}
 		c.made[r] = l
 	}
@@ -1077,9 +1101,11 @@ func (c *comparing) meet(r, o *Rule) bool {
 		return false
 	}
 	c.skips(8)
-	for of, v := range x.facts.can { // the quick way
-		if w, had := y.facts.can[of]; had && v.number == w.number && v.and(w).none() {
-			return false
+	for i := range x.can { // the quick way
+		for j := range y.can {
+			if v, w := &x.can[i], &y.can[j]; v.fact == w.fact && v.number == w.number && v.apart(&w.values) {
+				return false
+			}
 		}
 	}
 	apart := true
