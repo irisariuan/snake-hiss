@@ -163,7 +163,7 @@ func (c *completer) all() {
 		c.arguments(c.call(), p)
 	case !w.begun || is("(") || is("|") || is(",") || is("and") || is("or") || is("not") || is("if") || is("!") || is("="):
 		c.conditions(!w.begun)
-	case p.kind == tWord && find(c.place.Facts, p.text, func(f Fact) string { return f.Name }) != nil && !w.do:
+	case p.kind == tWord && c.w.fact(p.text) != nil && !w.do:
 		c.operators(true)
 		c.goesOn()
 	case !w.do:
@@ -194,7 +194,7 @@ func (c *completer) operators(all bool) {
 
 func (c *completer) actions() {
 	on := c.triggers()
-	for _, a := range c.place.actions(versionRe.FindString(headRe.FindString(c.src)) == "2") {
+	for _, a := range c.place.actions(c.old()) {
 		if !slices.ContainsFunc(on, func(t Trigger) bool {
 			return t.Actions != nil && !slices.Contains(t.Actions, a.Name) || a.On != nil && !slices.Contains(a.On, t.Name)
 		}) {
@@ -278,11 +278,14 @@ func (c *completer) conditions(begin bool) {
 			c.add("name", u.Name, u.d.as(u.Name))
 		}
 	}
-	for _, f := range c.place.Facts {
+	for _, f := range c.place.facts(c.old()) {
 		c.add("keyword", f.Name, f.Doc)
 	}
 	c.sites()
 }
+
+// old: the text is in version 2.
+func (c *completer) old() bool { return versionRe.FindString(headRe.FindString(c.src)) == "2" }
 
 func (c *completer) sites() {
 	for _, s := range c.known.Sites {
@@ -299,7 +302,7 @@ func (c *completer) compared() {
 		if slices.ContainsFunc(c.uses, func(u known) bool { return u.Name == toks[i].text }) {
 			return
 		}
-		if f := find(c.place.Facts, toks[i].text, func(f Fact) string { return f.Name }); f != nil && toks[i].kind == tWord {
+		if f := c.w.fact(toks[i].text); f != nil && toks[i].kind == tWord {
 			c.values(f.Kind, f.Words)
 			if f.Name == "method" {
 				for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {

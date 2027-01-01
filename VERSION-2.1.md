@@ -576,7 +576,7 @@ games.example and night_of == fri and time in 22:00..07:00 -> drop
 | `night_of == fri and time in 22:00..07:00` | no | **yes** | **yes** | no |
 | `weekday == fri and time in 22:00..07:00` (version 2) | **yes** | **yes** | no | no |
 
-Who really means the second writes `weekday == fri and (time >= 22:00 or time < 07:00)`.
+Who really means the second writes `weekday == fri and (time >= 22:00 or time <= 07:00)`.
 
 ## 15. redirect: a port, and a second destination
 

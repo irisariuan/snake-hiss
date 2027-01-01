@@ -137,6 +137,7 @@ type words struct {
 	do    bool // behind ->
 	begun bool
 	equal bool    // behind the = of a definition
+	old   bool    // the text is in version 2
 	use   bool    // it is a line that brings names of an extension in
 	calls []token // the name in front of each ( that is open
 	// In a place block: where the lines outside of it go, and how many { are open.
@@ -148,13 +149,24 @@ type words struct {
 
 // next begins a new line.
 func (w *words) next() {
-	*w = words{place: w.place, main: w.main, braces: w.braces, block: w.block, blocks: w.blocks}
+	*w = words{old: w.old, place: w.place, main: w.main, braces: w.braces, block: w.block, blocks: w.blocks}
+}
+
+// fact is the one with this name that the text can ask for; nil: none.
+func (w *words) fact(name string) *Fact {
+	f := find(w.place.Facts, name, func(f Fact) string { return f.Name })
+	if f != nil && f.New && w.old {
+		return nil
+	}
+	return f
 }
 
 func (w *words) pass(t token) {
 	if t.kind == tNewline || t.kind == tHead {
-		if t.kind == tHead && versionRe.FindString(t.text) != "2" {
-			w.place = Connections // the text says itself what goes where
+		if t.kind == tHead {
+			if w.old = versionRe.FindString(t.text) == "2"; !w.old {
+				w.place = Connections // the text says itself what goes where
+			}
 		}
 		if to := goesIn(w.prev); w.first.text == placeWord && to != nil {
 			w.place = to
@@ -301,13 +313,13 @@ func (w *words) kind(toks []token, i int, text string) string {
 		if call {
 			return SpanFunction
 		}
-		if find(w.place.Facts, text, func(f Fact) string { return f.Name }) != nil && !w.inAction() {
+		if w.fact(text) != nil && !w.inAction() {
 			return SpanFact
 		}
 		return SpanValue
 	case wordValue(text):
 		return SpanValue
-	case name && find(w.place.Facts, text, func(f Fact) string { return f.Name }) != nil:
+	case name && w.fact(text) != nil:
 		return SpanFact
 	case name && call:
 		return SpanFunction

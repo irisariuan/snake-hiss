@@ -56,6 +56,8 @@ type Fact struct {
 	// Capitals: its words are in capital letters.
 	Capitals bool
 	Max      float64 // of a number; 0: any
+	// New: it came with version 2.1, so a text in version 2 does not have it.
+	New bool
 }
 
 // Action is something that a rule can do.
@@ -255,6 +257,7 @@ type checker struct {
 	outIf     bool                        // a line with ! is in an if
 	more      func(s *Set, r *Rule) error // Place.Check
 	old       bool                        // the text is in version 2
+	dated     bool                        // it may ask for a day, see nights
 	uses      map[string]*used
 	have      Extensions
 	saved     map[Error]bool  // is in Set.OnSave
@@ -287,7 +290,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	if !whole {
 		main = place
 	}
-	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
+	c := &checker{dated: !old && (strings.Contains(src, "weekday") || strings.Contains(src, "night_of")), place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, old: []bool{old}, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
@@ -610,7 +613,7 @@ func byAddress(n *Node) bool {
 }
 
 func (c *checker) fact(name string) *Fact {
-	if i := slices.IndexFunc(c.place.Facts, func(f Fact) bool { return f.Name == name }); i >= 0 {
+	if i := slices.IndexFunc(c.place.Facts, func(f Fact) bool { return f.Name == name && !(f.New && c.old) }); i >= 0 {
 		return &c.place.Facts[i]
 	}
 	return nil
@@ -717,6 +720,11 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 	}
 	if x := bare(n, c.set.Vars); x != nil {
 		return nil, isBare(x)
+	}
+	if c.dated {
+		if err = c.nights(r.Target); err != nil {
+			return nil, err
+		}
 	}
 	if x := c.noSite(r); x != nil {
 		return nil, errAt(x.tok, "on %s there is no connection, so nothing goes to %s", c.startOf(r).Name, x)
@@ -1815,6 +1823,9 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 	}
 	f := c.fact(n.Text)
 	if f == nil {
+		if find(c.place.Facts, n.Text, func(f Fact) string { return f.Name }) != nil {
+			return nil, newer(c.old, n.tok)
+		}
 		if len(n.Args) == 0 {
 			return nil, errAt(n.tok, "%q is no site and no fact: write %s.example, or =%s for a device with that name", n.Text, n.Text, n.Text)
 		}

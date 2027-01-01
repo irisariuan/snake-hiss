@@ -20,6 +20,7 @@ var connectionFacts = []Fact{
 	{Name: "protocol", Doc: "how it connects", Kind: Word, Words: []string{"tcp", "udp", "quic"}},
 	{Name: "time", Doc: "the time of day on the device", Kind: Time},
 	{Name: "weekday", Doc: "the day of the week on the device", Kind: Word, Words: []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}},
+	{Name: "night_of", Doc: "the day on which the night began: that of fri goes from noon on Friday to noon on Saturday", Kind: Word, Words: []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}, New: true},
 	{Name: "connected", Doc: "the device has a connection to that site now", Kind: Bool, Params: []Param{{Name: "to", Doc: "the site", Kind: Site, Several: true, Must: true}}},
 }
 

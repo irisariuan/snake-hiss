@@ -27,6 +27,14 @@ func (p *Place) actions(old bool) []Action {
 	return slices.DeleteFunc(slices.Clone(p.Actions), func(a Action) bool { return a.New })
 }
 
+// facts are those that a text has.
+func (p *Place) facts(old bool) []Fact {
+	if !old {
+		return p.Facts
+	}
+	return slices.DeleteFunc(slices.Clone(p.Facts), func(f Fact) bool { return f.New })
+}
+
 // prioritize is the action that gives its line a number.
 const prioritize = "prioritize"
 
