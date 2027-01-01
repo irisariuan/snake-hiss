@@ -680,13 +680,18 @@ func TestRenameExtensions(t *testing.T) {
 	}
 }
 
-// An address in a group is one, as it is by itself.
-func TestAddressInGroup(t *testing.T) {
+// What reads as an address is one, however it is written.
+func TestAddresses(t *testing.T) {
 	for _, x := range [][2]string{
 		{"(10.0.0.1|10.0.0.2) -> drop", "(10.0.0.1 or 10.0.0.2) -> drop"},
 		{"10.0.0.(1|2) -> drop", "(10.0.0.1 or 10.0.0.2) -> drop"},
 		{"(10.0.0.2/31|a.example) -> drop", "(10.0.0.2/31 or a.example) -> drop"},
 		{"(as1|2001:db8::1|a.example) -> drop", "(AS1 or 2001:db8::1 or a.example) -> drop"},
+		{"(10.0.0.1|10.1.0.0)/16 -> drop", "(10.0.0.0/16 or 10.1.0.0/16) -> drop"},
+		{"const n = 1\n(10.0.0.$n|a.example) -> drop", "(10.0.0.1 or a.example) -> drop"},
+		{"fn h(n: number) = 10.0.0.$n\nh(1) -> drop", "10.0.0.1 -> drop"},
+		{"=10.0.0.1 -> drop", "10.0.0.1 -> drop"},
+		{"site('10.0.0.1') -> drop", "10.0.0.1 -> drop"},
 		{"** -> drop\n!(10.0.0.1|a.example)", "** -> drop\n!(10.0.0.1 or a.example)"},
 	} {
 		a, b := must(t, x[0], Connections), must(t, x[1], Connections)

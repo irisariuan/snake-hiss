@@ -1362,11 +1362,8 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 		return c.site(text, n.tok)
 	case OpRegex:
 		return c.site("/"+n.Text+"/", n.tok)
-	case OpAddr:
-		p, _ := isAddress(n.Text)
-		return &Node{Op: OpAddr, Text: n.Text, tok: n.tok, m: &matcher{net: p}}, nil
-	case OpNet:
-		return &Node{Op: OpNet, Text: n.Text, tok: n.tok, m: &matcher{}}, nil
+	case OpAddr, OpNet:
+		return c.address(n.Text, n.tok)
 	case OpFact:
 		return c.call(n, in, depth)
 	case OpCompare:
@@ -1533,11 +1530,38 @@ type listed struct {
 	fact string
 }
 
+// address compiles an address, a network or a network number; nil if text is
+// none.
+func (c *checker) address(text string, t token) (*Node, error) {
+	n := &Node{Op: OpAddr, Text: text, tok: t, m: &matcher{}}
+	var ok bool
+	if n.m.net, ok = isAddress(text); !ok {
+		if n.Op, n.Text = OpNet, strings.ToUpper(text); !asnRe.MatchString(text) {
+			return nil, nil
+		}
+	}
+	// Where sites are opened nobody tells the address, and a drop counts for what
+	// is not known: it would block every site.
+	if c.place.Paths {
+		return nil, errAt(t, "sites are opened by their names: write a name here, not an address or a network number")
+	}
+	return n, nil
+}
+
 // site compiles a pattern for names with its path.
 func (c *checker) site(text string, t token) (*Node, error) {
 	n := &Node{Op: OpSite, Text: text, tok: t, m: &matcher{}}
 	if text == "" || text[0] == '!' {
 		return nil, errAt(t, "a site goes here, as in example.com")
+	}
+	// No site has an address for a name, so what reads as one is one here too:
+	// of a group, with a $name in it, in site("...") or behind =.
+	bare := text
+	if !strings.Contains(text, "/") {
+		bare = strings.TrimPrefix(text, "=")
+	}
+	if n, err := c.address(bare, t); n != nil || err != nil {
+		return n, err
 	}
 	if len(text) > maxSite {
 		return nil, errAt(t, "this is too long for a site")

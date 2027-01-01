@@ -661,14 +661,6 @@ func (p *parser) group(t token, before string) (*Node, error) {
 			return nil, errAt(p.cur(), "in parentheses inside a name go only names with | between them, as in (www|api).(a|b).example")
 		}
 	}
-	// What is an address by itself is one here too, as no site has such a name.
-	for _, k := range n.Kids {
-		if _, ok := isAddress(k.Text); ok {
-			k.Op = OpAddr
-		} else if asnRe.MatchString(k.Text) {
-			k.Op, k.Text = OpNet, strings.ToUpper(k.Text)
-		}
-	}
 	if len(n.Kids) == 1 {
 		return n.Kids[0], nil
 	}
