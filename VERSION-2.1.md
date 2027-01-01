@@ -19,11 +19,16 @@ does not change in 2.1. Once it is agreed, [LANGUAGE.md](LANGUAGE.md),
 | 9 | Rule lists with MITM rules | | chosen on a card |
 | 10 | Redirects that cover each other are refused | | **open** |
 | 11 | The next action only if the one before it succeeded | `run("Check order") then set($paid, true)` | asked; the word `then` is **open** |
+| 12 | Names count in the whole text, or only in their block | `global const` `local const` | asked |
+| 13 | Turn a policy on or off when the network changes | `on join("Home") -> turn_off("Work VPN")` | asked; the limit is **open** |
+| 14 | A night belongs to the day on which it began | `night == fri` | asked; the word `night` is **open** |
+| 15 | Redirect to another port | `redirect(b.example, port: 8443)` | asked |
+| 16 | Time and variables in the policy rules of a router | | asked |
 
 ```
 @rules 2.1                                         1  version line
 use over_limit from extension "Kids time"          7  use line
-const shops = (shop.example|store.example)            names for all blocks
+const shops = (shop.example|store.example)            global: counts in the block too
 
 $shops and not network("Home"|"Office") -> drop    4  policy rules
 games.example and over_limit(60)        -> drop
@@ -36,7 +41,7 @@ games.example and over_limit(60)        -> drop
 ## What the lines with @ are called
 
 A line that begins with `@` says something about the text, and is no rule. Together they
-are the **directives**.
+are the **markers**: they describe the text and do nothing by themselves.
 
 | Name | Form | What it says |
 |---|---|---|
@@ -85,9 +90,8 @@ Pasted into the policy rules, this says: "these rules are for the MITM tab".
 | **Form** | `@place policy {` or `@place mitm {`, the rules, and `}` on a line of its own |
 | **Means** | The rules in it go there. Rules outside of all blocks are policy rules. |
 | **How many** | As many as you like, in any order, so one long list can have sections. All blocks for one place count together, from top to bottom. |
-| **Names above the first block** | `const`, `var`, `fn` and `use` there count in every block. A `var` there is one value, which policy rules and MITM rules share. |
-| **Names in a block** | count only in that block. |
-| **Refused** | a block in a block or in an `if`; a name in a block that is also above the blocks; a name outside of the blocks, but below the first one; a place line in the same text; a missing `}`. |
+| **Names** | count in the whole text, also those from inside a block, unless they say `local` (12). |
+| **Refused** | a block in a block or in an `if`; a place line in the same text; a missing `}`. |
 
 ```
 @rules 2.1
@@ -97,7 +101,7 @@ var seen = false
 $shops and $seen -> drop
 
 @place mitm {
-  const ads = "/ads/"
+  local const ads = "/ads/"
   $shops and request_url contains $ads -> set($seen, true)
 }
 ```
@@ -206,7 +210,7 @@ games.example and over_limit(60) and not $bonus -> drop
 | | |
 |---|---|
 | **What you see** | A policy in version 2 or 2.1 has one tab, **Rules**, with one text. MITM rules stand in place blocks. A line above it counts them: "Opens HTTPS: 3 rules". The switch "Intercept Sites That Need It" stands below. |
-| **A policy in version 2 from before** | is shown as one text, its MITM rules in a block at the end. It is only saved that way, and as 2.1, when you change something and save. |
+| **A policy in version 2 from before** | is shown as one text, its MITM rules in a block at the end. A name that both had gets `local` in front. It is only saved that way, and as 2.1, when you change something and save. |
 | **How it is saved** | as the one text that you wrote. Rules and MITM rules are no longer two settings. |
 | **Version 1** | keeps its two tabs. |
 | **Rules from another device** | policy rules count at once, as today. New MITM rules wait for your yes, as today, and the ones you agreed to before count meanwhile. |
@@ -231,6 +235,9 @@ Nothing says so today:
 a.example     -> redirect(x.example)
 www.a.example -> redirect(y.example)
 ```
+
+Actions side by side cannot solve this: one connection can only go to one place, so one
+of the two has to win.
 
 **Suggestion:** a 2.1 text refuses the second line: "this line never counts, as line 1
 redirects it already". The other way round both count and nothing changes. So turning
@@ -292,6 +299,111 @@ say so yet, and will.
 to this list covers. `then` is a whole word and reads as a sentence (4), and is refused
 there today, so no saved rule changes (13). Parallel actions are not part of the language.
 
+## 12. global and local
+
+| | |
+|---|---|
+| **Form** | `global` or `local` in front of `const`, `var`, `fn` or `use` |
+| **Means** | A global name counts in the whole text, above and below its line, in and outside of all blocks. A local name counts only in the place block where it stands. |
+| **Without the word** | The name is global. |
+| **"Whole text"** | One policy, or one rule list. No name is shared between policies, or between a policy and its lists, as today. |
+| **A global `var`** | is one value, which policy rules and MITM rules share. |
+| **The same local name in two blocks** | is allowed: these are two different things. |
+| **Refused** | a local name that is also global, as `$name` would then mean two things (standard 2); the same global name twice, also in two blocks; `local` outside of a block; either word in an `if`, where no name can be given today either. |
+
+```
+@rules 2.1
+$shops -> route                              # from the block below: it is global
+
+@place mitm {
+  const shops = (shop.example|store.example)
+  local const ads = "/ads/"
+  $shops and request_url contains $ads -> drop
+}
+```
+
+`global` says what is so anyway. That is an exception to standard 3, which you asked for.
+
+## 13. Policies on and off when the network changes
+
+Why it was refused: a limit that we chose, not a technical one. `turn_on` and `turn_off`
+change a switch that stays so, and only the clock was allowed to do that.
+
+| | |
+|---|---|
+| **Form** | `on join("Home") -> turn_on("X")`, `on join("Home") -> turn_off("X")`, `on leave("Home") -> turn_on("X")` |
+| **Means** | The switch of the policy changes, and stays so until someone or another rule changes it, as by the clock. |
+| **If Snake was not running** | It remembers the last network. When it starts somewhere else, `on leave` and `on join` start then, so a policy does not stay off by accident. |
+| **Refused** | `turn_off` with `on leave` (**open**, see below); in a rule list, as today; on a router, which joins no network. |
+
+**Can someone fake the network?** Not by its name. `"Home"` is the name you gave to a
+router with Snake that is saved in the app, not the name of the Wi-Fi. The app knows it by
+its key: the router has to sign a new number each time. Another Wi-Fi called "Home" is
+not "Home".
+
+**Why no `turn_off` with `on leave`:** to *be* on a network needs that proof, but to *leave*
+it needs only silence. Someone on your network who blocks the router's answer could turn
+your VPN off that way. Turning one **on** then is always safe.
+
+```
+@rules 2.1
+on join("Home")  -> turn_off("Work VPN")
+on leave("Home") -> turn_on("Work VPN")
+```
+
+## 14. night
+
+| | |
+|---|---|
+| **Form** | `night == fri`, `night in [fri, sat]`: a new fact, with the same words as `weekday` |
+| **Means** | The day on which the night began. The night of Friday goes from Friday 12:00 to Saturday 12:00. |
+| **Changes with it** | `weekday` together with a time past midnight is refused in 2.1, as nobody can see which day is meant. The message shows both ways to write it. |
+| **Refused** | `night` with a time that crosses noon, as `22:00..13:00` |
+| **In version 2** | nothing changes: `weekday == fri` stays the day on the calendar |
+
+```
+@rules 2.1
+games.example and night == fri and time in 22:00..07:00 -> drop
+```
+
+| | Fri 01:00 | Fri 23:00 | Sat 01:00 | Sat 23:00 |
+|---|---|---|---|---|
+| `night == fri and time in 22:00..07:00` | no | **yes** | **yes** | no |
+| `weekday == fri and time in 22:00..07:00` (version 2) | **yes** | **yes** | no | no |
+
+Who really means the second writes `weekday == fri and (time >= 22:00 or time < 07:00)`.
+
+## 15. A port in redirect
+
+| | |
+|---|---|
+| **Form** | `redirect(b.example, port: 8443)`, and the same with an address |
+| **Means** | The connection goes to that site and to that port. Without `port:` the port stays, as today. |
+| **Why not `b.example:8443`** | An argument with a name needs no new form, and an IPv6 address has colons of its own. |
+| **Refused** | 0, and above 65535 |
+| **Encryption** | stays between the app and the new site, as with every redirect. The app still expects the certificate of the old name. |
+| **Router** | It works by the address. If another site has the same address, a device that was led there goes to the new port for that site too, as long as it is led. The app says so when you save. |
+
+```
+@rules 2.1
+nas.example and port == 443 -> redirect(192.0.2.10, port: 8443)
+```
+
+(`port == 443` asks for the port and works in the apps only, as today.)
+
+## 16. Time and variables on a router
+
+| New in the policy rules of a router | How |
+|---|---|
+| `time`, `weekday`, `night` | by the clock of the router. What changes at a minute counts from then on. |
+| `on time(...)` with `set`, `turn_on`, `turn_off` | turns the router's own policies on and off |
+| `var`, `set` | a value for each device, as in the apps |
+| `on lookup(...) -> set(...)` | when the device looks the name up at the router |
+| `a.example -> set(...)` | also by the lookup, as the router does not see which name a connection is for. A name that the device still remembers starts nothing. |
+
+**Stays refused there, with the reason:** `port`, `app`, `network`, `on join`, `on leave`
+(the router does not see them), `device` and `group` (chosen in the policy).
+
 ## Corrections to the documents
 
 Nothing changes in what rules do.
@@ -299,27 +411,21 @@ Nothing changes in what rules do.
 | Where | What was wrong | Suggestion |
 |---|---|---|
 | LANGUAGE.md, "Which rule wins" | It says "whatever the order of the lines", and then "the first counts". | Say where the order counts: between redirects, and between MITM rules that change contents. |
-| STANDARDS.md, 4 | It forbids abbreviations, but `fn`, `var`, `const`, `param`, `id`, `pid`, `tcp`, `mon` and the units exist. | Write these down as the exception. New ones need a yes. |
-| STANDARDS.md, 1 | It allows no new signs. | Write `...` in types, the directives, `use` and `then` down as exceptions. |
+| STANDARDS.md, 4 | It forbids abbreviations, but `fn`, `var`, `const`, `param`, `id`, `pid`, `tcp`, `mon` and the units exist. | Write these down as the exception, as you agreed. New ones need a yes. |
+| STANDARDS.md, 1 | It allows no new signs. | Write `...` in types, the markers, `use` and `then` down as exceptions. |
 | GLOSSARY.md | `connected(SITE)` "takes no group and no choice". | Changes with section 4. |
 | LANGUAGE.md, commas between actions | It does not say in which order they are done. | Write down the order of section 11. |
-| LANGUAGE.md, `time` | `time in 22:00..07:00 and weekday == fri` takes Friday 01:00, not Saturday 01:00. | Say so, with the rule that takes the night from Friday to Saturday. |
+| LANGUAGE.md and the help for `network` | They say "the Wi-Fi or other network the device is on". It is the name of a saved router. | Say that. |
 
 ## Not in 2.1
 
-Missing today, and left for later so that 2.1 stays small:
-
-| What | Why it waits |
-|---|---|
-| `turn_on` and `turn_off` with `on join` and `on leave` | needs a decision: only the clock and a tap can do that today |
-| `time`, `weekday`, `on time`, `var` and `set` in the policy rules of a router | the router has no engine for them yet; they are refused with the reason |
-| a port in `redirect`, as `192.0.2.1:8080` | needs a form of its own, and work on every platform |
+Parallel actions. What was missing before is now in sections 13 to 16.
 
 ## Order of the work
 
-1. Sections 1 to 6, 10 and 11 in this repository
+1. Sections 1 to 6, 10 to 12, 14, and the forms of 13 and 15 in this repository
 2. Section 7 here and in the apps' core
-3. Sections 8 and 9 in the core and on the router
+3. Sections 8, 9, 13 and 15 in the core, and 8, 9, 15 and 16 on the router
 4. Section 8 in the four apps and on the router's page
 
 They are released together as 2.1. No app offers `@rules 2.1` before all of it is there.
