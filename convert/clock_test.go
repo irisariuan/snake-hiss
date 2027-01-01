@@ -256,10 +256,12 @@ func TestTimesLong(t *testing.T) {
 	}
 	clock := func(i int) string { return fmt.Sprintf("%02d:%02d", i/60%24, i%60) }
 	for name, text := range map[string]string{
-		"many times":     "@rules 2.1\na.example and (" + strings.Repeat("time == 00:00 or ", 20) + strings.TrimSuffix(strings.ReplaceAll(lines(1440, func(i int) string { return "time == " + clock(i) + " or" })[11:], "\n", " "), " or ") + ") -> drop\n",
-		"a large list":   lines(20000, func(i int) string { return fmt.Sprintf("s%d.example -> drop", i) }) + lines(25, func(i int) string { return fmt.Sprintf("t%d.example and time == %s -> drop", i, clock(i)) })[11:],
-		"many sites":     lines(700, func(i int) string { return fmt.Sprintf("t%d.example and time == %s -> drop", i, clock(i)) }) + "(" + strings.TrimSuffix(strings.ReplaceAll(lines(20000, func(i int) string { return fmt.Sprintf("s%d.example or", i) })[11:], "\n", " "), " or ") + ") and time < 12:00\n",
-		"many that lift": lines(800, func(i int) string { return fmt.Sprintf([]string{"~a%d and time != %s -> drop", "~b%d and time != %s -> route, prioritize(1)"}[i%2], i, clock(i/2%99)) }),
+		"many times":   "@rules 2.1\na.example and (" + strings.Repeat("time == 00:00 or ", 20) + strings.TrimSuffix(strings.ReplaceAll(lines(1440, func(i int) string { return "time == " + clock(i) + " or" })[11:], "\n", " "), " or ") + ") -> drop\n",
+		"a large list": lines(20000, func(i int) string { return fmt.Sprintf("s%d.example -> drop", i) }) + lines(25, func(i int) string { return fmt.Sprintf("t%d.example and time == %s -> drop", i, clock(i)) })[11:],
+		"many sites":   lines(700, func(i int) string { return fmt.Sprintf("t%d.example and time == %s -> drop", i, clock(i)) }) + "(" + strings.TrimSuffix(strings.ReplaceAll(lines(20000, func(i int) string { return fmt.Sprintf("s%d.example or", i) })[11:], "\n", " "), " or ") + ") and time < 12:00\n",
+		"many that lift": lines(800, func(i int) string {
+			return fmt.Sprintf([]string{"~a%d and time != %s -> drop", "~b%d and time != %s -> route, prioritize(1)"}[i%2], i, clock(i/2%99))
+		}),
 	} {
 		s := compiled(t, text)
 		start := time.Now()
