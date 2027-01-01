@@ -134,7 +134,7 @@ func (c *checker) blocks(list []*stmt, main *Place) (rules, names []*stmt) {
 			} else {
 				c.elsewhere(st)
 			}
-			if st.what == "if" { // with a name in it, which is refused
+			if st.what == "if" || st.what == sequence { // with a name in it, which is refused
 				names = append(names, st)
 			}
 		default:
@@ -143,7 +143,7 @@ func (c *checker) blocks(list []*stmt, main *Place) (rules, names []*stmt) {
 			c.locals(st.body, global, n, sum)
 			for _, in := range st.body {
 				named := in.name != "" || in.what == useWord
-				if named || in.what == "if" {
+				if named || in.what == "if" || in.what == sequence {
 					names = append(names, in)
 				}
 				if named {

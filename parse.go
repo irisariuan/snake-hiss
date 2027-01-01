@@ -84,15 +84,16 @@ type param struct {
 }
 
 type parser struct {
-	toks   []token
-	i      int
-	src    string
-	deep   int
-	unsure int  // where a block around ends is not certain: so many { may be lost in it
-	old    bool // the text is in version 2, without what 2.1 brought
-	whole  bool // it says @rules 2.1, so it has the rules of both places
-	placed bool // a place line stands above
-	inside bool // in the { } of a place block or an if
+	toks    []token
+	i       int
+	src     string
+	deep    int
+	unsure  int  // where a block around ends is not certain: so many { may be lost in it
+	old     bool // the text is in version 2, without what 2.1 brought
+	whole   bool // it says @rules 2.1, so it has the rules of both places
+	placed  bool // a place line stands above
+	inside  bool // in the { } of a place block, an if or a sequence
+	ordered bool // in those of a sequence
 }
 
 // newer refuses what the version of the text does not have yet.
@@ -137,7 +138,7 @@ func (p *parser) eat(text string) bool {
 // The result is how many { may have been lost: what follows, up to as many },
 // can be in a block of which the condition is not known.
 func (p *parser) leave(first int) (lost int) {
-	depth, block := 0, slices.Contains([]string{"if", "else", placeWord}, p.toks[first].text)
+	depth, block := 0, slices.Contains([]string{"if", "else", placeWord}, p.toks[first].text) || p.sequences(first)
 	head := false // behind an if or else, before its {
 	for i := first; ; i++ {
 		switch t := p.toks[i]; {
@@ -148,7 +149,7 @@ func (p *parser) leave(first int) (lost int) {
 				lost++
 			}
 			return lost
-		case t.kind == tWord && block && depth == 0 && (t.text == "if" || t.text == "else" || t.text == placeWord && p.toks[min(i+2, len(p.toks)-1)].text == "{"):
+		case t.kind == tWord && block && depth == 0 && (t.text == "if" || t.text == "else" || t.text == placeWord && p.toks[min(i+2, len(p.toks)-1)].text == "{" || p.sequences(i)):
 			head = true
 		case t.kind == tPunct && t.text == "{":
 			depth++
@@ -343,6 +344,10 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 			}
 		case placeWord:
 			return p.block(errs)
+		case sequence:
+			if p.sequences(p.i) {
+				return p.sequence(errs)
+			}
 		}
 	}
 	st := &stmt{what: "rule"}
@@ -401,6 +406,32 @@ func (p *parser) block(errs *[]error) (*stmt, error) {
 	st := &stmt{what: "place", place: to, body: p.lines(true, errs)}
 	p.inside = false
 	return st, nil
+}
+
+// sequence begins lines of which the order counts.
+const sequence = "sequence"
+
+// sequences: one begins at token i.
+func (p *parser) sequences(i int) bool {
+	return p.toks[i].kind == tWord && p.toks[i].text == sequence && p.toks[i+1].kind == tPunct && p.toks[i+1].text == "{"
+}
+
+// sequence reads sequence { ... }.
+func (p *parser) sequence(errs *[]error) (*stmt, error) {
+	at := p.next()
+	if err := newer(p.old, at); err != nil {
+		return nil, err
+	}
+	if p.ordered {
+		return nil, errAt(at, "these lines are in a sequence already: take the inner one out")
+	}
+	if err := p.nested(at); err != nil {
+		return nil, err
+	}
+	p.next()
+	defer func(was bool) { p.inside, p.ordered, p.deep = was, false, p.deep-1 }(p.inside)
+	p.inside, p.ordered = true, true
+	return &stmt{what: sequence, body: p.lines(true, errs)}, nil
 }
 
 // trigger is what starts a rule: on NAME(OF).

@@ -497,11 +497,11 @@ func (c *checker) above(list []*stmt) {
 	ruled := false
 	for _, st := range list {
 		switch {
-		case st.what == "rule" || st.what == "if":
+		case st.what == "rule" || st.what == "if" || st.what == sequence:
 			ruled = true
 		case st.what == "place":
 			c.above(st.body)
-			ruled = ruled || slices.ContainsFunc(st.body, func(in *stmt) bool { return in.what == "rule" || in.what == "if" })
+			ruled = ruled || slices.ContainsFunc(st.body, func(in *stmt) bool { return in.what == "rule" || in.what == "if" || in.what == sequence })
 		case st.what == useWord && ruled:
 			c.fail(errAt(token{pos: st.pos, end: st.end}, "use stands above the first rule"))
 		}

@@ -624,7 +624,58 @@ which one counts, the connections or requests for which that is so are blocked.
 `redirect`, and that before `route`, as above, and of several with the same action the first
 one counts. The policy's own lines stand before those of its lists.
 
-In the MITM tab, those that change contents are all done, from top to bottom.
+## Changes, and sequence
+
+In the MITM tab, lines that change contents do not exclude each other: all that fit are done.
+They have no order, so each looks at the text as it came. It is the same for several actions
+of one line.
+
+```
+@rules 2.1
+@place mitm
+a.example -> replace("a", "b", in: response_body), replace("b", "c", in: response_body)
+```
+
+This makes `b c` out of `a b`, whichever of the two you write first.
+
+- Of two texts that both begin at the same place the longer one counts, and what was changed
+  is not looked at again.
+- Two changes that could give another result in another order are refused: two texts to look
+  for that can overlap, as `"ab"` and `"bc"`, a `/regular expression/` beside another change
+  of the same text, `append` with two different texts, two values for one header or field,
+  `run` twice. Two texts that can overlap are fine if the same is put in the place of both.
+- Two that are the same are one: `a.example, www.a.example -> append("x")` adds it once.
+- A text to look for with a variable in it can be anything, so it goes beside another one
+  only if both put the same text there.
+- `prioritize` helps here too: of two changes that do not go together, the one of the line
+  with the higher number is made, and the other one is left out for that request.
+- Conditions, `record` and `drop` see what came, not what was made of it.
+
+**When the order matters, write it.** The lines in `sequence { }` are done from top to bottom,
+and each sees what those before it made:
+
+```
+@rules 2.1
+@place mitm
+sequence {
+  a.example -> replace(/[0-9]+/, "n", in: response_body)
+  a.example -> replace(/n+/, "N", in: response_body)
+}
+```
+
+- A line that does not fit, or finds nothing, is skipped, and the next one goes on.
+- The conditions of all its lines are asked before the first one does anything.
+- In policy rules it is for `set`: of two lines that give one variable a value, the last one
+  that fits counts.
+- It does not change which of `drop`, `redirect`, `fake`, `rewrite` and `route` counts.
+- It can stand in an `if` or a place block, and an `if` can stand in it. Names are given
+  outside of it, and it has no other `sequence` in it.
+- A part that has left already cannot be changed: a line for the headers stands before one
+  for the body, and one for the request before one for the answer.
+- If more than one of its lines changes the same text, no line outside of it can change that
+  text for the same requests.
+
+**In version 2** all changes are done from top to bottom, and there is no `sequence`.
 
 ## Versions
 

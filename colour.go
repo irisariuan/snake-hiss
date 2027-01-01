@@ -252,7 +252,7 @@ func (w *words) kind(toks []token, i int, text string) string {
 	name := nameRe.MatchString(text)
 	_, addr := isAddress(text)
 	switch {
-	case text == placeWord && !w.begun, !w.begun && (text == "global" || text == "local") && next.kind == tWord:
+	case text == placeWord && !w.begun, text == sequence && !w.begun && next.kind == tPunct && next.text == "{", !w.begun && (text == "global" || text == "local") && next.kind == tWord:
 		return SpanKeyword
 	case text == useWord && !w.begun && next.kind == tWord && !reserved[next.text]:
 		return SpanKeyword

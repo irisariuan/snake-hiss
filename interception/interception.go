@@ -43,6 +43,11 @@ type Rules struct {
 	compared []*hiss.Rule
 	counts   map[*hiss.Rule]bool
 	torn     []*content.Rule
+	// changes are all that change something, and changed has them by their rule. tangled: some
+	// do not go together, or are the same one.
+	changes []*change
+	changed map[*content.Rule]*change
+	tangled bool
 }
 
 // Compile reads the text of a MITM tab. policy, if not nil, are the policy's
@@ -97,6 +102,11 @@ func CompileAll(texts []string, policy *hiss.Set) (*Rules, []error) {
 	}
 	for _, x := range d.rules {
 		x.rivals = x.Excludes() && slices.ContainsFunc(d.compared, func(o *hiss.Rule) bool { return o != x.Rule && o.Excludes() && !hiss.Apart(o, x.Rule) })
+	}
+	d.changes, d.changed = compare(s, d.rules, false), map[*content.Rule]*change{}
+	for _, c := range d.changes {
+		d.changed[c.w] = c
+		d.tangled = d.tangled || len(c.against)+len(c.like) > 0
 	}
 	if len(texts) > 1 {
 		d.torn, _, _ = (&part{do: &hiss.Do{Name: "drop"}}).make(s, nil)
@@ -264,6 +274,8 @@ func (d *Rules) For(c Conn) []*content.Rule {
 	}
 	x := d.of(c)
 	var set, out []*content.Rule
+	type at struct{ part, rank, together int }
+	where := map[*content.Rule]at{}
 	// Whose connection it is does not change, as other facts do.
 	who := &hiss.Case{Names: []string{c.Site}, NoVars: true, Ask: func(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bool) {
 		if c.Facts == nil || fact != "app" && fact != "device" && fact != "group" {
@@ -280,7 +292,15 @@ func (d *Rules) For(c Conn) []*content.Rule {
 			for j, w := range p.rules {
 				w := *w
 				w.Host, w.Index, w.Name = func(site string) bool { return site == c.Site || d.near(r, site) }, r.index, r.label
-				w.Some, w.Late = r.some || len(d.outs) > 0 || r.rivals, r.heads
+				if d.changed != nil {
+					rank, together := d.place(r, &w, d.changed[p.rules[j]])
+					if w.Together = together; d.set.OldPolicy() {
+						where[&w] = at{r.Part, rank, together}
+					} else {
+						where[&w] = at{0, rank, together}
+					}
+				}
+				w.Some, w.Late = r.some || len(d.outs) > 0 || r.rivals || d.tangled && d.changed[p.rules[j]] != nil, r.heads
 				w.Make = func(q content.Request) *content.Rule { return x.make(r, p, j, &w, q) }
 				if w.Action == Set {
 					set = append(set, &w)
@@ -295,6 +315,12 @@ func (d *Rules) For(c Conn) []*content.Rule {
 		w.Host, w.Some = func(site string) bool { return true }, true
 		w.Make = func(q content.Request) *content.Rule { return x.blocksTorn(&w, q) }
 		out = append(out, &w)
+	}
+	if d.changed != nil {
+		slices.SortStableFunc(out, func(a, b *content.Rule) int {
+			x, y := where[a], where[b]
+			return cmp.Or(x.part-y.part, x.rank-y.rank, y.together-x.together)
+		})
 	}
 	// What blocks ends it: a variable that is set as well comes before.
 	return append(set, out...)
@@ -327,6 +353,36 @@ func (c *conn) fitting(x *hiss.Case, w *content.Rule, q content.Request) []*hiss
 	return q.Done.First(at{c, q.Status}, get).([]*hiss.Rule)
 }
 
+// keeping are the changes that are made, see kept.
+type keeping struct {
+	is           map[*content.Rule]bool
+	one, against *hiss.Rule
+}
+
+func (c *conn) keeps(x *hiss.Case, w *content.Rule, q content.Request) keeping {
+	get := func() any {
+		fit := map[*hiss.Rule]bool{}
+		is, one, against := kept(c.set, c.changes, func(r *hiss.Rule) bool {
+			yes, had := fit[r]
+			if !had {
+				yes = c.set.Fits(r, x) == hiss.YesSure
+				fit[r] = yes
+			}
+			return yes
+		})
+		return keeping{is, one, against}
+	}
+	if w.Where == content.InMessage {
+		return get().(keeping)
+	}
+	type at struct {
+		c      *conn
+		status int
+		keeps  bool
+	}
+	return q.Done.First(at{c, q.Status, true}, get).(keeping)
+}
+
 // blocksTorn blocks a request for which a list and the policy, or two lists, say
 // different things and nothing tells which counts. It is refused when rules are saved,
 // so only a list that changed by itself can bring it. (Of two that both wait for a text in
@@ -340,6 +396,10 @@ func (c *conn) blocksTorn(w *content.Rule, q content.Request) *content.Rule {
 		return nil
 	}
 	_, one, against := c.set.Counts(c.fitting(x, w, q), x)
+	if against == nil && c.tangled {
+		k := c.keeps(x, w, q)
+		one, against = k.one, k.against
+	}
 	if against == nil {
 		return nil
 	}
@@ -400,6 +460,9 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 		if !does.(func(*hiss.Rule, *hiss.Do) bool)(r.Rule, p.do) {
 			return nil
 		}
+	}
+	if ch := c.changed[p.rules[j]]; c.tangled && ch != nil && !ch.looks && q.Status != content.AnyStatus && !c.keeps(x, w, q).is[p.rules[j]] {
+		return nil
 	}
 	// A drop is asked at each place, as what it goes by may have changed. The
 	// others are done once for a request, and for each message.

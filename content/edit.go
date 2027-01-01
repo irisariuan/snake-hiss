@@ -158,6 +158,16 @@ type HeaderEdit struct {
 	Name, Value string
 }
 
+// Same: both do the same.
+func (e *HeaderEdit) Same(o *HeaderEdit) bool {
+	return e.Do == o.Do && e.Value == o.Value && e.Of(o.Name)
+}
+
+// Of: it changes the header with this name.
+func (e *HeaderEdit) Of(name string) bool {
+	return http.CanonicalHeaderKey(e.Name) == http.CanonicalHeaderKey(name)
+}
+
 // Check checks what a rule is to do with a header.
 func (e HeaderEdit) Check() error {
 	switch http.CanonicalHeaderKey(e.Name) {

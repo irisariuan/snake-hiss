@@ -252,6 +252,7 @@ func (c *completer) conditions(begin bool) {
 			c.add("keyword", placeWord, "where these rules go")
 		}
 		if c.whole {
+			c.add("keyword", sequence, "lines that are done one after the other, from top to bottom")
 			c.add("keyword", "global", "the name counts in the whole text")
 			if c.w.braces > 0 {
 				c.add("keyword", "local", "the name counts only in this block")

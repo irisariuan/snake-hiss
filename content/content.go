@@ -97,6 +97,11 @@ type Rule struct {
 	Header *HeaderEdit // of the action Header
 	Slow   *Pace       // of the action Slow
 	Run    *Run        // of the action Extension
+	// Together, above 0: the rules with the same number that stand one after the other
+	// look at the same text and change it at once, so none sees what another one put
+	// there. Of two matches the one that begins first counts, then the longer one. They
+	// have the action Replace, and only one of several could have Regex or a Field.
+	Together int
 	// Spare, if set, is how many bytes the rule may still write in place of
 	// texts it found; those after that stay as they are, and it is below 0.
 	Spare *atomic.Int64
@@ -305,7 +310,10 @@ func Pick(rules []*Rule, q Request, direction, where string) []*Rule {
 // leads the request to another site (Rule.Site), if one does.
 func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule, blocked bool) {
 	moved := false
-	for _, r := range rules {
+	for len(rules) > 0 {
+		r, n := rules[0], group(rules)
+		at := rules[:n]
+		rules = rules[n:]
 		if r.Into != nil { // the first one that fits counts
 			if !moved && r.rewrite(u, host) {
 				moved = true
@@ -316,6 +324,23 @@ func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule
 			continue
 		}
 		full := []byte(begins(u) + host + u.RequestURI())
+		put := func(to string) {
+			// The request stays with this site: only the path and
+			// query of the result are used.
+			if n, err := url.Parse(to); err == nil && strings.HasPrefix(n.Path, "/") {
+				u.Path, u.RawPath, u.RawQuery = n.Path, n.RawPath, n.RawQuery
+			}
+		}
+		if n > 1 {
+			to, hits := together(at, full)
+			for _, r := range hits {
+				hit(r)
+			}
+			if len(hits) > 0 {
+				put(to)
+			}
+			continue
+		}
 		locs := r.all(full)
 		if len(locs) == 0 {
 			continue
@@ -327,11 +352,7 @@ func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule
 		case Block:
 			return led, true
 		case Replace:
-			// The request stays with this site: only the path and
-			// query of the result are used.
-			if n, err := url.Parse(r.replaced(full, locs)); err == nil && strings.HasPrefix(n.Path, "/") {
-				u.Path, u.RawPath, u.RawQuery = n.Path, n.RawPath, n.RawQuery
-			}
+			put(r.replaced(full, locs))
 		}
 	}
 	return led, false
@@ -340,7 +361,10 @@ func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule
 // EditHeaders applies the picked rules to h in place and reports a block.
 // hit is called once per match.
 func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
-	for _, r := range rules {
+	for len(rules) > 0 {
+		r, n := rules[0], group(rules)
+		at := rules[:n]
+		rules = rules[n:]
 		if r.Action == Header {
 			if r.Header.apply(h) {
 				hit(r)
@@ -351,6 +375,23 @@ func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
 			name := strings.ToLower(k)
 			for i, v := range vs {
 				line := []byte(name + ": " + v)
+				put := func(to string) {
+					// Only the value may change; a result that is no
+					// longer this header's line is not applied.
+					if nv, ok := strings.CutPrefix(to, name+": "); ok && !strings.ContainsAny(nv, "\r\n\x00") {
+						h[k][i] = nv
+					}
+				}
+				if n > 1 {
+					to, hits := together(at, line)
+					for _, r := range hits {
+						hit(r)
+					}
+					if len(hits) > 0 {
+						put(to)
+					}
+					continue
+				}
 				locs := r.all(line)
 				if len(locs) == 0 {
 					continue
@@ -362,11 +403,7 @@ func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
 				case Block:
 					return true
 				case Replace:
-					// Only the value may change; a result that is no
-					// longer this header's line is not applied.
-					if nv, ok := strings.CutPrefix(r.replaced(line, locs), name+": "); ok && !strings.ContainsAny(nv, "\r\n\x00") {
-						h[k][i] = nv
-					}
+					put(r.replaced(line, locs))
 				}
 			}
 		}
