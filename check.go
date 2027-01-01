@@ -67,6 +67,8 @@ type Action struct {
 	// number (see priority.go). All: each one that fits is done.
 	Number int
 	All    bool
+	// Fails: it can fail, so then can stand behind it.
+	Fails bool
 	// New: it came with version 2.1, so a text in version 2 does not have it.
 	New bool
 	// Asked: only the name that was asked for counts, not those it is an alias
@@ -1144,17 +1146,28 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		do = []*Do{{Name: c.place.Default}}
 	}
 	var all []*Do
-	for _, d := range do {
+	var last *Do // what then goes on from
+	for i, d := range do {
+		behind := last
+		if !d.then {
+			behind = nil
+		}
 		if fn := c.fns[d.Name]; fn != nil {
 			if fn.do == nil {
 				return errAt(d.tok, "%s stands for sites, not for something to do", d.Name)
+			}
+			if len(fn.do) > 1 && i+1 < len(do) && do[i+1].then {
+				return errAt(d.tok, "%s does several things, so nothing goes behind it with then: write them here", d.Name)
 			}
 			in, err := c.bind(fn, d.Args, c.consts, d.tok, 0)
 			if err != nil {
 				return err
 			}
 			for _, x := range fn.do {
-				y := &Do{Name: x.Name, tok: d.tok}
+				y := &Do{Name: x.Name, tok: d.tok, After: behind}
+				if x.then {
+					y.After = last
+				}
 				for _, a := range x.Args {
 					v, err := c.expandValue(a.Value, in, 0)
 					if err != nil {
@@ -1162,17 +1175,22 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 					}
 					y.Args = append(y.Args, Arg{Name: a.Name, Value: v})
 				}
-				all = append(all, y)
+				all, last = append(all, y), y
 			}
 			continue
 		}
-		all = append(all, d)
+		last = &Do{Name: d.Name, Args: d.Args, tok: d.tok, After: behind}
+		all = append(all, last)
 	}
+	made := map[*Do]*Do{}
 	first := true
 	for _, d := range all {
 		a := c.action(d.Name)
 		if a == nil {
 			return errAt(d.tok, "%q is nothing that can be done here (%s)", d.Name, join(c.place.actions(c.old), func(a Action) string { return a.Name }))
+		}
+		if err := c.chained(d); err != nil {
+			return err
 		}
 		c.late = true
 		args, err := c.args(d.Name, a.Params, d.Args, d.tok, false)
@@ -1233,7 +1251,8 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		if other := slices.IndexFunc(r.Do, func(o *Do) bool { return !c.action(o.Name).All }); !a.All && other >= 0 {
 			return errAt(d.tok, "%s and %s cannot both be done", r.Do[other].Name, d.Name)
 		}
-		r.Do = append(r.Do, &Do{Name: d.Name, Args: args, tok: d.tok})
+		made[d] = &Do{Name: d.Name, Args: args, After: made[d.After], tok: d.tok}
+		r.Do = append(r.Do, made[d])
 		r.all = r.all || a.All
 		r.asked = r.asked || a.Asked
 		if !a.All {
@@ -1242,6 +1261,39 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 	}
 	if len(r.Do) == 0 && len(all) > 0 {
 		return errAt(all[0].tok, "prioritize goes with something to do, as in %s, prioritize(10)", c.place.Default)
+	}
+	return nil
+}
+
+// maxThen is how many actions wait for one another.
+const maxThen = 16
+
+// chained checks what stands in front of then, and behind it.
+func (c *checker) chained(d *Do) error {
+	if d.After == nil {
+		return nil
+	}
+	if !slices.ContainsFunc(c.place.Actions, func(a Action) bool { return a.Fails }) {
+		return errAt(d.tok, "what a policy does cannot fail: write a comma in place of then")
+	}
+	n, fails := 1, false
+	for o := d.After; o != nil; o = o.After {
+		if n++; n > maxThen {
+			return errAt(d.tok, "more than %d actions wait for one another", maxThen)
+		}
+		a := c.action(o.Name) // it was looked at before
+		fails = fails || a.Fails
+		if o.After == nil && !fails {
+			if a.Number > 0 {
+				return errAt(o.tok, "%s does not go with then: it is for the whole request", o.Name)
+			}
+			return errAt(o.tok, "%s cannot fail: write a comma in place of then", o.Name)
+		}
+	}
+	if a := c.action(d.Name); a.Number > 0 {
+		return errAt(d.tok, "%s does not go with then: it is for the whole request", d.Name)
+	} else if d.Name == prioritize || d.Name == c.place.Default {
+		return errAt(d.tok, "%s does not wait for anything: write a comma in place of then", d.Name)
 	}
 	return nil
 }

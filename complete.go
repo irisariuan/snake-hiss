@@ -153,8 +153,12 @@ func (c *completer) all() {
 	case is("const"), is("var"), is("fn"):
 	case w.compared():
 		c.compared()
-	case w.do && w.depth == 0 && (is("->") || is(",")):
+	case w.do && w.depth == 0 && (is("->") || is(",") || is(thenWord)):
 		c.actions()
+	case w.do && w.depth == 0:
+		if c.whole && c.place == Interception {
+			c.add("keyword", thenWord, "the next one only if this one succeeded")
+		}
 	case w.depth > 0 && c.call() != nil && (is("(") || is(",") || is("|") || c.arg != "" || p.kind == tWord && strings.HasSuffix(p.text, ":")):
 		c.arguments(c.call(), p)
 	case !w.begun || is("(") || is("|") || is(",") || is("and") || is("or") || is("not") || is("if") || is("!") || is("="):

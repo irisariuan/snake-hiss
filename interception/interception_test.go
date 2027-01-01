@@ -24,6 +24,7 @@ type exchange struct {
 	answer            http.Header
 	got               string
 	msgSent, msgGot   string
+	fails             string // an extension that gives no answer
 }
 
 // run says what the rules make of it.
@@ -37,6 +38,9 @@ func (e exchange) run(t *testing.T, rules []*content.Rule) string {
 	hit := func(r *content.Rule) {
 		if r.Did != nil {
 			r.Did()
+		}
+		if r.Action == "set" {
+			fmt.Fprintf(&out, "set %s;", r.Direction)
 		}
 		if r.Action == "record" {
 			fmt.Fprintf(&out, "record %s %s;", r.Direction, r.Where)
@@ -54,6 +58,17 @@ func (e exchange) run(t *testing.T, rules []*content.Rule) string {
 	}
 	pick := func(direction, where string) []*content.Rule { return content.Pick(rules, q, direction, where) }
 	stop := func(s string) string { return out.String() + "drop " + s }
+	run := func(direction, name string) {
+		for _, r := range pick(direction, content.Whole) {
+			if r.Run == nil || r.Waits() {
+				continue
+			}
+			if fmt.Fprintf(&out, "run %s %s %v;", name, r.Run.Name, r.Run.Block); r.Run.Name != e.fails {
+				content.Succeeded(r, hit)
+			}
+		}
+	}
+	run(content.Upload, "up")
 	led, blocked := content.EditURL(pick(content.Upload, content.URL), u, host, hit)
 	if led != nil {
 		fmt.Fprintf(&out, "to %s;", led.Site)
@@ -64,9 +79,6 @@ func (e exchange) run(t *testing.T, rules []*content.Rule) string {
 	for _, r := range pick(content.Upload, content.Whole) {
 		if r.Slow != nil {
 			fmt.Fprintf(&out, "slow up %v %d;", r.Slow.Delay, r.Slow.Rate)
-		}
-		if r.Run != nil {
-			fmt.Fprintf(&out, "run up %s %v;", r.Run.Name, r.Run.Block)
 		}
 	}
 	fmt.Fprintf(&out, "%s %s;", u.RequestURI(), strings.Join(content.HeaderLines(head), "|"))
@@ -95,15 +107,13 @@ func (e exchange) run(t *testing.T, rules []*content.Rule) string {
 	if ah == nil {
 		ah = http.Header{}
 	}
+	run(content.Download, "down")
 	if content.Blocks(pick(content.Download, content.Whole), hit) || content.EditHeaders(pick(content.Download, content.Headers), ah, hit) {
 		return stop("answer")
 	}
 	for _, r := range pick(content.Download, content.Whole) {
 		if r.Slow != nil {
 			fmt.Fprintf(&out, "slow down %v %d;", r.Slow.Delay, r.Slow.Rate)
-		}
-		if r.Run != nil {
-			fmt.Fprintf(&out, "run down %s %v;", r.Run.Name, r.Run.Block)
 		}
 	}
 	got, err := content.Apply(pick(content.Download, content.Body), []byte(e.got), hit)

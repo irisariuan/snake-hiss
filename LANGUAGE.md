@@ -680,9 +680,55 @@ sequence {
 - If more than one of its lines changes the same text, no line outside of it can change that
   text for the same requests.
 
-**In version 2** all changes are done from top to bottom, and there is no `sequence`. A list in
-version 2 with several lines that change or look at the same text goes beside no other change
-of that text. Its `replace` never changes the name of a header, as in version 2.1.
+## then: only after success
+
+In the MITM tab some actions can fail: an extension gives no answer, or a text is not there.
+Behind `then` stands what is done only if the action in front of it has succeeded.
+
+```
+@rules 2.1
+@place mitm
+var paid = false
+shop.example/api -> run("check-order", in: request) then set($paid, true), record
+```
+
+`record` is done in any case, `set` only if the extension has answered. `then` holds closer
+than the comma, and a chain can go on: `A then B then C`. What fails ends it. Nothing that
+was done is taken back.
+
+| Action | It has succeeded when |
+|---|---|
+| `run` | the extension answered in time and did not block, also if it changed nothing. In a chain it says `in: request` or `in: response`. |
+| `replace`, `remove` | the text was there at least once |
+| `append` | the end of the body was reached |
+| `set_field`, `append_field`, `remove_field` | at least one field was changed |
+| `remove_header` | the header was there |
+
+- `set_header`, `add_header`, `slow`, `set` and `record` cannot fail, so none of them is the
+  first one: write a comma there.
+- `drop`, `fake`, `rewrite` and `inspect` do not go with `then`, as they are for the whole
+  request. To block when an extension fails, write `run("check-order", on_fail: drop)`.
+- What is passed on cannot be changed any more. So behind `then` stands only what comes at the
+  same time or later: first `run`, then the address, the headers, `slow` and the body, and
+  the request before its answer. All else is refused.
+- A body goes on while it is read. So a second change of the same body begins where the first
+  one has succeeded, and works on what that one made: `replace("a", "b", in: response_body)
+  then replace("b", "c", in: response_body)` makes `b c` out of `b a`. Of several JSON
+  documents in one body it begins with the one in which the first change was made.
+- In a WebSocket each message goes through the chain by itself.
+- If `then` joins two changes of one text, nothing outside of the chain can change that text
+  for the same requests. Different fields, and headers with different names, still go together. All other changes go together as described above, but one behind
+  `then` is never the same as another one, and a `replace` in front of it can overlap with
+  none.
+- Of two changes in lines with `prioritize` the one with the higher number counts, also if
+  what stands in front of its `then` fails. A `set` behind `then` counts once it is done.
+- A function with several actions can stand behind `then`, not in front of it.
+- In policy rules nothing can fail, so a comma says the same, and `then` is refused.
+
+**In version 2** all changes are done from top to bottom, and there is no `sequence` and no
+`then`. A list in version 2 with several lines that change or look at the same text goes
+beside no other change of that text. Its `replace` never changes the name of a header, as in
+version 2.1.
 
 ## Versions
 

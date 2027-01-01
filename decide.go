@@ -893,6 +893,9 @@ func (r *Rule) Key() string {
 	var b strings.Builder
 	b.WriteString(r.Trigger + key(r.Target))
 	for _, d := range r.Do {
+		if d.After != nil { // of several behind one each says so
+			b.WriteString(" " + d.After.String() + " " + thenWord)
+		}
 		b.WriteString(" " + d.String())
 	}
 	if r.priority != 0 {

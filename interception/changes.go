@@ -2,6 +2,7 @@ package interception
 
 import (
 	"cmp"
+	"fmt"
 	"iter"
 	mathbits "math/bits"
 	"slices"
@@ -34,6 +35,14 @@ type change struct {
 	// chained: the change of another line of its sequence, or of its text in version 2,
 	// can come before or behind it. looked: something looks at what it made.
 	chained, looked bool
+	// step is how many actions stand in front of it with then, and behind are their numbers.
+	// up is that of the nearest one that changes the same text, and side is the same for
+	// those of a line that are made at once.
+	step, up, side int
+	leads          bool // something waits for it
+	// also are the keys of those that do the same and lead: one of them is done for all.
+	also   []string
+	behind []int
 	// does, to and text are numbers for what it does in all, puts there and looks for:
 	// the same number is the same thing. fold is the text to look for, see folded, and
 	// next has where the search for it goes on.
@@ -103,6 +112,10 @@ var stages = [][3]string{
 	{content.Download, content.Whole, content.Extension}, {content.Download, content.Headers}, {content.Download, content.Whole, content.Slow}, {content.Download, content.Body},
 	{content.Upload, content.InMessage}, {content.Download, content.InMessage},
 }
+
+const slowRequest, firstOfAnswer = 4, 5 // in stages
+
+func ofMessages(n int) bool { return stages[n][1] == content.InMessage }
 
 // stage is the number of the place where a rule for contents changes something; -1: it
 // changes nothing, or stands for itself, as what fake and drop do.
@@ -177,6 +190,10 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 				c.fold = folded(c.w.Pattern)
 				c.next = nexts(c.fold)
 			}
+			for o := c.part.do.After; o != nil; o = o.After {
+				c.step, c.behind = c.step+1, append(c.behind, number("do "+hiss.DoKey(o)))
+			}
+			c.leads = slices.ContainsFunc(c.rule.Do, func(o *hiss.Do) bool { return leadOf(o) == c.part.do })
 			c.weight[0] = c.rule.Priority()
 			c.weight[1], _ = s.Weight(c.rule)
 			k := [2]string{c.w.Direction, c.w.Where}
@@ -217,16 +234,31 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 						b.looked, d.tangled = true, true
 					}
 				}
+				if a.follows(b) || b.follows(a) {
+					a.chained, b.chained = true, true
+					a.goesUp(b)
+					b.goesUp(a)
+				}
 			}
+		}
+		for _, i := range list {
+			c := d.all[i]
+			c.side = number(fmt.Sprint("side ", c.line, " ", c.up))
 		}
 		left := maxFolded
 		for k, i := range list {
 			for _, j := range list[:k] {
 				a, b := d.all[i], d.all[j]
 				switch {
-				case a.looks || b.looks || ordered(s, a.rule, b.rule):
+				case a.looks || b.looks || ordered(s, a.rule, b.rule) || a.follows(b) || b.follows(a):
 				case same(a, b):
 					a.like.put(j, n)
+					if b.leads {
+						a.also = append(a.also, b.part.key)
+					}
+					if a.leads {
+						b.also = append(b.also, a.part.key)
+					}
 					d.tangled = true
 				case collide(a, b, &left) && meet(a, b):
 					a.against.put(j, n)
@@ -245,8 +277,20 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 	return d
 }
 
-// oneLine: both are in the same line, where a comma gives no order.
-func oneLine(a, b *change) bool { return a.line == b.line }
+// oneLine: both are in the same line, where a comma gives no order, and behind the same then.
+func oneLine(a, b *change) bool { return a.line == b.line && a.up == b.up }
+
+// follows: then stands between the two, in the same line and for the same place.
+func (c *change) follows(o *change) bool {
+	return c.step > o.step && c.stage == o.stage && c.line == o.line && !c.looks && !o.looks && slices.Contains(c.behind, o.does)
+}
+
+// goesUp notes the one that it follows, if it is the nearest one so far.
+func (c *change) goesUp(o *change) {
+	if c.follows(o) && (c.up == 0 || slices.Index(c.behind, o.does) < slices.Index(c.behind, c.up)) {
+		c.up = o.does
+	}
+}
 
 // same: both do the same, so to do it twice is a mistake. Of two that rewrite the address
 // one counts, as of two redirects.
@@ -258,7 +302,7 @@ func same(a, b *change) bool {
 	if a.does == b.does {
 		return true
 	}
-	if a.fills || b.fills {
+	if a.fills || b.fills || a.step > 0 || b.step > 0 { // one behind then may not be made
 		return false
 	}
 	switch {
@@ -304,7 +348,7 @@ func collide(a, b *change, left *int) bool {
 		return false // what is added is not searched
 	case x.Field != nil || y.Field != nil, a_ || b_, x.Regex || y.Regex:
 		return true
-	case a.to == b.to:
+	case a.to == b.to && !a.leads && !b.leads: // else the one that does not count has not succeeded
 		return false // the one that begins first counts, and what is put there is the same
 	case a.part.do.Arg("text").Fills || b.part.do.Arg("text").Fills:
 		return true // it could be any text
@@ -430,7 +474,7 @@ func back(rules []*rule) (out []hiss.Clash) {
 // goes around what is between. Messages go both ways at any time.
 func tooLate(was, now []int) bool {
 	upload := func(n int) bool { return stages[n][0] == content.Upload }
-	message := func(n int) bool { return stages[n][1] == content.InMessage }
+	message := ofMessages
 	for _, n := range now {
 		for _, m := range was {
 			if n < m && upload(n) == upload(m) {
@@ -503,10 +547,10 @@ func (d *changes) kept(messages bool, fits func(*hiss.Rule) bool) (out bits, one
 
 // spot is where a change stands among those of its place. together: see
 // content.Rule.Together.
-type spot struct{ part, rank, line, end, together int }
+type spot struct{ part, rank, line, step, end, together int }
 
 func (a spot) order(b spot) int {
-	return cmp.Or(a.part-b.part, a.rank-b.rank, a.line-b.line, a.end-b.end, a.together-b.together)
+	return cmp.Or(a.part-b.part, a.rank-b.rank, a.line-b.line, a.step-b.step, a.end-b.end, a.together-b.together)
 }
 
 // place is that spot: what only looks comes first, as it sees what came. Then those that
@@ -530,10 +574,10 @@ func (d *Rules) place(x *rule, p *part, w *content.Rule, c *change) (s spot) {
 	case c.chained:
 		s.rank = 2
 		if !d.set.InOrder(x.Part) {
-			if s.line = c.line; end {
+			if s.line, s.step = c.line, c.step; end {
 				s.end = 1
 			} else if group {
-				s.together = len(d.changes.texts) + 1 + c.line
+				s.together = len(d.changes.texts) + 1 + c.side
 			}
 		}
 	case end:

@@ -48,6 +48,9 @@ type Rules struct {
 	// changes are all that change something, and changed has their numbers, by their rule.
 	changes *changes
 	changed map[*content.Rule]int
+	// then has what is done as soon as one that stands in front of then has succeeded, by the
+	// key of that one. It is there, and empty, also for what only changes wait for.
+	then map[string][]waiting
 	// fakes has the place of each part that answers by itself, see faked.
 	fakes map[*part]int
 }
@@ -105,15 +108,26 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 	if s.Ordered() {
 		return d, errs
 	}
+	d.then = map[string][]waiting{}
+	for _, x := range d.rules {
+		for i := range x.parts {
+			if p := &x.parts[i]; p.told {
+				d.then[p.lead] = append(d.then[p.lead], waiting{x, p})
+			} else if p.lead != "" {
+				d.then[p.lead] = d.then[p.lead] // there is one
+			}
+		}
+	}
 	d.counts = map[*hiss.Rule]bool{}
 	for _, x := range d.rules {
 		if x.Excludes() || x.Does("set") != nil {
-			d.counts[x.Rule] = true
-			d.compared = append(d.compared, x.Rule)
+			if d.counts[x.Rule] = true; x.Excludes() || x.plain.Does("set") != nil {
+				d.compared = append(d.compared, x.plain)
+			}
 		}
 	}
 	for _, x := range d.rules {
-		x.rivals = x.Excludes() && slices.ContainsFunc(d.compared, func(o *hiss.Rule) bool { return o != x.Rule && o.Excludes() && !hiss.Apart(o, x.Rule) })
+		x.rivals = x.Excludes() && slices.ContainsFunc(d.compared, func(o *hiss.Rule) bool { return o != x.plain && o.Excludes() && !hiss.Apart(o, x.Rule) })
 	}
 	d.changes, d.changed = compare(s, d.rules), map[*content.Rule]int{}
 	for i, c := range d.changes.all {
@@ -140,6 +154,15 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 	}
 	return d, errs
 }
+
+// waiting is a part that changes nothing and waits for another one.
+type waiting struct {
+	r *rule
+	p *part
+}
+
+// worked is the key of what has succeeded.
+type worked string
 
 // faked is the order in which those that answer by themselves are asked, as the first one
 // of which the text is found does. So one that waits for a text stands before those that are
@@ -504,6 +527,9 @@ func (d *Rules) For(c Conn) []*content.Rule {
 		}
 		for i := range r.parts {
 			p := &r.parts[i]
+			if p.told {
+				continue // see make
+			}
 			for j, w := range p.rules {
 				w := *w
 				w.Host, w.Index, w.Name = func(site string) bool { return site == c.Site || d.near(r, site) }, r.index, r.label
@@ -643,7 +669,7 @@ func (c *conn) blocksTorn(w *content.Rule, q content.Request) *content.Rule {
 	}
 	out := *w
 	for _, r := range c.rules {
-		if r.Rule == one {
+		if r.Rule == one || r.plain == one {
 			out.Index, out.Name = r.index, r.label
 		}
 	}
@@ -709,13 +735,16 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 	}
 	// does finds what counts of those that fit and those of which a text was found.
 	var does func(found []*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool
-	one := r.Rule
+	one, own := r.plain, false
 	// An extension that fails with on_fail: drop blocks whatever other lines say.
 	if c.counts[r.Rule] && !p.failed && (p.do.Name == "set" || p.do.Name == "drop" || p.do.Name == "fake" || p.do.Name == "rewrite") {
 		list := c.fitting(x, a, w, q)
-		own := !slices.Contains(list, r.Rule)
+		own = p.told || !slices.Contains(list, one)
 		if own { // with the text that was found, so that is asked no more
 			found := *one
+			if p.told {
+				found.Do = []*hiss.Do{p.do}
+			}
 			found.Target, one = p.target, &found
 		}
 		does = func(found []*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool {
@@ -763,10 +792,50 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 			return nil // what came of it is no such text, header or path
 		}
 		out = *now[j]
-		out.Host, out.Index, out.Name, out.Late = w.Host, w.Index, w.Name, w.Late
+		out.Host, out.Index, out.Name, out.Late, out.Together = w.Host, w.Index, w.Name, w.Late, w.Together
 		out.Spare = spare()
 	}
 	out.Make, out.Some = nil, false
+	if p.lead != "" && !p.told {
+		out.Ready = func() bool { return q.Asked.Has(worked(p.lead)) || q.Done.Has(worked(p.lead)) }
+		// What changes another place is made before or not at all.
+		if q.Status != content.AnyStatus && !p.beside(r, stage(w)) {
+			if !out.Ready() {
+				return nil
+			}
+			out.Ready = nil
+		}
+	}
+	var keys []string
+	if stage(w) >= 0 && !p.failed {
+		keys = []string{p.key}
+		if n, had := c.changed[p.rules[j]]; had {
+			keys = append(keys, c.changes.all[n].also...)
+		}
+		keys = slices.DeleteFunc(keys, func(k string) bool { _, is := c.then[k]; return !is })
+	}
+	if len(keys) > 0 {
+		var told atomic.Bool // there can be many matches
+		out.Then = func() (all []*content.Rule) {
+			if told.Swap(true) {
+				return nil
+			}
+			var list []waiting
+			for _, k := range keys {
+				if now(w, q).Add(worked(k)) {
+					list = append(list, c.then[k]...)
+				}
+			}
+			for _, x := range list {
+				t := *x.p.rules[0]
+				t.Direction, t.Where, t.Host, t.Index, t.Name = w.Direction, w.Where, w.Host, x.r.index, x.r.label
+				if f := c.make(x.r, x.p, 0, &t, q, false); f != nil {
+					all = append(all, f)
+				}
+			}
+			return all
+		}
+	}
 	if once {
 		done := q.Done
 		if done == nil || w.Where == content.InMessage {
@@ -780,12 +849,19 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 			if !done.Add(p.do) || out.Action != Set || c.vars == nil {
 				return
 			}
-			sets.add(given{one, one != r.Rule, p.do, func() {
+			sets.add(given{one, own, p.do, func() {
 				c.vars.Do(p.do, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, &current, text) })
 			}}, does)
 		}
 	}
 	return &out
+}
+
+// beside: the one that it waits for changes something at this place.
+func (p *part) beside(r *rule, at int) bool {
+	return slices.ContainsFunc(r.parts, func(o part) bool {
+		return o.key == p.lead && slices.ContainsFunc(o.rules, func(w *content.Rule) bool { return stage(w) == at })
+	})
 }
 
 // setsOf is the key of those of a connection.
