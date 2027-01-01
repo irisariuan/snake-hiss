@@ -38,7 +38,7 @@ type DeclaredParam struct {
 
 const (
 	// declaredMost is how many parameters a function can have, declaredLong how
-	// many bytes a declaration has. declaredNum is the highest number that a
+	// many letters a declaration has. declaredNum is the highest number that a
 	// script is given exactly, in the smallest unit there.
 	declaredMost = 8
 	declaredLong = 1000
@@ -152,7 +152,7 @@ func (p *parser) declared() (q DeclaredParam, err error) {
 		typ += p.next().text
 	}
 	if q.Type, err = ParseType(typ); err != nil {
-		return q, errAt(t, "%v", err)
+		return q, errAt(t, "say what %s is, as in %s: text (%s)", name, name, declaredNames)
 	}
 	if c := &p.toks[p.i]; c.kind == tWord && len(c.text) > 1 && c.text[0] == '=' { // =60
 		c.text, c.pos = c.text[1:], c.pos+1
@@ -172,7 +172,7 @@ func (p *parser) declared() (q DeclaredParam, err error) {
 	}
 	if isNone(n, q.Kind) {
 		if !q.Type.Left && !q.Type.None {
-			return q, errAt(n.tok, "%s: none goes here only if the type says so with a ?, as in %s?", name, q.Type.Name)
+			return q, errAt(n.tok, "%s: none goes here only if the type says so with a ?, as in %s?", name, q.Type)
 		}
 		return q, nil
 	}
