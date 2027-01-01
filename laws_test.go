@@ -33,6 +33,13 @@ func TestLaws(t *testing.T) {
 		{"not over or", "not ((A) or (B)) -> drop", "not (A) and not (B) -> drop"},
 		{"not over and", "not ((A) and (B)) -> drop", "not (A) or not (B) -> drop"},
 		{"not twice", "not (not (A)) -> drop", "(A) -> drop"},
+		{"association of or", "((A) or (B)) or (C) -> drop", "(A) or ((B) or (C)) -> drop"},
+		{"association of and", "((A) and (B)) and (C) -> drop", "(A) and ((B) and (C)) -> drop"},
+		{"or twice", "(A) or (A) -> drop", "(A) -> drop"},
+		{"and twice", "(A) and (A) -> drop", "(A) -> drop"},
+		{"transposition", "not (A) or (B) -> drop", "not (not (B)) or not (A) -> drop"},
+		{"equivalence", "((A) and (B)) or (not (A) and not (B)) -> drop", "(not (A) or (B)) and (not (B) or (A)) -> drop"},
+		{"exportation", "if (A) {\nif (B) {\n(C) -> drop\n}\n}", "(A) and (B) and (C) -> drop"},
 		{"or as lines", "(A) or (B) -> drop", "(A) -> drop\n(B) -> drop"},
 		{"comma as lines", "(A), (B) -> drop", "(A) -> drop\n(B) -> drop"},
 		{"order of lines", "(A) -> drop\n(B) -> route", "(B) -> route\n(A) -> drop"},
@@ -41,7 +48,7 @@ func TestLaws(t *testing.T) {
 		{"drop before route", "(A) -> drop\n(B) -> route", "(A) -> drop\n(B) and not (A) -> route"},
 	}
 	n := map[string]int{}
-	for range 4000 {
+	for range 8000 {
 		l := laws[r.IntN(len(laws))]
 		fill := strings.NewReplacer("(A)", "("+some(2)+")", "(B)", "("+some(2)+")", "(C)", "("+some(2)+")")
 		a, b := "var v = false\n"+fill.Replace(l.a), "var v = false\n"+fill.Replace(l.b)
