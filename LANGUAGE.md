@@ -502,3 +502,26 @@ one of them fits; for `redirect` it is the name that was asked for.
 - What is saved today stays in version 1 and is never rewritten by itself.
 - Both versions are read into the same rules, which one engine decides.
 - A text file says it in its first line: `@rules 2`. Without it, it is version 1.
+
+## Where the rules go
+
+The same line can mean two things: `a.example` is routed in a policy and opened in the
+MITM tab. Below `@rules 2` a text can say what it is for, so that rules that are copied
+or shared do not end up in the wrong place:
+
+<!-- check: interception -->
+
+```
+@place mitm
+a.example/ads -> drop
+```
+
+| The text says | In a policy's rules, or a rule list | In the MITM tab |
+|---|---|---|
+| nothing | works | works |
+| `@place policy` | works | refused |
+| `@place mitm` | refused | works |
+
+- It stands once, above all rules, and counts for all of them. Comments may stand above it.
+- With it `hiss check` and the language server know what a file is for.
+- Snake Apps up to 0.10.0 do not know this line and refuse it.

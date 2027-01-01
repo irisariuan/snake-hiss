@@ -206,6 +206,10 @@ func (w *words) kind(toks []token, i int, text string) string {
 	name := nameRe.MatchString(text)
 	_, addr := isAddress(text)
 	switch {
+	case text == placeWord && !w.begun:
+		return SpanKeyword
+	case w.first.text == placeWord:
+		return SpanValue
 	case w.inName():
 		return SpanSite
 	case w.header() && samples[text] != nil && w.prev.kind == tWord || w.header() && samples[text] != nil && text != toks[i].text:

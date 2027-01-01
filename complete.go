@@ -39,6 +39,9 @@ func Complete(src string, cursor int, place *Place, k Known) *suggest.Completion
 		w.pass(t)
 	}
 	c := completer{w: w, src: src, place: place, known: k, names: definitions(src)}
+	c.top = !slices.ContainsFunc(toks, func(t token) bool {
+		return t.kind != tHead && t.kind != tNewline && t.kind != tEOF && t.end < cursor
+	})
 	if commented(src[:cursor], start) {
 		return &suggest.Completion{Start: suggest.Units(src[:cursor]), End: suggest.Units(src[:cursor]), Items: []suggest.Item{}}
 	}
@@ -87,6 +90,7 @@ type completer struct {
 	known Known
 	names []Definition
 	items []suggest.Item
+	top   bool // no rule stands above
 }
 
 func (c *completer) add(kind, text, detail string) {
@@ -98,6 +102,11 @@ func (c *completer) all() {
 	is := func(s string) bool { return (p.kind == tPunct || p.kind == tWord) && p.text == s }
 	switch {
 	case w.inName():
+	case w.first.text == placeWord:
+		if is(placeWord) {
+			c.add("value", Connections.Word, "the rules of a policy")
+			c.add("value", Interception.Word, "the rules of the MITM tab")
+		}
 	case w.header():
 		if !is("(") && !is(",") {
 			for _, t := range strings.Split(typeNames, ", ") {
@@ -196,6 +205,9 @@ func (c *completer) conditions(begin bool) {
 	if begin {
 		for _, k := range [][2]string{{"on", "what starts the rule"}, {"if", "rules that count only while something is so"}, {"const", "a name for what is used more than once"}, {"var", "remembers a value for each device"}, {"fn", "a name with parameters"}} {
 			c.add("keyword", k[0], k[1])
+		}
+		if c.top {
+			c.add("keyword", placeWord, "where these rules go")
 		}
 	} else {
 		c.add("keyword", "not", "everything but")

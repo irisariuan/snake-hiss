@@ -79,6 +79,9 @@ func TestGlossary(t *testing.T) {
 			}
 			for _, place := range strings.Fields(m[2]) {
 				p := placeOf[place]
+				if said := Placed(rule); said != nil {
+					p = said
+				}
 				set := must(t, rule, p)
 				if m[1] == "same" {
 					same++

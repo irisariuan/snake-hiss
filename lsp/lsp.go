@@ -37,10 +37,14 @@ var kinds = []struct{ span, name string }{
 }
 
 // PlaceOf is the place that a file is for: NAME.mitm.hiss has the rules of
-// the MITM tab, any other those of a policy.
-func PlaceOf(name string) *hiss.Place {
+// the MITM tab, any other those of the place that it names with @place, or else
+// of a policy.
+func PlaceOf(name, src string) *hiss.Place {
 	if strings.HasSuffix(name, ".mitm.hiss") {
 		return hiss.Interception
+	}
+	if p := hiss.Placed(src); p != nil {
+		return p
 	}
 	return hiss.Connections
 }
@@ -198,7 +202,8 @@ func (s *server) take(m message) error {
 		return nil
 	}
 	uri := p.TextDocument.URI
-	place, src := PlaceOf(uri), s.docs[uri]
+	src := s.docs[uri]
+	place := PlaceOf(uri, src)
 	switch m.Method {
 	case "shutdown":
 		s.bye = true
@@ -271,7 +276,7 @@ func about() any {
 
 func (s *server) check(uri string) error {
 	src := s.docs[uri]
-	_, errs := hiss.Compile(src, PlaceOf(uri))
+	_, errs := hiss.Compile(src, PlaceOf(uri, src))
 	l, out := newLines(src), []any{}
 	for _, err := range errs {
 		d := map[string]any{"severity": 1, "source": "hiss", "message": err.Error(), "range": l.area(0, 0)}

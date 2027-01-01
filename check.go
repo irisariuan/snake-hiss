@@ -92,6 +92,7 @@ type Trigger struct {
 // Place is where rules stand, with what there is to ask for and to do.
 type Place struct {
 	Name string
+	Word string // behind @place
 	// Parts of the request that "..." can have in it, as $path.
 	Parts   []string
 	Paths   bool   // a site can have a path
@@ -230,7 +231,7 @@ type checker struct {
 // stands in its { }, and told of. One that never counts, as an earlier line
 // says something else about the same, is told of too, and stays.
 func Compile(src string, place *Place) (*Set, []error) {
-	stmts, outs, errs := parse(src)
+	stmts, outs, errs := parse(src, place)
 	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, Vars: map[string]Value{}}}
 	if place.Check != nil {

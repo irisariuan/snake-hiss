@@ -47,7 +47,7 @@ var noConnection = []string{"app", "device", "group", "port", "protocol", "exten
 
 // Connections are the rules of a policy.
 var Connections = &Place{
-	Name: "connections", Default: "route",
+	Name: "connections", Word: "policy", Default: "route",
 	Names: []string{"route", "redirect"},
 	Triggers: []Trigger{
 		{Name: "connect", Doc: "an app connects", Of: Target},
@@ -73,7 +73,7 @@ func where(must Kind, words []string, name string) Param {
 
 // Interception are the rules for what is inside of a site's traffic.
 var Interception = &Place{
-	Name: "interception", Default: "inspect",
+	Name: "interception", Word: "mitm", Default: "inspect",
 	Parts: parts, Paths: true,
 	// What the site answers starts nothing of its own: status, response_body
 	// and the like say that a rule waits for it.

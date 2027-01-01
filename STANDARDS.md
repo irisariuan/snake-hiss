@@ -32,6 +32,9 @@ fact, action or type gets its line there.
 
 - `(a.example, b.example)` stays refused (2027-01-01). `|` and `or` say it already (3), and
   a comma stands between whole triggers (2).
+- `@place policy` and `@place mitm` say where the rules of a text go (2027-01-01). The
+  line can be left out, and never changes what a rule means: it only refuses rules in
+  the wrong place (2, 6).
 
 ## Exceptions
 
