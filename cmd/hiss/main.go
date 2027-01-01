@@ -31,7 +31,8 @@ hiss convert [-mitm] [-session 10m] FILE
 hiss lsp                      language server on standard input and output
 
 FILE is - for standard input. NAME.mitm.hiss has rules of the MITM tab, any
-other file those of a policy; -mitm says so for all.
+other file those of a policy, if no line @place mitm is above them; -mitm says
+so for all.
 
 try takes what is known as KEY=VALUE: port=443 time=22:30 path=/news on=lookup
 address=192.0.2.1 $guests=true network(Home)=true. What is left out counts as
@@ -67,11 +68,11 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	files := set.Args()
-	place := func(name string) *hiss.Place {
+	place := func(name, src string) *hiss.Place {
 		if *mitm {
 			return hiss.Interception
 		}
-		return lsp.PlaceOf(name)
+		return lsp.PlaceOf(name, src)
 	}
 	load := func(name string) (string, error) {
 		if name == "-" {
@@ -94,7 +95,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			_, errs := hiss.Compile(src, place(name))
+			_, errs := hiss.Compile(src, place(name, src))
 			at := where(src)
 			for _, e := range errs {
 				fmt.Fprintf(out, "%s:%s: %v\n", name, at(e), e)
@@ -129,7 +130,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		do := convert.Policy
-		if place(files[0]) == hiss.Interception {
+		if place(files[0], src) == hiss.Interception {
 			do = convert.Interception
 		}
 		r := do(strings.Split(strings.TrimSuffix(src, "\n"), "\n"), convert.Options{Session: *session})
@@ -149,7 +150,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return try(src, place(files[0]), files[1], files[2:], out)
+		return try(src, place(files[0], src), files[1], files[2:], out)
 	}
 	return fmt.Errorf("%q is not known\n\n%s", args[0], usage)
 }

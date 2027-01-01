@@ -174,8 +174,9 @@ func (p *parser) nested(t token) error {
 }
 
 // parse reads the lines. outs is how many ! it saw, each of which is to be a
-// line that leaves something out.
-func parse(src string) (out []*stmt, outs int, errs []error) {
+// line that leaves something out. Of a text for another place it only says so: most
+// of its rules would be a mistake here.
+func parse(src string, place *Place) (out []*stmt, outs int, errs []error) {
 	toks, errs := lex(src)
 	for _, t := range toks {
 		if t.kind == tPunct && t.text == "!" || t.kind == tBad && strings.Contains(src[t.pos:t.end], "!") {
@@ -186,6 +187,22 @@ func parse(src string) (out []*stmt, outs int, errs []error) {
 	if t := p.cur(); t.kind == tHead {
 		if p.next(); strings.Fields(t.text)[1] != "2" {
 			return nil, outs, append(errs, errAt(t, "these rules are not in version 2 of the language"))
+		}
+	}
+	if at, value, end := placeLine(toks); end > 0 {
+		to := goesIn(value)
+		if place == nil {
+			to = nil
+		}
+		switch to {
+		case place:
+			p.i = end
+		case Interception:
+			return nil, outs, append(errs, errAt(at, "these rules are for the MITM tab, as @place mitm says: put them there"))
+		case Connections:
+			return nil, outs, append(errs, errAt(at, "these rules are for a policy, as @place policy says: put them in its rules, not in the MITM tab"))
+		default:
+			return nil, outs, append(errs, errAt(at, "write @place policy or @place mitm, with nothing else in that line"))
 		}
 	}
 	out = p.lines(false, &errs)
@@ -270,6 +287,8 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 		case "const", "var", "fn":
 			p.next()
 			return p.define(t.text)
+		case placeWord:
+			return nil, errAt(t, "@place stands once, below @rules 2 and above all rules: it says where all of them go")
 		}
 	}
 	st := &stmt{what: "rule"}

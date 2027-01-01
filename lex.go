@@ -173,7 +173,7 @@ func begun(out []token) bool {
 }
 
 // begins are the words that only begin a line.
-var begins = map[string]bool{"if": true, "const": true, "var": true, "fn": true, "on": true}
+var begins = map[string]bool{"if": true, "const": true, "var": true, "fn": true, "on": true, placeWord: true}
 
 // Headed says whether a text begins with the line that says the version of the
 // language: @rules 2. One without it is in version 1. It is true of a version that

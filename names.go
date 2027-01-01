@@ -32,7 +32,7 @@ func RenameExtensions(src string, to func(name string) string) string {
 }
 
 func asksExtensions(src string) (names []string) {
-	set, _ := Compile(src, Connections)
+	set, _ := compile(src, Connections, nil) // also of a text for elsewhere: it can be corrected
 	set.Walk(func(n *Node) {
 		if n.Op == OpFact && n.Text == "extension" {
 			names = append(names, n.Args[0].Value.Value().Text)

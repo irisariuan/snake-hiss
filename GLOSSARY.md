@@ -49,6 +49,7 @@ fact, an action or a type is missing here.
 | **Block** | The rules between `{` and `}` behind an `if` or an `else`. | `if network("Home") {`<br>`nas.example`<br>`}` |
 | **Comment** | Text for people, from `#` to the end of the line. | `a.example # my own site` |
 | **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2` |
+| **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. In another place the rules are refused. | `@place mitm` |
 
 In a comparison stands one of these:
 

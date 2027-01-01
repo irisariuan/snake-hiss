@@ -665,8 +665,10 @@ func TestRenameExtensions(t *testing.T) {
 		"const p = 'pick'\nextension(name:$p)":                                                      "const p = 'pick'\nextension(name:\"pick-2\")",
 		"fn ask(n: text) = extension($n) == 'x'\nask('pick') and a.example":                         "fn ask(n: text) = extension(\"none\") == 'x'\nask('pick') and a.example",
 		"fn ask(n:text) = extension(\"a$n\") == 'x'\nask('b')\nextension('c')":                      "fn ask(n:text) = extension(\"a$n\") == 'x'\nask('b')\nextension('c')",
-		"extension('Guard')":    `extension("Guard's")`,
-		"a.example\nextension(": "a.example\nextension(",
+		"@place mitm\nextension('pick')":                                                            "@place mitm\nextension(\"pick-2\")",
+		"@place foo\nextension('pick')":                                                             "@place foo\nextension(\"pick-2\")",
+		"extension('Guard')":                                                                        `extension("Guard's")`,
+		"a.example\nextension(":                                                                     "a.example\nextension(",
 	} {
 		got := RenameExtensions("@rules 2\n"+in, keep)
 		if got != "@rules 2\n"+want {

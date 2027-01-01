@@ -92,6 +92,7 @@ type Trigger struct {
 // Place is where rules stand, with what there is to ask for and to do.
 type Place struct {
 	Name string
+	Word string // behind @place
 	// Parts of the request that "..." can have in it, as $path.
 	Parts   []string
 	Paths   bool   // a site can have a path
@@ -229,8 +230,11 @@ type checker struct {
 // Compile reads a text. A line that cannot be right is left out, with what
 // stands in its { }, and told of. One that never counts, as an earlier line
 // says something else about the same, is told of too, and stays.
-func Compile(src string, place *Place) (*Set, []error) {
-	stmts, outs, errs := parse(src)
+func Compile(src string, place *Place) (*Set, []error) { return compile(src, place, place) }
+
+// compile is Compile. for_ is what @place has to say; nil: it does not matter.
+func compile(src string, place, for_ *Place) (*Set, []error) {
+	stmts, outs, errs := parse(src, for_)
 	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, Vars: map[string]Value{}}}
 	if place.Check != nil {
