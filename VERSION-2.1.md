@@ -489,7 +489,8 @@ answer:   run ─▶ headers ─▶ slow ─▶ body ─▶ app
 ```
 
 `slow` in a request slows the body while that goes on, so it cannot wait for a change of the
-body. If `then` joins two changes of one text, nothing outside of the chain can change that text.
+body. If `then` joins two changes of one text, nothing outside of the chain can change that text;
+different fields and headers still go together.
 
 `replace("a", "b", in: response_body) then set_header("X", "1", in: response)` is refused:
 the headers are with the app before the body is read.

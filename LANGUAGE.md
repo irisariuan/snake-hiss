@@ -717,7 +717,7 @@ was done is taken back.
   documents in one body it begins with the one in which the first change was made.
 - In a WebSocket each message goes through the chain by itself.
 - If `then` joins two changes of one text, nothing outside of the chain can change that text
-  for the same requests. All other changes go together as described above, but one behind
+  for the same requests. Different fields, and headers with different names, still go together. All other changes go together as described above, but one behind
   `then` is never the same as another one, and a `replace` in front of it can overlap with
   none.
 - Of two changes in lines with `prioritize` the one with the higher number counts, also if

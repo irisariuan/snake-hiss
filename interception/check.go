@@ -189,7 +189,7 @@ type part struct {
 	// after: it is done with the answer, if it was not with the request.
 	after bool
 	in    string
-	// key is the same for all parts that do the same, and lead that of the one on which it
+	// key is the same for all parts of a line that do the same, and lead that of the one on which it
 	// waits behind then; "": none. told: it changes nothing, so it is done as soon as that
 	// one has succeeded.
 	key, lead string
@@ -241,9 +241,10 @@ func make1(s *hiss.Set, r *hiss.Rule, src string) (*rule, error) {
 			return nil, fmt.Errorf("%s: %w", d.Name, err)
 		}
 		for i := range parts {
-			parts[i].key = hiss.DoKey(d)
+			line := fmt.Sprint(r.Part, " ", r.Pos, " ")
+			parts[i].key = line + hiss.DoKey(d)
 			if l := leadOf(d); l != nil {
-				parts[i].lead = hiss.DoKey(l)
+				parts[i].lead = line + hiss.DoKey(l)
 			}
 		}
 		x.parts = append(x.parts, parts...)

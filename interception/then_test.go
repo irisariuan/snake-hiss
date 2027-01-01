@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	hiss "github.com/irisariuan/snake-hiss"
 	. "github.com/irisariuan/snake-hiss/interception"
@@ -58,6 +59,9 @@ func TestThen(t *testing.T) {
 		{"a.example -> remove_header('X-A', in: response) then replace('a', 'x')\na.example -> remove_header('x-a', in: response)", "b x b x;"},
 		{"a.example -> replace('a', 'x', in: messages_sent)\na.example -> replace('a', 'x', in: messages) then record", "record upload message;"},
 		{"a.example -> run('ok', in: request) then replace('a', '!')\na.example -> replace('b', '!')", ";! ! ! !;"},
+		// In an order each line goes by what it did itself.
+		{"sequence {\na.example -> replace('a', 'x')\na.example -> replace('a', 'x') then append('!')\n}", "b x b x;"},
+		{"sequence {\na.example -> remove_header('X-A', in: response)\na.example -> remove_header('X-A', in: response) then set_header('X-B', '1', in: response)\n}", "200 ;"},
 		// The same in two lines is done once, and each line goes on.
 		{"a.example -> run('ok', in: request) then set_header('X-B', '1', in: request)\n~exam -> run('ok', in: request) then set_header('X-C', '1', in: request)", "run up ok false;/abc x-b: 1|x-c: 1;"},
 		{"a.example, ~exam -> replace('a', 'b', in: response_body) then replace('b', 'c', in: response_body)", "b c c c;"},
@@ -205,4 +209,18 @@ func parts(s string) string {
 		}
 	}
 	return strings.Join(append(out, notes...), ";")
+}
+
+// Many lines that do the same cost no more for each match.
+func TestThenFast(t *testing.T) {
+	d := compiled(t, strings.Repeat("a.example -> replace('a', 'b')\na.example -> replace('a', 'b', in: response_body) then record\n", 100))
+	e := exchange{method: "GET", url: "https://a.example/", status: 200, got: strings.Repeat("a", 1<<20)}
+	rules := d.For(Conn{Site: "a.example"})
+	began := time.Now()
+	e.run(t, rules)
+	if took := time.Since(began); took > 10*time.Second {
+		t.Error(took)
+	} else {
+		t.Log(took)
+	}
 }

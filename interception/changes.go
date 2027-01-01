@@ -40,7 +40,7 @@ type change struct {
 	// those of a line that are made at once.
 	step, up, side int
 	leads          bool // something waits for it
-	// also are the keys of those that do the same in other words: one of them is done for all.
+	// also are the keys of those that do the same and lead: one of them is done for all.
 	also   []string
 	behind []int
 	// does, to and text are numbers for what it does in all, puts there and looks for:
@@ -253,8 +253,11 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 				case a.looks || b.looks || ordered(s, a.rule, b.rule) || a.follows(b) || b.follows(a):
 				case same(a, b):
 					a.like.put(j, n)
-					if x, y := a.part.key, b.part.key; x != y {
-						a.also, b.also = append(a.also, y), append(b.also, x)
+					if b.leads {
+						a.also = append(a.also, b.part.key)
+					}
+					if a.leads {
+						b.also = append(b.also, a.part.key)
 					}
 					d.tangled = true
 				case collide(a, b, &left) && meet(a, b):

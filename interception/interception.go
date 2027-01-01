@@ -815,7 +815,11 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 		keys = slices.DeleteFunc(keys, func(k string) bool { _, is := c.then[k]; return !is })
 	}
 	if len(keys) > 0 {
+		var told atomic.Bool // there can be many matches
 		out.Then = func() (all []*content.Rule) {
+			if told.Swap(true) {
+				return nil
+			}
 			var list []waiting
 			for _, k := range keys {
 				if now(w, q).Add(worked(k)) {
