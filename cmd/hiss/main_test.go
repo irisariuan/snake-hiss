@@ -32,6 +32,9 @@ func TestRun(t *testing.T) {
 		{"convert -", "drop:a.example", "@rules 2\na.example -> drop\n", false},
 		{"convert -session 5m -", "route:a.example", "a.example -> route(for: 5m)\n", false},
 		{"convert -mitm -", "drop:a.example/x\nnonsense:x", "a.example/x -> drop\n# not converted: nonsense:x\n", true},
+		{"upgrade -", "@rules 2\na.example", "@rules 2.1\na.example\n", false},
+		{"upgrade -mitm -", "@rules 2\na.example", "@place mitm {\n  a.example\n}\n", false},
+		{"upgrade -", "a.example", "", true},
 		{"nonsense", "", "", true},
 	} {
 		var out strings.Builder

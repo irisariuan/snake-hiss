@@ -135,6 +135,12 @@ type Place struct {
 	// two texts for one that is replaced; outside: those of different texts. nil: there
 	// are none.
 	Changes func(s *Set, outside bool) []Clash
+	// Orders finds the lines of a text in version 2 where it counts for these changes
+	// which one stands first. nil: there are none.
+	Orders func(s *Set) []Order
+	// When tells at which step a set(...) of a rule is done: 0 first. ok false: that
+	// depends on what passes by. nil: all of them are done at once.
+	When func(s *Set, r *Rule) (step int, ok bool)
 }
 
 // KindOf is what a fact is; "": there is no such fact.
@@ -978,6 +984,24 @@ func (s *so) closer(n *Node) bool {
 	return false
 }
 
+// inward is not (...) with the not at each part: by De Morgan. nil: n has no parts.
+func inward(n *Node) *Node {
+	switch n.Op {
+	case OpNot:
+		return n.Kids[0]
+	case OpAnd, OpOr:
+		x := &Node{Op: OpOr, Kids: make([]*Node, len(n.Kids)), tok: n.tok}
+		if n.Op == OpOr {
+			x.Op = OpAnd
+		}
+		for i, k := range n.Kids {
+			x.Kids[i] = &Node{Op: OpNot, Kids: []*Node{k}, tok: k.tok}
+		}
+		return x
+	}
+	return nil
+}
+
 // add says whether n can never hold here.
 func (s *so) add(n *Node) bool {
 	if s.deep && n.Op != OpAnd && s.closer(n) {
@@ -1004,6 +1028,11 @@ func (s *so) add(n *Node) bool {
 			s.not = map[string]bool{}
 		}
 		s.not[k] = true
+		if s.deep {
+			if x := inward(n.Kids[0]); x != nil {
+				return s.add(x)
+			}
+		}
 		return false
 	}
 	k := key(n)

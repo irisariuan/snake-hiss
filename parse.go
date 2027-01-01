@@ -60,6 +60,7 @@ type Do struct {
 	// is done in any case.
 	After *Do
 	tok   token
+	end   int  // of its text
 	then  bool // it stands behind then
 }
 
@@ -377,6 +378,7 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 		if err != nil {
 			return nil, err
 		}
+		q.end = p.toks[p.i-1].end
 		if st.parts = append(st.parts, q); !p.is(",") {
 			break
 		}
@@ -467,6 +469,7 @@ type part struct {
 	on   *trigger // nil: the one that goes without saying
 	cond *Node    // nil: always
 	tok  token
+	end  int
 }
 
 func (p *parser) trigger() (part, error) {
@@ -638,7 +641,7 @@ func (p *parser) actions() (out []*Do, err error) {
 				return nil, err
 			}
 		}
-		d.then = then
+		d.then, d.end = then, p.toks[p.i-1].end
 		if out = append(out, d); p.eat(",") {
 			then = false
 			continue
