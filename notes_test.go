@@ -70,6 +70,15 @@ func TestNotes(t *testing.T) {
 	}
 }
 
+func TestNotesLocal(t *testing.T) {
+	src := "@rules 2.1\n@place policy {\nlocal use lesson_done as b from extension \"Kids time\"\nlocal const c = b.example\nvar v = 1\na.example, x.$c and port == 1 -> route\non join, on b and weekday == fri -> set($v, 2)\n}"
+	p, _, errs := CompileBothWith(src, kids(t))
+	got := fmt.Sprint(p.Notes(src))
+	if len(errs) > 0 || strings.Contains(got, ofBlock) || !strings.Contains(got, "only for x.${c},") || !strings.Contains(got, "only for on b,") {
+		t.Errorf("%q %v", got, errs)
+	}
+}
+
 // A long list has its notes at once.
 func TestNotesLong(t *testing.T) {
 	many := func(s string, n int) string {

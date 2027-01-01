@@ -69,7 +69,7 @@ func (s *Set) Notes(src string) []Note {
 			continue
 		}
 		if k := c.why(r); k != nil {
-			never(r, fmt.Sprintf("this line never counts, as %s is never so here", short(k.String())))
+			never(r, fmt.Sprintf("this line never counts, as %s is never so here", short(shown(k.String()))))
 			continue
 		}
 		if r.number > 0 {
@@ -125,7 +125,7 @@ func (s *Set) Notes(src string) []Note {
 		slices.SortFunc(list, func(a, b *Rule) int { return cmp.Compare(a.Pos, b.Pos) })
 		var out []string
 		for _, r := range list[:min(len(list), maxNotedLines)] {
-			what := short(r.Target.String())
+			what := short(shown(r.Target.String()))
 			if what == "" { // on connect -> drop
 				what = "on " + r.Trigger
 			}
@@ -265,7 +265,7 @@ func (c *checker) commas(st *stmt) {
 	} else if name = "on " + last.on.name; last.on.of != nil {
 		name += "(" + last.on.of.String() + ")"
 	}
-	c.set.notes = append(c.set.notes, Note{st.pos, st.end, fmt.Sprintf(`what stands behind "and" counts only for %s, not for what is in front of the comma. To have it for all, write a line for each, or (a.example|b.example) and ...`, short(name))})
+	c.set.notes = append(c.set.notes, Note{st.pos, st.end, fmt.Sprintf(`what stands behind "and" counts only for %s, not for what is in front of the comma. To have it for all, write a line for each, or (a.example|b.example) and ...`, short(shown(name)))})
 }
 
 // closes: the text is in parentheses up to where the conditions end.
