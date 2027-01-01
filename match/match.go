@@ -783,6 +783,10 @@ type Result struct {
 	Excluded string    `json:"excluded,omitempty"` // the exclusion that vetoed it
 	// Names are all names that were tested, with Route (see StepsOf).
 	Names []string `json:"-"`
+	// Plain is, with Route, the plain rule that the names match as well, and PlainName the
+	// name: it counts where no action is picked.
+	Plain     string `json:"-"`
+	PlainName string `json:"-"`
 }
 
 // MatchAny tests every name (query name first, then the CNAME chain).
@@ -807,7 +811,7 @@ func (s *Set) MatchAny(names ...string) Result {
 	// drop[...] rules: they and every other route/drop rule matching
 	// apply, top to bottom.
 	if st, n, ok := s.firstStep(names, true); ok {
-		return Result{Matched: true, Route: true, Name: n, Rule: st.Raw(), Names: names}
+		return s.stepped(st, n, names)
 	}
 	for _, n := range names {
 		if i := s.ses.first(n); i >= 0 {
@@ -838,14 +842,27 @@ func (s *Set) MatchAny(names ...string) Result {
 	}
 	if st, n, ok := s.firstStep(names, false); ok {
 		// The device's conditions pick the branches (see Route.Pick).
-		return Result{Matched: true, Route: true, Name: n, Rule: st.Raw(), Names: names}
+		return s.stepped(st, n, names)
 	}
-	for _, n := range names {
-		if i := s.inc.first(n); i >= 0 {
-			return Result{Matched: true, Name: n, Rule: s.Include[i].Raw}
-		}
+	if r, n := s.included(names); r != "" {
+		return Result{Matched: true, Name: n, Rule: r}
 	}
 	return Result{}
+}
+
+func (s *Set) included(names []string) (rule, name string) {
+	for _, n := range names {
+		if i := s.inc.first(n); i >= 0 {
+			return s.Include[i].Raw, n
+		}
+	}
+	return "", ""
+}
+
+func (s *Set) stepped(st Step, name string, names []string) Result {
+	r := Result{Matched: true, Route: true, Name: name, Rule: st.Raw(), Names: names}
+	r.Plain, r.PlainName = s.included(names)
+	return r
 }
 
 // index answers "earliest matching pattern" without scanning plain domain

@@ -236,15 +236,16 @@ rule when it is saved, and never leaves a part of one out.
 | `~ads and not ok.example -> drop` | yes |
 | the same with `route` | with `for:`. Without it write `!ok.example` in a line of its own |
 | `connected(a.example)` | yes, if `a.example` has a line of its own, and no `drop` with `connected(...)` can have that site. It holds as long as the sessions of the router when `for:` does not say |
-| `prioritize(N)` | between lines for names: it lifts a `route` above a `drop`, or one `redirect` above another. Where two lines can meet that it cannot decide between, Snake says so: a line for an address, or one with `for:`, `connected(...)` or `extension(...)`; `redirect` above `drop`, or `route` above `redirect`. At most 8192 pairs of lines, and 512 for one `drop` |
+| `prioritize(N)` | between lines for names: it lifts a `route` above a `drop`, or one `redirect` above another. Where two lines can meet that it cannot decide between, Snake says so: a line for an address, or one with `for:`, `connected(...)`, `extension(...)` or a variable; `redirect` above `drop`, or `route` above `redirect`. At most 8192 pairs of lines, and 512 for one `drop` |
 | `extension("pick") == "work" -> route` | yes, by itself. The answer `block` always blocks |
 | `const`, `fn`, `if` and `else` | yes, around all of these |
 | `port`, `app(...)`, `network(...)` | no: the router does not see it |
 | `protocol` | in the MITM tab, where it is always `tcp` |
 | `device(...)`, `group(...)` | no: choose the devices in the policy |
 | `time`, `weekday`, `night_of` | yes, by the clock of the router. What changes at a minute counts from then on, also for connections that are open. The rule also names a site. Until the clock is set, each of these conditions counts as if its rule could fit: a `drop` blocks, a `route` takes, a `redirect` blocks its site, and `!` leaves nothing out. Nothing with such a condition is remembered (`for:`) then. Where the router cannot carry out lines for different times together, the policy blocks everything until the clock is set. At most 100 different conditions, and fewer with very many lines |
-| `on time(...)` | with `turn_on` and `turn_off`, for the router's own policies; not before the clock is set |
-| `var`, `set` | in the MITM tab; not yet in a policy's rules |
+| `on time(...)` | with `turn_on` and `turn_off`, for the router's own policies, and with `set`, for every device; not before the clock is set |
+| `set` | when a device looks the site up, also in a line for connections, as the router does not see which name a connection is for. So the line names a site, and it asks neither `connected(...)` nor `extension(...)`. A site that the device still remembers sets nothing |
+| a condition on a `var` | with `drop` and `route`, beside the sites: `chat.example and $work -> drop`. Each device has values of its own. A new value counts for the next connections, also to sites that the device looked up before. Not with `redirect`: a device remembers where a name leads |
 | `*` alone in a policy's rules | no |
 | everything else in the MITM tab, but not `connected(...)` | yes |
 

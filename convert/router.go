@@ -116,7 +116,7 @@ func forRouterUpTo(s *hiss.Set, left *int, had map[string]error) (rules []Router
 			}
 		}
 		if _, ok := routes.meets(d.names, nil); ok && d.lasts {
-			fail(d.rule, "on a router a rule with route and for:, or with connected(...), would end this block too early: name other sites there")
+			fail(d.rule, "on a router a rule with route and for:, connected(...) or a variable, would end this block too early: name other sites there")
 		}
 	}
 	if !old {
@@ -365,6 +365,14 @@ func (c *toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
 	if err := canAsk(r.Target); err != nil {
 		return nil, false, err
 	}
+	if set, rest := sets(r); len(set) > 0 {
+		if err := canSet(r, set); err != nil {
+			return nil, false, err
+		}
+		if r = rest; len(r.Do) == 0 {
+			return nil, false, nil
+		}
+	}
 	if r.Out {
 		for _, n := range split(r.Target, hiss.OpOr) {
 			if n.Op != hiss.OpSite {
@@ -396,8 +404,8 @@ func (c *toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
 	// What asks for a connection there is, and what for the site.
 	var when, names []*hiss.Node
 	for _, n := range split(r.Target, hiss.OpAnd) {
-		if asks, sites := has(n, hiss.OpFact), has(n, hiss.OpSite, hiss.OpAddr, hiss.OpNet); asks && sites {
-			return nil, false, errors.New("on a router connected(...) and sites cannot stand on two sides of an or: write two rules")
+		if asks, sites := has(n, hiss.OpFact) || anyVar(n), has(n, hiss.OpSite, hiss.OpAddr, hiss.OpNet); asks && sites {
+			return nil, false, errors.New("on a router an or cannot have a site on one side and connected(...) or a variable on the other: write two rules")
 		} else if asks {
 			when = append(when, n)
 		} else {
@@ -405,7 +413,7 @@ func (c *toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
 		}
 	}
 	if len(names) == 0 {
-		return nil, false, errors.New("on a router a rule names the sites that it is for, as in connected(a.example) and b.example")
+		return nil, false, errors.New("on a router a rule names the sites that it is for, as in connected(a.example) and b.example, or ** and $work")
 	}
 	lasts := o.TTL != 0
 	if len(when) > 0 {
@@ -473,6 +481,9 @@ func (c *toRouter) redirect(r *hiss.Rule, do *hiss.Do) (lines []string, _ bool, 
 		case hiss.OpAddr:
 			from = "cidr:" + from
 		default:
+			if anyVar(n) {
+				return nil, false, errors.New("on a router a redirect cannot ask a variable: where a name leads stays in the memory of a device, so a new value would count too late")
+			}
 			return nil, false, errors.New("on a router redirect is for a site or an address by itself, as in old.example -> redirect(new.example)")
 		}
 		lines = append(lines, "redirect:"+from+";to:"+do.Arg("to").Text)
@@ -534,8 +545,11 @@ func (c *toRouter) remembers(r *hiss.Rule, names []*hiss.Node, do string, when, 
 // when writes a rule that asks for a connection there is.
 func (c *toRouter) when(r *hiss.Rule, when, names []*hiss.Node, do string, o match.Opts) ([]string, bool, error) {
 	cond, err := written(&hiss.Node{Op: hiss.OpAnd, Kids: when}, func(n *hiss.Node) (string, error) {
+		if asksVar(n) {
+			return condition(n), nil
+		}
 		if n.Op != hiss.OpFact || n.Text != "connected" {
-			return "", errors.New("on a router connected(...) only goes with others of its kind")
+			return "", errors.New("on a router connected(...) only goes with others of its kind and with variables")
 		}
 		return n.Args[0].Value.Text, nil
 	})
@@ -559,7 +573,7 @@ func (c *toRouter) when(r *hiss.Rule, when, names []*hiss.Node, do string, o mat
 	if err != nil {
 		return nil, false, fmt.Errorf("a router cannot do this: %v", err)
 	}
-	for _, p := range rt.If.Positive() { // it takes them, so as to see connections to them
+	for _, p := range asked(rt) { // it takes them, so as to see connections to them
 		if s, err := site(*p.Atom); err != nil || !c.plain[strings.ToLower(s)] && !c.plain[strings.ToLower(p.Atom.Raw)] {
 			return nil, false, fmt.Errorf("a router sees connections to a site only if this policy takes it: add a line %s", p.Atom.Raw)
 		}
@@ -631,8 +645,6 @@ func canAsk(n *hiss.Node) error {
 		if n.Text == "*" {
 			why = "on a router * alone does not go in a policy's rules: name the sites, or write ** for every one"
 		}
-	case hiss.OpRef:
-		why = "a router has no variables (var) yet"
 	case hiss.OpCall:
 		why = "a router cannot ask the functions of an extension in a policy's rules yet: put this rule in a Snake App, or in the MITM tab"
 	case hiss.OpFact:

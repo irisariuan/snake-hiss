@@ -99,7 +99,7 @@ func TestTimesRefused(t *testing.T) {
 // At every minute of two weeks, what the router does is what the apps do.
 func TestTimesAsApps(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
-	conds := []string{"time in 22:00..07:00", "time < 09:30", "time >= 12:00", "weekday in mon..fri", "weekday == sun", "night_of in [fri, sat]", "time == 13:37", "time in [08:00..09:00, 20:00]", "not weekday == wed"}
+	conds := []string{"time in 22:00..07:00", "time < 09:30", "time >= 12:00", "weekday in [mon, tue, wed]", "weekday == sun", "night_of in [fri, sat]", "time == 13:37", "time in [08:00..09:00, 20:00]", "not weekday == wed"}
 	sites := []string{"a.example", "b.example", "~x", "x.c.example", "c.example"}
 	names := []string{"a.example", "www.b.example", "x.example", "x.c.example", "c.example", "other.example"}
 	pick := func(list []string) string { return list[r.IntN(len(list))] }

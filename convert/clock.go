@@ -233,13 +233,19 @@ func (t *Times) cut(n *hiss.Node, way string, neg bool) (*hiss.Node, hiss.Sure) 
 
 // started says why a router cannot carry out a rule that the clock starts.
 func started(r *hiss.Rule) (why string) {
+	set, _ := sets(r)
 	for _, do := range r.Do {
-		if do.Name != "turn_on" && do.Name != "turn_off" {
-			return "on a router on time(...) turns policies on and off, and nothing else yet: for a time of day write a condition, as in ads.example and time in 22:00..07:00 -> drop"
+		if do.Name != "turn_on" && do.Name != "turn_off" && do.Name != "set" {
+			return "on a router on time(...) sets variables and turns policies on and off, and nothing else: for a time of day write a condition, as in ads.example and time in 22:00..07:00 -> drop"
 		}
 	}
 	if r.Target != nil {
 		if err := canAsk(r.Target); err != nil {
+			return err.Error()
+		}
+	}
+	if len(set) > 0 {
+		if err := canSet(r, set); err != nil {
 			return err.Error()
 		}
 	}
