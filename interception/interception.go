@@ -110,7 +110,9 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 	for _, x := range d.rules {
 		x.rivals = x.Excludes() && slices.ContainsFunc(d.compared, func(o *hiss.Rule) bool { return o != x.Rule && o.Excludes() && !hiss.Apart(o, x.Rule) })
 	}
-	if len(texts) > 1 {
+	// In one text such lines are refused, but for those that ask an extension: that is
+	// so on saving alone.
+	if len(texts) > 1 || slices.ContainsFunc(d.compared, (*hiss.Rule).Calls) {
 		d.torn, _, _ = (&part{do: &hiss.Do{Name: "drop"}}).make(s, nil)
 	}
 	return d, errs

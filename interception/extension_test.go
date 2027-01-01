@@ -154,6 +154,8 @@ func TestExtensionsCompared(t *testing.T) {
 		{failed, "large", "small", []string{"a.example -> fake('large')\nwww.a.example and good() -> fake('small')"}},
 		{yes, "drop", "fake", []string{"a.example -> fake('one')", "a.example and good() -> fake('two')"}},
 		{no, "one", "drop", []string{"a.example -> fake('one')", "a.example and good() -> fake('two')"}},
+		{yes, "drop", "fake", []string{"a.example and good() -> fake('one')\na.example -> fake('two')"}},
+		{no, "two", "drop", []string{"a.example and good() -> fake('one')\na.example -> fake('two')"}},
 		{yes, "!", "drop", []string{"!(www.a.example and good())\na.example -> fake('one')", "a.example -> fake('two')"}},
 		{no, "drop", "fake", []string{"!(www.a.example and good())\na.example -> fake('one')", "a.example -> fake('two')"}},
 	} {

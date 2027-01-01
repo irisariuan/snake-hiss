@@ -756,6 +756,8 @@ func TestHissCalls(t *testing.T) {
 		{"a.example and good() and extension('x') == 'yes' -> route", yes, "none unsure", 1},
 		{"a.example -> route, prioritize(1)\na.example and good(on_fail: drop) -> drop", failed, "route", 0},
 		{"a.example -> drop\na.example and good() -> route, prioritize(1)", yes, "route", 1},
+		{"a.example and port == 443 -> route\na.example and good() -> route(for: 1h)", yes, "route", 1},
+		{"a.example -> route, prioritize(1)\nextension('x', on_fail: drop) == 'yes' -> drop", yes, "route", 0},
 		{"a.example -> drop\na.example and good() -> route, prioritize(1)", failed, "drop", 1},
 	} {
 		for _, have := range []hiss.Extensions{extensions21(t), nil} {
@@ -860,6 +862,11 @@ func TestHissCallsMore(t *testing.T) {
 	}
 	if got := run("192.0.2.0/24 and not r.example and a() -> drop\nr.example -> route(reverse_dns: true)", Flow{Reverse: []string{"r.example"}, Dst: at}, map[string]Told{"A": yes}); got != "drop" {
 		t.Error("not asked about an address without a name:", got)
+	}
+	led := named
+	led.Lead = netip.MustParseAddr("10.0.0.9")
+	if got := run("10.0.0.0/8 -> drop\na.example and (192.0.2.0/24 or a()) -> route, prioritize(1)", led, map[string]Told{"A": yes}); got != "route" {
+		t.Error("what comes before the drop of where it leads is not asked:", got)
 	}
 	var many strings.Builder
 	for i := range 200 {

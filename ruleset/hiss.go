@@ -400,9 +400,11 @@ func (p *program) match(policy int, f Flow) Answer {
 	open := append(outs, v.open...)
 	var stop *hiss.Rule // blocks, as an extension with on_fail: drop failed
 	if a.failed {
-		if a.needs != "" && slices.ContainsFunc(open, func(r *hiss.Rule) bool { return a.matters(r, &v) }) {
+		// A route for the address that a redirect leads to can come before its drop.
+		ask := append(slices.Clone(open), v.lead.Waiting()...)
+		if a.needs != "" && slices.ContainsFunc(ask, func(r *hiss.Rule) bool { return a.matters(r, &v) }) {
 			f.Extensions.note(a.needs)
-		} else if q := a.asks(open, &v); q != nil && f.Extensions != nil && f.Extensions.call == nil {
+		} else if q := a.asks(ask, &v); q != nil && f.Extensions != nil && f.Extensions.call == nil {
 			f.Extensions.call = q
 		}
 		if i := slices.IndexFunc(open, func(r *hiss.Rule) bool { return a.drops(r, &v) }); i >= 0 {
@@ -437,7 +439,8 @@ func (p *program) match(policy int, f Flow) Answer {
 // matters: what an extension says about r could change the decision. Nothing is
 // asked of a script when the answer is certain without it.
 func (a *asked) matters(r *hiss.Rule, v *view) bool {
-	return r.Out || r.Does("set") != nil || v.d.One == nil || slices.Contains(v.d.Waiting(), r) || slices.Contains(v.lead.Waiting(), r)
+	return r.Out || r.Does("set") != nil || v.d.One == nil || slices.Contains(v.d.Waiting(), r) || slices.Contains(v.lead.Waiting(), r) ||
+		a.keys[r] != "" && what(r) == what(v.d.One) // it says the same, and is kept (for:)
 }
 
 func what(r *hiss.Rule) string {
@@ -575,10 +578,10 @@ func (a *asked) whom(names []string) hiss.Case {
 
 // drops: the rule asks an extension that failed, with on_fail: drop.
 func (a *asked) drops(r *hiss.Rule, v *view) (out bool) {
-	if a.dropsIn(r.Target) {
-		return true
-	}
 	if a.matters(r, v) { // else nobody asked
+		if a.dropsIn(r.Target) {
+			return true
+		}
 		a.waits(r, func(q *hiss.Call) bool {
 			t, _ := a.f.Extensions.answer(q)
 			out = q.Drop && t.Failed
