@@ -675,11 +675,14 @@ sequence {
 - It can stand in an `if` or a place block, and an `if` can stand in it. Names are given
   outside of it, and it has no other `sequence` in it.
 - A request goes before its answer. In both, an extension is asked first, then come the
-  headers and then the body. A sequence that says it the other way round is refused.
+  headers and then the body; `slow` is behind the body of a request, and between the two of
+  an answer. A sequence that says it the other way round is refused.
 - If more than one of its lines changes the same text, no line outside of it can change that
   text for the same requests.
 
-**In version 2** all changes are done from top to bottom, and there is no `sequence`.
+**In version 2** all changes are done from top to bottom, and there is no `sequence`. A list in
+version 2 with several lines that change or look at the same text goes beside no other change
+of that text.
 
 ## Versions
 

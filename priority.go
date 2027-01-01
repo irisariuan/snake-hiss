@@ -52,8 +52,23 @@ func claims(r *Rule) (out []claim) {
 					out = append(out, claim{a.Name, key(a.Value), a.Value})
 				}
 			}
-		case "redirect", "fake", "rewrite":
+		case "redirect", "fake":
 			out = append(out, claim{value: d.key()})
+		case "rewrite": // it takes the place of the path that its line names
+			out = append(out, claim{value: d.key() + "\x00" + strings.Join(pathsOf(r.Target), "\x00")})
+		}
+	}
+	return out
+}
+
+// pathsOf are the paths of the sites in a condition.
+func pathsOf(n *Node) (out []string) {
+	if n.Op == OpSite && n.m.path != "" {
+		out = append(out, n.m.path)
+	}
+	for _, k := range n.Kids {
+		if n.Op != OpNot {
+			out = append(out, pathsOf(k)...)
 		}
 	}
 	return out
@@ -1249,6 +1264,9 @@ func (c *checker) collide() {
 		}
 		n := 1 + strings.Count(c.src[:line.Pos], "\n")
 		switch {
+		case x.Back && (at.Does("slow") != nil || line.Does("slow") != nil):
+			tell(&Error{at.Pos, at.End, "slow has a place of its own: behind the body of a request, and between the headers and the body of an answer. Write it in that order, or outside of the sequence"})
+			continue
 		case x.Back:
 			tell(&Error{at.Pos, at.End, fmt.Sprintf("a request goes before its answer, and in both an extension is asked first, then come the headers and then the body. So line %d of this sequence comes behind this line in any case: swap the two", n)})
 			continue

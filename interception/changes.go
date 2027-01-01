@@ -297,7 +297,7 @@ func collide(a, b *change, left *int) bool {
 		return fillsField(a) || fillsField(b) || !x.Field.Apart(*y.Field)
 	case x.Action == content.Append && y.Action == content.Append:
 		return true
-	case x.Action == content.Append && !b_, y.Action == content.Append && !a_:
+	case !a_ && !b_ && (x.Action == content.Append || y.Action == content.Append):
 		return false // what is added is not searched
 	case x.Field != nil || y.Field != nil, a_ || b_, x.Regex || y.Regex:
 		return true

@@ -336,7 +336,7 @@ func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule
 			u.Path, u.RawPath, u.RawQuery = n.Path, n.RawPath, n.RawQuery
 			return true
 		}
-		if r.Together > 0 && !r.Regex {
+		if r.Together > 0 {
 			to, hits := togetherURL(at, full, len(begins(u))+len(host))
 			if len(hits) > 0 && put(to) {
 				for _, r := range hits {
@@ -377,9 +377,17 @@ func togetherURL(rules []*Rule, full []byte, site int) (string, []*Rule) {
 	if good(to) || len(hits)*len(full) > maxURLs {
 		return to, hits
 	}
-	// Something that was put there is no address: only that is left out.
+	// Something that was put there is no address, beside what was put before it: only that
+	// is left out.
+	var made []byte
+	pos := 0
 	return together(rules, full, func(from, to int, put []byte) bool {
-		return stays(from, to, put) && good(with(from, to, put))
+		now := append(append(slices.Clone(made), full[pos:from]...), put...)
+		if all := string(now) + string(full[to:]); !strings.HasPrefix(all, string(full[:site])) || !good(all) {
+			return false
+		}
+		made, pos = now, to
+		return true
 	})
 }
 
@@ -409,7 +417,7 @@ func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
 					nv, ok := strings.CutPrefix(to, name+": ")
 					return nv, ok && !strings.ContainsAny(nv, "\r\n\x00")
 				}
-				if r.Together > 0 && !r.Regex {
+				if r.Together > 0 {
 					to, hits := together(at, line, func(from, to int, put []byte) bool {
 						if from >= len(name)+2 {
 							return !bytes.ContainsAny(put, "\r\n\x00")

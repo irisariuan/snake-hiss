@@ -240,6 +240,7 @@
  "site or address": "사이트 또는 주소",
  "site takes a text, as in site(\"example.com/a(b)\")": "site에는 텍스트를 넣습니다. 예: site(\"example.com/a(b)\")",
  "sites are opened by their names: write a name here, not an address or a network number": "사이트는 이름으로 열립니다. 주소나 네트워크 번호가 아니라 이름을 쓰세요",
+ "slow has a place of its own: behind the body of a request, and between the headers and the body of an answer. Write it in that order, or outside of the sequence": "slow의 위치는 정해져 있습니다. 요청에서는 본문 뒤, 응답에서는 헤더와 본문 사이입니다. 이 순서로 쓰거나 sequence 밖에 쓰세요",
  "something is missing at the end of the line": "줄 끝에 빠진 것이 있습니다",
  "something is missing behind {0}:": "{0}: 뒤에 빠진 것이 있습니다",
  "status is a whole number": "status는 정수입니다",

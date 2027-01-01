@@ -240,6 +240,7 @@
  "site or address": "サイトまたはアドレス",
  "site takes a text, as in site(\"example.com/a(b)\")": "site にはテキストを渡します（例：site(\"example.com/a(b)\")）",
  "sites are opened by their names: write a name here, not an address or a network number": "サイトは名前で開かれます。アドレスやネットワーク番号ではなく、名前を書いてください",
+ "slow has a place of its own: behind the body of a request, and between the headers and the body of an answer. Write it in that order, or outside of the sequence": "slow の位置は決まっています。リクエストでは本文の後、応答ではヘッダーと本文の間です。この順に書くか、sequence の外に書いてください",
  "something is missing at the end of the line": "行の終わりに何かが足りません",
  "something is missing behind {0}:": "{0}: の後ろに何かが足りません",
  "status is a whole number": "status は整数です",

@@ -240,6 +240,7 @@
  "site or address": "网站或地址",
  "site takes a text, as in site(\"example.com/a(b)\")": "site 要带一段文字，例如 site(\"example.com/a(b)\")",
  "sites are opened by their names: write a name here, not an address or a network number": "网站按名称打开：请在此填写名称，而不是地址或网络编号",
+ "slow has a place of its own: behind the body of a request, and between the headers and the body of an answer. Write it in that order, or outside of the sequence": "slow 有固定的位置：在请求的正文之后，以及响应的标头与正文之间。请按这个顺序书写，或把它写在 sequence 之外",
  "something is missing at the end of the line": "行末缺少内容",
  "something is missing behind {0}:": "{0}: 后面缺少内容",
  "status is a whole number": "status 应为整数",

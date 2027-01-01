@@ -110,7 +110,7 @@ type finder struct {
 	rules  []*Rule
 	b, low []byte
 	found  [][]int // of each rule, the next match that is known; nil: look
-	none   []bool  // there is no more
+	live   []int   // those of which there can be more
 }
 
 // skip goes on for one of the rules from a place behind the match that next gave.
@@ -124,27 +124,34 @@ func (f *finder) look(i, pos int) {
 			at[k] += pos
 		}
 	}
-	f.found[i], f.none[i] = at, at == nil
+	f.found[i] = at
 }
 
 // next is the match at or after pos that begins first, and of those the longest one. Its
 // places are those in b. nil: there is none.
 func (f *finder) next(pos int) (r *Rule, loc []int) {
 	if f.found == nil {
-		f.found, f.none = make([][]int, len(f.rules)), make([]bool, len(f.rules))
+		f.found = make([][]int, len(f.rules))
+		for i := range f.rules {
+			f.look(i, pos)
+			f.live = append(f.live, i)
+		}
 	}
-	for i, x := range f.rules {
-		if !f.none[i] && (f.found[i] == nil || f.found[i][0] < pos) {
+	live := f.live[:0]
+	for _, i := range f.live {
+		if at := f.found[i]; at != nil && at[0] < pos {
 			f.look(i, pos)
 		}
-		at := f.found[i]
-		if f.none[i] {
+		x, at := f.rules[i], f.found[i]
+		if at == nil {
 			continue
 		}
+		live = append(live, i)
 		if loc == nil || at[0] < loc[0] || at[0] == loc[0] && at[1] > loc[1] {
 			r, loc = x, at
 		}
 	}
+	f.live = live
 	return r, loc
 }
 
@@ -155,6 +162,16 @@ func together(rules []*Rule, b []byte, ok func(from, to int, put []byte) bool) (
 	f := finder{rules: rules, b: b, low: lowerASCII(nil, b)}
 	var to []byte
 	pos := 0
+	if r := rules[0]; r.Regex { // it is alone, and looks at all of it, as for ^
+		for _, loc := range r.all(b) {
+			if put := r.expand(nil, b, loc); ok(loc[0], loc[1], put) {
+				hits = append(hits, r)
+				to = append(append(to, b[pos:loc[0]]...), put...)
+				pos = loc[1]
+			}
+		}
+		return string(append(to, b[pos:]...)), hits
+	}
 	for pos < len(b) {
 		r, loc := f.next(pos)
 		if r == nil {

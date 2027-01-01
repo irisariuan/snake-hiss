@@ -9,6 +9,7 @@ import (
 
 	hiss "github.com/irisariuan/snake-hiss"
 	. "github.com/irisariuan/snake-hiss/interception"
+	"github.com/irisariuan/snake-hiss/ruleset"
 )
 
 func TestChanges(t *testing.T) {
@@ -68,6 +69,7 @@ func TestChanges(t *testing.T) {
 		{"sequence {\na.example, ~exam -> replace('a', 'b', in: response_body)\n}\na.example -> replace('z', 'q', in: response_body)", "az", "bq"},
 		{"sequence {\na.example -> replace('a', 'x', in: response_body), replace('a', 'y', in: response_body)\n}", "", ""},
 		{"a.example -> set_field('x', 1)\na.example -> set_field('x', 1, in: response)", `{"x":0}`, `{"x":1}`},
+		{"sequence {\na.example -> append('a', in: response_body)\na.example -> append('c', in: response_body)\n}\na.example -> replace('a', 'X', in: response_body)", "", ""},
 		// A sequence keeps its order, or it is refused.
 		{"sequence {\na.example -> set_header('X', '1', in: request)\na.example -> run('x')\n}", "", ""},
 		{"sequence {\na.example -> run('x')\na.example -> set_header('X', '1', in: request)\n}", "a", "a"},
@@ -176,10 +178,16 @@ func TestChangesFound(t *testing.T) {
 		{[]string{"a.example/shop -> rewrite('/m')\na.example -> rewrite('/n')"}, "/m", ""},
 		{[]string{"a.example -> rewrite('/x')\n~exam -> rewrite('/x'), prioritize(1)"}, "/x", ""},
 		{[]string{"~exam -> rewrite('/x'), prioritize(1)\na.example -> rewrite('/x')"}, "/x", ""},
+		{[]string{"a.example -> rewrite('/n')\na.example/shop -> rewrite('/n')"}, "/n?q", ""},
+		{[]string{"a.example/shop -> rewrite('/n')\na.example -> rewrite('/n')"}, "/n?q", ""},
+		// What is added is not searched, also if it stands in a list.
+		{[]string{"a.example -> replace('zz', 'X', in: response_body)", "@rules 2\na.example -> append('zz', in: response_body)"}, "adszz", ""},
 		// What cannot be made takes nothing else away.
 		{[]string{"a.example -> replace('secret', '***', in: request_headers)\na.example -> replace('foo', 'bar', in: request_headers)"}, "x-foo: *** bar", ""},
 		{[]string{"a.example -> replace('secret', 'zz', in: request_url)\na.example -> replace('a.example', 'b c', in: request_url)"}, "q=zz", ""},
 		{[]string{"a.example -> replace('secret', 'zz', in: request_url)\na.example -> replace('sho', '%z', in: request_url)"}, "/shop?q=zz", ""},
+		{[]string{"a.example -> replace(/secret|foo/, '*', in: request_headers)"}, "x-foo: * *", ""},
+		{[]string{"a.example -> replace(/^x-foo: secret/, 'x-foo: *', in: request_headers)"}, "x-foo: * foo", ""},
 		// A record is made also if the request is blocked.
 		{[]string{"a.example -> drop\na.example -> record"}, "record", ""},
 	} {
@@ -211,6 +219,33 @@ func TestFakesAnyOrder(t *testing.T) {
 			if got := e.run(t, compiled(t, text).For(Conn{Site: "a.example"})); !strings.HasSuffix(got, "\n"+x.want) {
 				t.Errorf("%s\n%s", text, got)
 			}
+		}
+	}
+}
+
+// Of several that give a variable a value once a text is found, it does not count which one
+// is found first.
+func TestSetsFound(t *testing.T) {
+	for _, x := range []struct{ rules, want string }{
+		{"sequence {\na.example and response_body contains 'a' -> set($v, '1')\na.example and request_body contains 'a' -> set($v, '2')\n}", "2"},
+		{"sequence {\na.example and request_body contains 'a' -> set($v, '2')\na.example and response_body contains 'a' -> set($v, '1')\n}", "1"},
+		{"sequence {\na.example and response_body contains 'z' -> set($v, '1')\na.example and request_body contains 'a' -> set($v, '2')\n}", "2"},
+		{"a.example and response_body contains 'a' -> set($v, '1'), prioritize(1)\na.example and response_body contains 'a' -> set($v, '2')", "1"},
+		{"a.example and response_body contains 'a' -> set($v, '2')\na.example and response_body contains 'a' -> set($v, '1'), prioritize(1)", "1"},
+		{"a.example and anywhere contains 'a' -> set($v, '1'), prioritize(1)\na.example -> set($v, '2')", "1"},
+		{"a.example -> set($v, '2')\na.example and anywhere contains 'a' -> set($v, '1'), prioritize(1)", "1"},
+		{"a.example -> set($v, '2')\na.example and response_body contains 'a' -> set($v, '1')", ""},
+	} {
+		d, errs := Compile("var v = ''\n"+x.rules+"\na.example -> set_header('X-V', \"$v\", in: response), set_header('X-Q', \"$v\", in: request)", nil)
+		if (len(errs) > 0) != (x.want == "") {
+			t.Errorf("%s: %v", x.rules, errs)
+			continue
+		}
+		c := Conn{Site: "a.example", Sessions: ruleset.NewSessions()}
+		e := exchange{method: "POST", url: "https://a.example/", sent: "a", got: "a", status: 200, head: map[string][]string{"Content-Type": {"text/plain"}}}
+		e.run(t, d.For(c))
+		if got := e.run(t, d.For(c)); x.want != "" && !strings.Contains(got, "x-q: "+x.want) {
+			t.Errorf("%s: %s", x.rules, got)
 		}
 	}
 }
