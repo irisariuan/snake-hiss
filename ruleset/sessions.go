@@ -71,6 +71,8 @@ type Sessions struct {
 	dirty bool
 	// Now is the clock; set before use, in tests.
 	Now func() time.Time
+	// Clock is what rules are told of the time; ok false: it is not known. nil: Now.
+	Clock func() (now time.Time, ok bool)
 	// OnChange, when set (before use), is called after the sessions that
 	// never expire changed. It must return at once: a connection waits.
 	OnChange func()

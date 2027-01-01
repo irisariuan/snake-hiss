@@ -117,6 +117,9 @@ func (s *Set) Over(r, o *Rule) int { return s.over(r, o) }
 // Weight are the numbers of a rule as they count outside of its text: that of
 // prioritize, and that of its action.
 func (s *Set) Weight(r *Rule) (priority, number int) {
+	if r.priority < -MaxPriority { // see Weakest
+		return r.priority, r.number
+	}
 	if r.Part > 0 || s.ordered(0) {
 		return 0, r.number
 	}
@@ -454,6 +457,14 @@ func (s *Set) Counts(fitting []*Rule, c *Case) (does func(r *Rule, do *Do) bool,
 // inOrder: both are in the same sequence, in two lines of it.
 func inOrder(r, o *Rule) bool {
 	return r.Seq > 0 && r.Seq == o.Seq && r.Part == o.Part && r.Pos != o.Pos
+}
+
+// Weakest is a copy of the rule that counts after all that say something else, whichever
+// text they are in.
+func (r *Rule) Weakest() *Rule {
+	x := *r
+	x.priority = -MaxPriority - 1
+	return &x
 }
 
 // Priority is what prioritize says of the rule inside of its text.

@@ -38,12 +38,19 @@ type RouterRule struct {
 // but for what LANGUAGE.md says ("On a router"). With errors the rules are not to be
 // used: what is missing may be a site that was left out.
 func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
+	left := maxOrdered
+	return forRouterUpTo(s, &left, map[string]error{})
+}
+
+// forRouterUpTo is ForRouter with a limit, see inOrder. had are the lines that reads has
+// seen.
+func forRouterUpTo(s *hiss.Set, left *int, had map[string]error) (rules []RouterRule, errs []RouterError) {
 	if s.Lost {
 		errs = append(errs, RouterError{Text: "a line that says what to leave out cannot be read"})
 	}
 	old := s.Ordered()
 	if !old {
-		s, errs = inOrder(s, errs)
+		s, errs = inOrder(s, errs, left)
 	}
 	c := &toRouter{ports: map[string]int{}, plain: map[string]bool{}, asks: map[string]bool{}, fails: map[string]bool{}, read: map[string]*match.Pattern{}}
 	byName := -1                // the last rule that leads a name elsewhere
@@ -79,7 +86,12 @@ func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 			continue
 		}
 		for _, l := range lines {
-			if err := reads(l); err != nil {
+			err, ok := had[l]
+			if !ok {
+				err = reads(l)
+				had[l] = err
+			}
+			if err != nil {
 				fail(r, err.Error())
 				break
 			}
@@ -340,6 +352,11 @@ func answerOf(n *hiss.Node) (p match.Pattern, ok bool) {
 func (c *toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
 	switch r.Trigger {
 	case "", "connect", "lookup":
+	case "time":
+		if why := started(r); why != "" {
+			return nil, false, errors.New(why)
+		}
+		return nil, false, nil
 	case "join", "leave":
 		return nil, false, errors.New("a router stays on its own network, so on join and on leave never start there")
 	default:
@@ -620,7 +637,7 @@ func canAsk(n *hiss.Node) error {
 		why = "a router cannot ask the functions of an extension in a policy's rules yet: put this rule in a Snake App, or in the MITM tab"
 	case hiss.OpFact:
 		switch n.Text {
-		case "connected", "extension":
+		case "connected", "extension", "time", "weekday", "night_of": // of these a rule says more than what time it is
 			return nil
 		case "port", "protocol":
 			why = fmt.Sprintf("a router takes and blocks by address, so a rule cannot ask for the %s", n.Text)

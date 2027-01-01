@@ -387,6 +387,12 @@ func Join(sets ...*Set) (*Set, error) {
 	return out, err
 }
 
+// Having is this set with other rules in place of its own, as some of them or copies with
+// another target.
+func (s *Set) Having(rules []*Rule) *Set {
+	return &Set{Rules: rules, Vars: s.Vars, Lost: s.Lost, place: s.place, old: s.old, can: s.can, shared: s.shared, index: newIndex(rules)}
+}
+
 func (c *checker) fail(err error) { c.errs = append(c.errs, err) }
 
 func (c *checker) known(name string) bool {
