@@ -497,16 +497,13 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 		}
 		does = func(found []*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool {
 			list := append(slices.Clone(list), found...)
-			if own {
-				list = append(list, one)
-			}
 			slices.SortStableFunc(list, func(a, b *hiss.Rule) int { return cmp.Or(a.Part-b.Part, a.Pos-b.Pos) })
 			does, _, _ := c.set.Counts(list, x)
 			return does
 		}
 		var is func(*hiss.Rule, *hiss.Do) bool
 		if own {
-			is = does(nil)
+			is = does([]*hiss.Rule{one})
 		} else {
 			type at struct {
 				c      *conn
@@ -554,9 +551,12 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 		}
 		sets := now(w, q).First(setsOf{c}, func() any { return &setting{} }).(*setting)
 		out.Did = func() {
-			if done.Add(p.do) && out.Action == Set && c.vars != nil && sets.counts(one, r.Rule, p.do, does) {
-				c.vars.Do(p.do, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, &current, text) })
+			if !done.Add(p.do) || out.Action != Set || c.vars == nil {
+				return
 			}
+			sets.add(given{one, one != r.Rule, p.do, func() {
+				c.vars.Do(p.do, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, &current, text) })
+			}}, does)
 		}
 	}
 	return &out
@@ -565,28 +565,52 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 // setsOf is the key of those of a connection.
 type setsOf struct{ c *conn }
 
-// setting are the rules that gave a variable a value once a text was found, for one request
-// or message.
+// setting are the rules that give variables a value, for one request or message.
 type setting struct {
-	mu    sync.Mutex
-	found []*hiss.Rule
+	mu   sync.Mutex
+	all  []given
+	last map[string]*hiss.Do // what gave each variable its value
 }
 
-// counts reports whether one comes before those of which the text was found earlier. was is
-// the same rule as it is written: if it is another one, one waited for a text too.
-func (s *setting) counts(one, was *hiss.Rule, do *hiss.Do, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool) bool {
+// given is one of them. found: it waited for a text.
+type given struct {
+	rule  *hiss.Rule
+	found bool
+	do    *hiss.Do
+	set   func()
+}
+
+// add gives the variable the value of the one that counts, of those that were added. One
+// that was found earlier can count again, if the new one only takes another one away.
+func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool) {
 	if does == nil {
-		return true
+		g.set()
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.found) > 0 && !does(s.found)(one, do) {
-		return false
+	s.all = append(s.all, g)
+	var found []*hiss.Rule
+	for _, x := range s.all {
+		if x.found {
+			found = append(found, x.rule)
+		}
 	}
-	if one != was {
-		s.found = append(s.found, one)
+	name := g.do.Args[0].Value.Text
+	is := does(found)
+	for _, x := range s.all {
+		if x.do.Args[0].Value.Text != name || !is(x.rule, x.do) {
+			continue
+		}
+		if s.last[name] != x.do {
+			if s.last == nil {
+				s.last = map[string]*hiss.Do{}
+			}
+			s.last[name] = x.do
+			x.set()
+		}
+		return
 	}
-	return true
 }
 
 // value is what a variable becomes. What is from the request or the answer is

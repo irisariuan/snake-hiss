@@ -55,7 +55,7 @@ func claims(r *Rule) (out []claim) {
 		case "redirect", "fake":
 			out = append(out, claim{value: d.key()})
 		case "rewrite": // it takes the place of the path that its line names
-			out = append(out, claim{value: d.key() + "\x00" + strings.Join(pathsOf(r.Target), "\x00")})
+			out = append(out, claim{value: d.key() + "\x00" + strings.Join(slices.Compact(slices.Sorted(slices.Values(pathsOf(r.Target)))), "\x00")})
 		}
 	}
 	return out

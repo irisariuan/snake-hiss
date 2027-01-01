@@ -180,6 +180,7 @@ func TestChangesFound(t *testing.T) {
 		{[]string{"~exam -> rewrite('/x'), prioritize(1)\na.example -> rewrite('/x')"}, "/x", ""},
 		{[]string{"a.example -> rewrite('/n')\na.example/shop -> rewrite('/n')"}, "/n?q", ""},
 		{[]string{"a.example/shop -> rewrite('/n')\na.example -> rewrite('/n')"}, "/n?q", ""},
+		{[]string{"(a.example/shop or b.example/shop) -> rewrite('/n')", "(a.example/shop or c.example/shop or d.example/shop) -> rewrite('/n')"}, "/n?q", "drop"},
 		// What is added is not searched, also if it stands in a list.
 		{[]string{"a.example -> replace('zz', 'X', in: response_body)", "@rules 2\na.example -> append('zz', in: response_body)"}, "adszz", ""},
 		// What cannot be made takes nothing else away.
@@ -235,6 +236,8 @@ func TestSetsFound(t *testing.T) {
 		{"a.example and anywhere contains 'a' -> set($v, '1'), prioritize(1)\na.example -> set($v, '2')", "1"},
 		{"a.example -> set($v, '2')\na.example and anywhere contains 'a' -> set($v, '1'), prioritize(1)", "1"},
 		{"a.example -> set($v, '2')\na.example and response_body contains 'a' -> set($v, '1')", ""},
+		{"sequence {\na.example and anywhere contains 'a' -> set($v, '2', for: 1m), prioritize(1)\na.example and anywhere contains 'a' -> set($v, '2', for: 9m), prioritize(-1)\n}\na.example and anywhere contains 'a' -> set($v, '1')", "1"},
+		{"a.example and anywhere contains 'a' -> set($v, '1')\nsequence {\na.example and anywhere contains 'a' -> set($v, '2', for: 1m), prioritize(1)\na.example and anywhere contains 'a' -> set($v, '2', for: 9m), prioritize(-1)\n}", "1"},
 	} {
 		d, errs := Compile("var v = ''\n"+x.rules+"\na.example -> set_header('X-V', \"$v\", in: response), set_header('X-Q', \"$v\", in: request)", nil)
 		if (len(errs) > 0) != (x.want == "") {
