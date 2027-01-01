@@ -989,3 +989,37 @@ func TestHissUnorderedKept(t *testing.T) {
 		}
 	}
 }
+
+// A redirect can name several destinations and a port, and what refuses addresses goes by
+// the new port too.
+func TestRedirectElsePort(t *testing.T) {
+	d := inHiss(t, "@rules 2.1\na.example -> redirect(x.example else 192.0.2.7, port: 8443)\nb.example -> redirect(x.example)\n192.0.2.0/24 and port == 8443 -> drop\n198.51.100.0/24 and port == 443 -> drop")
+	ask := func(site, lead string) Answer {
+		f := Flow{Names: []string{site}, Dst: netip.MustParseAddr("203.0.113.1"), Sessions: NewSessions(), Facts: func(fact string, _ map[string]*hiss.Node) (hiss.Value, bool) {
+			return hiss.Value{Kind: hiss.Number, Num: 443}, fact == "port"
+		}}
+		if lead != "" {
+			f.Lead = netip.MustParseAddr(lead)
+		}
+		return Match(1, []*Rules{d}, f)
+	}
+	a := ask("a.example", "")
+	if a.To != "x.example" || a.Port != 8443 || strings.Join(a.Else(), " ") != "192.0.2.7" {
+		t.Errorf("%+v", a)
+	}
+	if b := ask("b.example", ""); b.To != "x.example" || b.Port != 0 || len(b.Else()) != 0 {
+		t.Errorf("%+v", b)
+	}
+	for _, x := range []struct {
+		site, lead string
+		drop       bool
+	}{{"a.example", "192.0.2.7", true}, {"a.example", "198.51.100.1", false}, {"b.example", "192.0.2.7", false}, {"b.example", "198.51.100.1", true}} {
+		if got := ask(x.site, x.lead); (got.What == Drop) != x.drop {
+			t.Errorf("%v: %+v", x, got)
+		}
+	}
+	// A lookup has no port yet, so neither where it leads nor what comes with that is known.
+	if got := Match(1, []*Rules{inHiss(t, "@rules 2.1\na.example and port == 443 -> redirect(192.0.2.10 else 192.0.2.11, port: 8443)")}, Flow{Names: []string{"a.example"}, Lookup: true}); got.What != Route || got.To != "" || got.Port != 0 || len(got.Else()) != 0 {
+		t.Errorf("%+v", got)
+	}
+}

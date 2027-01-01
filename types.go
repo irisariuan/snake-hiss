@@ -10,12 +10,14 @@ import (
 // Type is what a parameter takes, as it is written: text, text? (or nothing),
 // text[] (one or more, with | between them, each by itself). A ? behind the name of
 // the type says that an item can be none, the one at the end that the whole can be
-// left out.
+// left out. site<> is one or more in an order, with else between them.
 type Type struct {
 	Name string // one of TypeNames
 	None bool   // text?[]: an item can be none
 	Many bool   // text[]
 	Left bool   // text?, text[]?: it can be left out
+	// Order: site<>, each is tried once those in front of it have failed.
+	Order bool
 }
 
 func (t Type) String() string {
@@ -25,6 +27,9 @@ func (t Type) String() string {
 			s += "?"
 		}
 		s += "[]"
+	}
+	if t.Order {
+		s += "<>"
 	}
 	if t.Left {
 		s += "?"
@@ -38,6 +43,12 @@ func TypeNames() []string { return strings.Split(typeNames, ", ") }
 // ParseType reads a type, as of a parameter of a function.
 func ParseType(s string) (Type, error) {
 	s = strings.ReplaceAll(s, " ", "")
+	if name, ok := strings.CutSuffix(s, "<>"); ok && samples[name] != nil {
+		if name != "site" {
+			return Type{}, fmt.Errorf("only site goes with <>: the one thing that is tried in an order is where redirect leads. For several write %s[]", name)
+		}
+		return Type{Name: name, Order: true}, nil
+	}
 	item, rest, many := strings.Cut(s, "[]")
 	t := Type{Many: many}
 	t.Name, t.Left = strings.CutSuffix(item, "?")
@@ -66,7 +77,10 @@ func (q Param) Type() string {
 			name = string(q.Kind)
 		}
 	}
-	return Type{Name: name, None: q.Several, Many: q.Several, Left: !q.Must}.String()
+	if q.Order {
+		name = "site" // also addresses, see typed
+	}
+	return Type{Name: name, None: q.Several, Many: q.Several, Left: !q.Must, Order: q.Order}.String()
 }
 
 const (
@@ -93,6 +107,57 @@ func (p *parser) some(n *Node) (*Node, error) {
 		}
 	}
 	return out, nil
+}
+
+// inOrder reads what follows a value of an argument: else, and the next one.
+func (p *parser) inOrder(n *Node) (*Node, error) {
+	if !p.is("else") {
+		return n, nil
+	}
+	if err := newer(p.old, p.cur()); err != nil {
+		return nil, err
+	}
+	out := &Node{Op: OpElse, Kids: []*Node{n}, tok: n.tok}
+	for p.eat("else") {
+		k, err := p.primary()
+		if err == nil {
+			k, err = p.some(k)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out.Kids = append(out.Kids, k)
+	}
+	return out, nil
+}
+
+// maxElse is how many destinations a redirect can have.
+const maxElse = 8
+
+func notInOrder(n *Node) error {
+	return errAt(n.tok, "else between two sites goes only where redirect leads, as in redirect(x.example else y.example)")
+}
+
+// ordered works out the items of x.example else $b.
+func (c *checker) ordered(n *Node, in *scope, depth int) (*Node, error) {
+	out := &Node{Op: OpElse, tok: n.tok, m: &matcher{}}
+	for _, k := range n.Kids {
+		v, err := c.expandValue(k, in, depth)
+		switch {
+		case err != nil:
+			return nil, err
+		case v.Op == OpElse:
+			out.Kids = append(out.Kids, v.Kids...)
+		case isNone(v, Text):
+			return nil, errAt(k.tok, "none is no site: leave it out, with its else")
+		default:
+			out.Kids = append(out.Kids, v)
+		}
+		if len(out.Kids) > maxElse && !c.trying {
+			return nil, errAt(n.tok, "redirect takes up to %d destinations", maxElse)
+		}
+	}
+	return out, c.grow(len(out.Kids), n.tok)
 }
 
 // isNone: the word none, or what a parameter without a value stands for. Where any

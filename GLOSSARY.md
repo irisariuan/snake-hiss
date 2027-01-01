@@ -189,6 +189,7 @@ what stands in front of it:
 | `text?` | **optional** | one text, or nothing |
 | `text[]` | **one or more** | `"A"`, or `"A"\|"B"` |
 | `text[]?` | **optional, one or more** | the same, or nothing at all |
+| `site<>` | **one or more, in order** | `x.example`, or `x.example else y.example`: sites and addresses, each tried once those in front of it have failed |
 | `text?[]` | **one or more optional ones** | `"A"\|none`: each can be nothing |
 | `text?[]?` | **optional, one or more optional ones** | the same, and it can be left out |
 
@@ -306,7 +307,7 @@ In policy rules:
 | Name | What it does | Arguments | Example |
 |---|---|---|---|
 | `drop` | blocks it | `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: 10m)` |
-| `redirect` | connects to another site or address | `to` | `a.example -> redirect(b.example)` |
+| `redirect` | connects to another site or address | `to`, and with `else` where to if that fails. `port`: the port there | `a.example -> redirect(b.example else 192.0.2.1, port: 8443)` |
 | `route` | sends it through this policy | `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: 10m, share: global)` |
 | `set` | gives a variable a value | `var`, `to`, `for` | `var open = false`<br>`a.example -> set($open, true, for: 2h)` |
 | `prioritize` | says which line counts where two do not go together: the one with the higher number | `number`, from -1000 to 1000 | `a.example -> route, prioritize(10)` |

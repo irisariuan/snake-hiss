@@ -23,6 +23,7 @@ const (
 	OpRegex   Op = "regex"
 	OpWord    Op = "word"  // a number, a time, or a word such as POST
 	OpList    Op = "list"  // [a, b]
+	OpElse    Op = "else"  // a.example else b.example, where redirect leads
 	OpCall    Op = "call"  // what an extension is asked: Text, its name here; Args; Node.Call
 	OpStart   Op = "start" // Text: a trigger of an extension; Args: the text it comes with
 )
@@ -556,7 +557,7 @@ func (p *parser) define(what string) (*stmt, error) {
 			if samples[strings.TrimRight(typ, "?|.")] == nil {
 				return nil, errAt(t, "say what %s is, as in %s: site (%s)", name, name, typeNames)
 			}
-			for p.is("[") || p.is("]") || p.is("<") || p.is(">") || p.cur().kind == tWord && strings.Trim(p.cur().text, "?") == "" {
+			for p.is("[") || p.is("]") || p.is("<>") || p.is("<") || p.is(">") || p.cur().kind == tWord && strings.Trim(p.cur().text, "?") == "" {
 				typ += p.next().text
 			}
 			if strings.ContainsAny(typ, "?[<") {
@@ -659,6 +660,9 @@ func (p *parser) args() (out []Arg, err error) {
 			return nil, err
 		}
 		if a.Value, err = p.some(a.Value); err != nil {
+			return nil, err
+		}
+		if a.Value, err = p.inOrder(a.Value); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

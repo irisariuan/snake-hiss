@@ -424,6 +424,13 @@ func single(n *hiss.Node, do string, o match.Opts) (l string, err error) {
 }
 
 func (c *toRouter) redirect(r *hiss.Rule, do *hiss.Do) (lines []string, _ bool, err error) {
+	to, port := do.Leads()
+	if len(to) > 1 {
+		return nil, false, errors.New("on a router redirect takes one destination, without else: a router only says where a name leads, so it does not learn that a connection failed")
+	}
+	if port > 0 {
+		return nil, false, errors.New("a router cannot lead to another port yet: write redirect without port:")
+	}
 	for _, n := range split(r.Target, hiss.OpOr) {
 		from := n.Text
 		switch n.Op {

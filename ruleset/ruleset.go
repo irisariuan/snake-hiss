@@ -200,8 +200,10 @@ type Answer struct {
 	// DropType is the type= of a drop rule ("": as the policy drops).
 	DropType string
 	// To is where a redirect: rule leads: the flow goes to that name or
-	// address instead.
-	To string
+	// address instead. Port is the one there; 0: as it is. others are for Else.
+	To     string
+	Port   int
+	others string
 	// Unsure is the rule that would route the flow if its extension had not
 	// failed or, in Hiss, if what it asks for were known; only with None.
 	Unsure string
@@ -209,6 +211,10 @@ type Answer struct {
 	// which of the two counts: the flow is blocked. One of them is from a list.
 	Against string
 }
+
+// Else are the names and addresses to try, in this order, if no connection to To can be
+// opened.
+func (a Answer) Else() []string { return strings.Fields(a.others) }
 
 // Match finds the rule for the flow in the rules a policy has for its app, in
 // the router's order: an exclusion in any of them leaves the flow to

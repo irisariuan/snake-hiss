@@ -159,10 +159,12 @@ func (c *completer) all() {
 		if c.whole && c.place == Interception {
 			c.add("keyword", thenWord, "the next one only if this one succeeded")
 		}
-	case w.depth > 0 && c.call() != nil && (is("(") || is(",") || is("|") || c.arg != "" || p.kind == tWord && strings.HasSuffix(p.text, ":")):
+	case w.depth > 0 && c.call() != nil && (is("(") || is(",") || is("|") || is("else") || c.arg != "" || p.kind == tWord && strings.HasSuffix(p.text, ":")):
 		c.arguments(c.call(), p)
 	case !w.begun || is("(") || is("|") || is(",") || is("and") || is("or") || is("not") || is("if") || is("!") || is("="):
 		c.conditions(!w.begun)
+	case w.do && w.depth == 1 && p.kind == tWord && !c.old() && slices.ContainsFunc(c.call(), func(q Param) bool { return q.Order }) && !c.behindPort(w.calls[0].pos, p.end):
+		c.add("keyword", "else", "where it leads if no connection to that one can be opened")
 	case p.kind == tWord && c.w.fact(p.text) != nil && !w.do:
 		c.operators(true)
 		c.goesOn()
@@ -172,6 +174,12 @@ func (c *completer) all() {
 		}
 		c.goesOn()
 	}
+}
+
+// behindPort: the argument that ends there is port:, which takes no else.
+func (c *completer) behindPort(from, to int) bool {
+	s := c.src[from:to]
+	return strings.HasPrefix(strings.TrimSpace(s[strings.LastIndexAny(s, "(,")+1:]), "port:")
 }
 
 func (c *completer) goesOn() {
@@ -368,14 +376,14 @@ func (c *completer) arguments(list []Param, prev token) {
 	}
 	open := c.w.calls[len(c.w.calls)-1]
 	used := c.src[open.pos:c.w.prev.end]
-	if prev.text == "|" { // another value of the same argument
+	if prev.text == "|" || prev.text == "else" { // another value of the same argument
 		last := strings.TrimSpace(used[max(strings.LastIndexByte(used, ','), strings.IndexByte(used, '('))+1:])
 		name, _, ok := strings.Cut(last, ":")
 		q := find(list, name, func(q Param) string { return q.Name })
 		if n := strings.Count(used, ","); !ok && n < len(list) {
 			q = &list[n]
 		}
-		if q != nil && q.Several {
+		if q != nil && (q.Several && prev.text == "|" || q.Order && prev.text == "else") {
 			c.values(q.Kind, q.Words)
 		}
 		return
@@ -386,6 +394,9 @@ func (c *completer) arguments(list []Param, prev token) {
 	}
 	at := 0
 	for _, q := range list {
+		if q.New && c.old() {
+			continue
+		}
 		if strings.Contains(used, "("+q.Name+":") || strings.Contains(used, " "+q.Name+":") || strings.Contains(used, ","+q.Name+":") {
 			continue
 		}
