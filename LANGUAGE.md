@@ -243,9 +243,9 @@ rule when it is saved, and never leaves a part of one out.
 | `protocol` | in the MITM tab, where it is always `tcp` |
 | `device(...)`, `group(...)` | no: choose the devices in the policy |
 | `time`, `weekday`, `night_of` | yes, by the clock of the router. What changes at a minute counts from then on, also for connections that are open. The rule also names a site. Until the clock is set, each of these conditions counts as if its rule could fit: a `drop` blocks, a `route` takes, a `redirect` blocks its site, and `!` leaves nothing out. Nothing with such a condition is remembered (`for:`) then. Where the router cannot carry out lines for different times together, the policy blocks everything until the clock is set. At most 100 different conditions, and fewer with very many lines |
-| `on time(...)` | with `turn_on` and `turn_off`, for the router's own policies, and with `set`, for every device; not before the clock is set |
+| `on time(...)` | with `turn_on` and `turn_off`, for the router's own policies, and with `set`, for every device; not before the clock is set. What such a line asks of a variable is what the clock set it to, not a device |
 | `set` | when a device looks the site up, also in a line for connections, as the router does not see which name a connection is for. So the line names a site, and it asks neither `connected(...)` nor `extension(...)`. A site that the device still remembers sets nothing |
-| a condition on a `var` | with `drop` and `route`, beside the sites: `chat.example and $work -> drop`. Each device has values of its own. A new value counts for the next connections, also to sites that the device looked up before. Not with `redirect`: a device remembers where a name leads |
+| a condition on a `var` | with `drop` and `route`, beside the sites: `chat.example and $work -> drop`. Each device has values of its own. A new value counts for the next connections, also to sites that the device looked up before, but for a site that a `redirect` leads elsewhere: there it counts from the next lookup. Not in the line of a `redirect` itself: a device remembers where a name leads |
 | `*` alone in a policy's rules | no |
 | everything else in the MITM tab, but not `connected(...)` | yes |
 

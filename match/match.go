@@ -608,14 +608,16 @@ type Set struct {
 	inc, exc, drp, ses index
 	plainDrop          []Pattern // drop: rules without options (blocked for everyone)
 	dns                index     // those of them with blockdns=1
-	Include            []Pattern
-	Exclude            []Pattern
-	Drop               []Pattern // drop: domain rules
-	Session            []Pattern // session: domain rules
-	Routes             []*Route  // if:...;then:... and route: rules
-	Redirects          []Pattern // redirect:...;to:... rules
-	red                redirects
-	Extensions         []Pattern // extension: rules
+	// What can have a name: Steps, Routes by their actions, and Routes by their if: parts.
+	steps, routes, conds nearby
+	Include              []Pattern
+	Exclude              []Pattern
+	Drop                 []Pattern // drop: domain rules
+	Session              []Pattern // session: domain rules
+	Routes               []*Route  // if:...;then:... and route: rules
+	Redirects            []Pattern // redirect:...;to:... rules
+	red                  redirects
+	Extensions           []Pattern // extension: rules
 	// Steps are the rules that start route or drop sessions (if:/route:
 	// rules and drop[...]: rules), in the order written: a lookup
 	// matching several applies them all, top to bottom.
@@ -728,9 +730,14 @@ func (s *Set) StepsFor(names ...string) []Step { return s.StepsOf(names, names..
 // one of them (Result.Names): what a drop[...]: rule excepts with not: goes
 // by them.
 func (s *Set) StepsOf(all []string, names ...string) []Step {
+	if len(s.Steps) == 0 {
+		return nil
+	}
+	s.once.Do(s.build)
 	var out []Step
 	a := NewAnswer(all)
-	for _, st := range s.Steps {
+	for _, i := range s.steps.near(names) {
+		st := s.Steps[i]
 		for _, n := range names {
 			if n != "" && st.MatchIn(n, a) {
 				out = append(out, st)
@@ -744,8 +751,13 @@ func (s *Set) StepsOf(all []string, names ...string) []Step {
 // firstStep returns the first step a name matches (drop[...] rules only
 // with dropOnly) and that name.
 func (s *Set) firstStep(names []string, dropOnly bool) (Step, string, bool) {
+	if len(s.Steps) == 0 {
+		return Step{}, "", false
+	}
+	s.once.Do(s.build)
 	a := NewAnswer(names)
-	for _, st := range s.Steps {
+	for _, i := range s.steps.near(names) {
+		st := s.Steps[i]
 		if dropOnly && st.Drop == nil {
 			continue
 		}
@@ -821,10 +833,8 @@ func (s *Set) MatchAny(names ...string) Result {
 	// if: atoms: always routed; the addresses count for their conditions.
 	var hits []CondHit
 	first, firstRule := "", ""
-	for _, r := range s.Routes {
-		if r.If == nil {
-			continue
-		}
+	for _, i := range s.conds.near(names) {
+		r := s.Routes[i]
 		for _, a := range r.If.Positive() {
 			for _, n := range names {
 				if a.Atom.Match(n) {
@@ -956,6 +966,7 @@ func (s *Set) build() {
 	}
 	s.dns = newIndex(dns)
 	s.red = newRedirects(s.Redirects)
+	s.buildNear()
 	s.inc, s.exc, s.drp, s.ses = newIndex(s.Include), newIndex(s.Exclude), newIndex(s.plainDrop), newIndex(s.Session)
 }
 
@@ -981,11 +992,10 @@ func (s *Set) HasConds() bool {
 // matches: the addresses of such an answer count for those conditions,
 // whatever routes it.
 func (s *Set) CondHits(names ...string) []CondHit {
+	s.once.Do(s.build)
 	var hits []CondHit
-	for _, r := range s.Routes {
-		if r.If == nil {
-			continue
-		}
+	for _, i := range s.conds.near(names) {
+		r := s.Routes[i]
 		for _, a := range r.If.All() {
 			for _, n := range names {
 				if a.Atom.Match(n) {
@@ -1053,7 +1063,8 @@ func (s *Set) BlocksLookup(name string, holds func(*Route) bool) (rule string, o
 	if i := s.dns.first(name); i >= 0 {
 		return s.dns.pats[i].Raw, true
 	}
-	for _, r := range s.Routes {
+	for _, i := range s.routes.near([]string{name}) {
+		r := s.Routes[i]
 		if !r.BlocksDNS() && !ok || !r.MatchName(name) {
 			continue
 		}

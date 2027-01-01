@@ -91,13 +91,13 @@ func TestRouterVars(t *testing.T) {
 // Whatever the variables are, a router decides as the apps do.
 func TestVarsAsApps(t *testing.T) {
 	r := rand.New(rand.NewPCG(7, 8))
-	conds := []string{"$a", "not $a", "$b", "$n == 2", "$n in [2, 3]", "not $n > 1", "$a == true", "time < 12:00"}
+	conds := []string{"$a", "$c", "not $c", "not $a", "$b", "$n == 2", "$n in [2, 3]", "not $n > 1", "$a == true", "time < 12:00"}
 	sites := []string{"a.example", "b.example", "~x", "x.c.example", "c.example", "** and not a.example"}
 	names := []string{"a.example", "www.b.example", "x.example", "x.c.example", "c.example", "other.example"}
 	pick := func(list []string) string { return list[r.IntN(len(list))] }
 	tried := 0
 	for range 1500 {
-		lines := []string{"@rules 2.1", "var a = false", "var b = true", "var n = 1", "set-a.example -> set($a, not $a)", "on lookup(set-b.example) -> set($b, false)", "set-n.example and $a -> set($n, 2, for: 1h)", "!out.example"}
+		lines := []string{"@rules 2.1", "var a = false", "var b = true", "var n = 1", "var c = false", "set-a.example -> set($a, not $a)", "on lookup(set-b.example) -> set($b, false)", "set-n.example and $a -> set($n, 2, for: 1h)", "!out.example", "~count -> set($c, true)"}
 		for range 1 + r.IntN(4) {
 			c := pick(conds)
 			switch r.IntN(4) {
@@ -168,7 +168,7 @@ func TestVarsAsApps(t *testing.T) {
 					t.Fatalf("%s\n%s: router %v, apps %v\n%q", text, n, got, a.What, all)
 				}
 			}
-			n := pick([]string{"set-a.example", "set-b.example", "set-n.example", "out.example"})
+			n := pick([]string{"set-a.example", "set-b.example", "set-n.example", "out.example", "count.out.example", "count.out.example", "count.example"})
 			now = now.Add(10 * time.Second)
 			f := ruleset.Flow{Device: "tv", Names: []string{n}, Dst: dst, Sessions: ofApps, Opening: true}
 			apps.Looked(1, f, []netip.Addr{dst})
