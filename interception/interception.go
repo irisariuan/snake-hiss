@@ -82,6 +82,9 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 			if d.asks[r] = x.path || x.request; d.asks[r] || x.calls {
 				d.outs = append(d.outs, r)
 			}
+			if len(x.parts) > 0 {
+				d.rules = append(d.rules, x)
+			}
 			continue
 		}
 		if d.any = true; len(x.parts) > 0 {
@@ -107,9 +110,10 @@ type Conn struct {
 	// Sessions has the variables, and which sites the device is connected with.
 	// nil: a variable is as it was written.
 	Sessions *ruleset.Sessions
-	// Call asks a function of an extension, now. It is called for each request, and
-	// not twice with the same question. nil: nobody can be asked, which is no answer;
-	// of a connection that is not open yet it is then not known.
+	// Call asks a function of an extension, now. It is called for each request, not
+	// twice with the same question, and by several requests at once. nil: nobody can be
+	// asked, which is no answer; of a connection that is not open yet it is then not
+	// known.
 	Call func(q *hiss.Call) ruleset.Told
 }
 
@@ -119,10 +123,13 @@ func (d *Rules) Any() bool { return d != nil && d.any && !d.shut }
 // Opens reports whether the site of a connection is opened: a rule names it that
 // can be for the connection, and no line with ! leaves it out.
 func (d *Rules) Opens(c Conn) bool {
-	if !d.Any() || c.Site == "" || d.Excludes(c) {
+	if !d.Any() || c.Site == "" {
 		return false
 	}
 	x, a := d.of(c), &answers{}
+	if x.excludes(a) {
+		return false
+	}
 	at := x.ask(nil, "")
 	// One with on_fail: drop is opened, so that its requests are blocked.
 	x.hear(at, a, func(q *hiss.Call, t ruleset.Told) bool { return t.Watches || t.Failed && !q.Drop })
@@ -146,21 +153,30 @@ func (d *Rules) Excludes(c Conn) bool {
 	if d.shut {
 		return true
 	}
-	x, a := d.of(c), &answers{}
-	at := x.ask(nil, "")
-	x.hear(at, a, watches)
-	left, open := d.set.LeavesOut(at)
+	return d.of(c).excludes(&answers{})
+}
+
+func (c *conn) excludes(a *answers) bool {
+	if c.shut {
+		return true
+	}
+	at := c.ask(nil, "")
+	c.hear(at, a, watches)
+	left, open := c.set.LeavesOut(at)
 	return left != nil || slices.ContainsFunc(open, func(r *hiss.Rule) bool {
 		if c.Call != nil {
-			x.settle(r, at, a)
+			c.settle(r, at, a)
 		}
-		switch d.set.Fits(r, at) {
+		switch c.set.Fits(r, at) {
 		case hiss.No:
 			return false
-		case hiss.Maybe:
-			return !d.asks[r]
+		case hiss.YesSure:
+			return true
 		}
-		return true
+		// Without an answer it stays closed, or is opened so that its requests are
+		// blocked.
+		failed, drops := c.failed(r, at, a)
+		return !drops && (failed || !c.asks[r])
 	})
 }
 
@@ -171,6 +187,9 @@ type conn struct {
 	vars *ruleset.Vars
 	mu   sync.Mutex
 	made map[*part]filled
+	// heard are the answers that count for messages now, since a moment.
+	heard *answers
+	since time.Time
 }
 
 func (d *Rules) of(c Conn) *conn {
@@ -183,9 +202,22 @@ func (d *Rules) of(c Conn) *conn {
 
 // answers are those of extensions about one request.
 type answers struct {
-	mu   sync.Mutex
-	told map[string]ruleset.Told // by hiss.Call.Key
-	took time.Duration
+	mu     sync.Mutex
+	told   map[string]ruleset.Told // by hiss.Call.Key
+	took   time.Duration
+	nobody bool // no more is asked
+}
+
+// keeps is how long answers count for the messages of a connection.
+const keeps = 2 * time.Second
+
+func (c *conn) forMessages() *answers {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now := time.Now(); c.heard == nil || now.Sub(c.since) > keeps {
+		c.heard, c.since = &answers{}, now
+	}
+	return c.heard
 }
 
 // answersOf is what content.Done keeps them by.
@@ -196,7 +228,7 @@ func (a *answers) of(q *hiss.Call) (t ruleset.Told, asked bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if t, asked = a.told[q.Key()]; !asked {
-		return ruleset.Told{Failed: true}, q.Gone
+		return ruleset.Told{Failed: true}, q.Gone || a.nobody
 	}
 	return t.Of(q), true
 }
@@ -205,39 +237,49 @@ func (a *answers) of(q *hiss.Call) (t ruleset.Told, asked bool) {
 func (a *answers) ask(c *conn, q *hiss.Call) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	k := q.Key()
-	if _, had := a.told[k]; had || q.Gone {
+	if _, had := a.told[q.Key()]; had || q.Gone || a.nobody {
 		return
 	}
-	t := ruleset.Told{Failed: true}
-	if c.Call != nil && len(a.told) < ruleset.MaxAsks && a.took < ruleset.MaxAsking {
-		began := time.Now()
-		t = c.Call(q)
-		a.took += time.Since(began)
+	if c.Call == nil || len(a.told) >= ruleset.MaxAsks || a.took >= ruleset.MaxAsking {
+		a.nobody = true
+		return
 	}
-	if a.told == nil {
+	began := time.Now()
+	t := c.Call(q)
+	if a.took += time.Since(began); a.told == nil {
 		a.told = map[string]ruleset.Told{}
 	}
-	a.told[k] = t
+	a.told[q.Key()] = t
 }
 
 // settle asks the extensions on which it hangs whether the rule fits, one after the
 // other: what one answers can make the next one needless.
 func (c *conn) settle(r *hiss.Rule, x *hiss.Case, a *answers) {
 	for {
-		i := -1
-		of := c.set.Waits(r, x)
-		for j, q := range of {
+		var next *hiss.Call
+		c.set.EachWait(r, x, func(q *hiss.Call) bool {
 			if _, asked := a.of(q); !asked {
-				i = j
-				break
+				next = q
 			}
-		}
-		if i < 0 {
+			return next == nil
+		})
+		if next == nil {
 			return
 		}
-		a.ask(c, of[i])
+		a.ask(c, next)
 	}
+}
+
+// failed: the rule hangs on an answer that an extension did not give. drops: one with
+// on_fail: drop.
+func (c *conn) failed(r *hiss.Rule, x *hiss.Case, a *answers) (failed, drops bool) {
+	c.set.EachWait(r, x, func(q *hiss.Call) bool {
+		if t, asked := a.of(q); asked && t.Failed {
+			failed, drops = true, q.Drop
+		}
+		return !drops
+	})
+	return failed, drops
 }
 
 // hear has x go by what extensions answered. silent says after which answers a rule
@@ -401,9 +443,11 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 	if c.vars != nil && w.Where != content.InMessage {
 		x.Var = q.Done.First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
 	}
-	a := &answers{}
-	if w.Where != content.InMessage {
-		a = q.Done.First(answersOf{c}, func() any { return a }).(*answers)
+	var a *answers
+	if w.Where == content.InMessage {
+		a = c.forMessages()
+	} else {
+		a = q.Done.First(answersOf{c}, func() any { return &answers{} }).(*answers)
 	}
 	c.hear(x, a, watches)
 	// What blocks counts also if it is not known whether it is for this one.
@@ -415,31 +459,35 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 		}
 	}
 	this := &hiss.Rule{Target: p.target}
-	waits := r.late && q.Status <= 0 // for the answer: extensions are asked then
-	if waits && q.Status == 0 && c.set.Fits(this, x) == hiss.Maybe {
+	// While a rule waits for the answer of the site, extensions are asked only if it can
+	// do without.
+	asked := !r.late || q.Status > 0 || q.Status == 0 && c.set.CouldBeSure(this, x)
+	if asked {
+		c.settle(this, x, a)
+	} else if q.Status == 0 && c.set.Fits(this, x) == hiss.Maybe {
 		return nil
 	}
-	if !waits {
-		c.settle(this, x, a)
-	}
-	fits := c.set.Fits(this, x)
-	switch {
-	case p.failed && fits == hiss.Maybe && !waits:
-		if !slices.ContainsFunc(c.set.Waits(this, x), func(q *hiss.Call) bool { t, _ := a.of(q); return q.Drop && t.Failed }) {
+	_, drops := c.failed(this, x, a)
+	if p.failed {
+		if asked && !drops {
 			return nil
 		}
-	case p.failed && fits == hiss.YesSure:
-		return nil
-	case !p.failed && !waits:
+	} else {
 		c.hear(x, a, func(_ *hiss.Call, t ruleset.Told) bool { return t.Watches || t.Failed })
-		fits = c.set.Fits(this, x)
+		drops = drops && blocks
 	}
-	switch fits {
+	switch c.set.Fits(this, x) {
+	case hiss.YesSure:
+		if p.failed {
+			return nil
+		}
 	case hiss.No:
-		return nil
+		if !drops {
+			return nil
+		}
 	case hiss.Maybe:
 		// It waits for the answer, or a fact is missing.
-		if q.Status != content.AnyStatus && (!blocks || r.late && q.Status == 0) {
+		if q.Status != content.AnyStatus && (!blocks || !drops && r.late && q.Status == 0) {
 			return nil
 		}
 	}

@@ -237,32 +237,47 @@ func (a *asked) silent(q *hiss.Call) bool {
 	return t.Watches || t.Failed && !a.maybe
 }
 
-// waits are the questions to functions on which it hangs whether the rule fits, by
-// any way that leads to it (look).
-func (a *asked) waits(r *hiss.Rule) []*hiss.Call {
+// waits goes through the questions to functions on which it hangs whether the rule
+// fits, by any way that leads to it (look, leaves), until f says false.
+func (a *asked) waits(r *hiss.Rule, f func(q *hiss.Call) bool) {
 	c := a.c
-	out := a.set.Waits(r, &c)
+	if r.Out {
+		c = a.outs()
+	}
+	c.Names = a.f.Names
+	on := true
+	each := func() {
+		if on {
+			a.set.EachWait(r, &c, func(q *hiss.Call) bool { on = f(q); return on })
+		}
+	}
+	each()
+	if a.f.Lead.IsValid() && !r.Out {
+		was := c.Addr
+		c.Addr = a.f.Lead
+		each()
+		c.Addr = was
+	}
 	if len(a.f.Names) == 0 && len(a.f.Reverse) > 0 && a.steps.reverse {
 		c.Names = a.f.Reverse
-		out = append(out, a.set.Waits(r, &c)...)
+		each()
 	}
-	if c = a.c; a.f.Lead.IsValid() {
-		c.Addr = a.f.Lead
-		out = append(out, a.set.Waits(r, &c)...)
-	}
-	return out
 }
 
 // asks is the first question whose answer could change the decision; nil: none.
-func (a *asked) asks(open []*hiss.Rule, d *hiss.Decision) *hiss.Call {
+func (a *asked) asks(open []*hiss.Rule, d *hiss.Decision) (out *hiss.Call) {
 	for _, r := range open {
 		if !a.matters(r, d) {
 			continue
 		}
-		for _, q := range a.waits(r) {
+		a.waits(r, func(q *hiss.Call) bool {
 			if _, asked := a.f.Extensions.answer(q); !asked {
-				return q
+				out = q
 			}
+			return out == nil
+		})
+		if out != nil {
+			return out
 		}
 	}
 	return nil
@@ -318,14 +333,21 @@ func (a *asked) fact(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bo
 // not known, where the other rules take that for a no: !not 10.0.0.0/8 leaves no
 // lookup out.
 func (a *asked) leaves(names []string) (left bool, open []*hiss.Rule) {
+	c := a.outs()
+	c.Names = names
+	one, open := a.set.LeavesOut(&c)
+	return one != nil, open
+}
+
+// outs is the case for the lines with !.
+func (a *asked) outs() hiss.Case {
 	c := a.c
-	c.Names, c.NoAddr = names, false
+	c.NoAddr = false
 	c.Network = func(as string, ip netip.Addr) (bool, bool) {
 		list := a.asns[as]
 		return list != nil && list.Contains(ip), list != nil
 	}
-	one, open := a.set.LeavesOut(&c)
-	return one != nil, open
+	return c
 }
 
 // view is what the rules say of a flow, by all that it can be asked of.
@@ -383,7 +405,7 @@ func (p *program) match(policy int, f Flow) Answer {
 		} else if q := a.asks(open, &v.d); q != nil && f.Extensions != nil && f.Extensions.call == nil {
 			f.Extensions.call = q
 		}
-		if i := slices.IndexFunc(open, a.drops); i >= 0 {
+		if i := slices.IndexFunc(open, func(r *hiss.Rule) bool { return a.drops(r, &v.d) }); i >= 0 {
 			stop = open[i]
 		}
 		b := *a
@@ -537,11 +559,18 @@ func (a *asked) whom(names []string) hiss.Case {
 }
 
 // drops: the rule asks an extension that failed, with on_fail: drop.
-func (a *asked) drops(r *hiss.Rule) bool {
-	return a.dropsIn(r.Target) || slices.ContainsFunc(a.waits(r), func(q *hiss.Call) bool {
-		t, _ := a.f.Extensions.answer(q)
-		return q.Drop && t.Failed
-	})
+func (a *asked) drops(r *hiss.Rule, d *hiss.Decision) (out bool) {
+	if a.dropsIn(r.Target) {
+		return true
+	}
+	if a.matters(r, d) { // else nobody asked
+		a.waits(r, func(q *hiss.Call) bool {
+			t, _ := a.f.Extensions.answer(q)
+			out = q.Drop && t.Failed
+			return !out
+		})
+	}
+	return out
 }
 
 func (a *asked) dropsIn(n *hiss.Node) bool {

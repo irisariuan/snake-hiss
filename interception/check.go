@@ -207,7 +207,7 @@ func make1(s *hiss.Set, r *hiss.Rule, src string) (*rule, error) {
 		if x.late || len(x.texts) > 0 {
 			return nil, errOut
 		}
-		return x, nil
+		return x, x.fails(s)
 	}
 	x.some = !plain(r.Target)
 	if src != "" {
@@ -227,18 +227,35 @@ func make1(s *hiss.Set, r *hiss.Rule, src string) (*rule, error) {
 		}
 		x.parts = append(x.parts, parts...)
 	}
-	if x.calls && onFail(r.Target) {
-		parts, err := x.does(s, &hiss.Do{Name: "drop"})
-		if err != nil {
-			return nil, err
-		}
-		for i := range parts {
-			parts[i].failed = true
-		}
-		x.parts = append(parts, x.parts...)
-	}
-	return x, nil
+	return x, x.fails(s)
 }
+
+// fails adds the parts that block when an extension with on_fail: drop gives no answer.
+func (x *rule) fails(s *hiss.Set) error {
+	if !x.calls || !onFail(x.Target) {
+		return nil
+	}
+	parts, err := x.does(s, &hiss.Do{Name: "drop"})
+	if err != nil {
+		return err
+	}
+	// What is done with messages goes by an answer of its own: then any text in one
+	// blocks.
+	if slices.ContainsFunc(x.parts, func(p part) bool { return len(p.rules) > 0 && p.rules[0].Where == content.InMessage && p.atom == nil }) {
+		p := part{do: parts[0].do, target: x.Target, atom: &atom{node: anyText, at: content.InMessage}}
+		if p.rules, _, err = p.make(s, nil); err != nil {
+			return err
+		}
+		parts = append(parts, p)
+	}
+	for i := range parts {
+		parts[i].failed = true
+	}
+	x.parts = append(parts, x.parts...)
+	return nil
+}
+
+var anyText = &hiss.Node{Op: hiss.OpCompare, Kids: []*hiss.Node{{Op: hiss.OpFact, Text: "messages"}, {Op: hiss.OpRegex, Text: "(?s)."}}}
 
 // onFail: an extension with on_fail: drop is asked in n.
 func onFail(n *hiss.Node) bool {

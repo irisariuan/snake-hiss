@@ -19,13 +19,15 @@ type Says struct {
 
 // Said holds what extensions said about one flow. Match does not wait for a
 // script: it notes which extension it needs to know about, and whoever decides
-// asks that one and calls again (Ask). An extension that nobody has asked
+// asks that one and calls again (Needs and Set, Asks and Tell), without Flow.Opening
+// until nothing is missing: with it each call does what the rules say. An extension that nobody has asked
 // counts as one that failed. A Said is for one goroutine.
 type Said struct {
 	by    map[string]Says // by match.ExtensionKey
 	needs string
 	told  map[string]Told // by hiss.Call.Key
 	call  *hiss.Call
+	full  bool
 }
 
 const (
@@ -63,7 +65,12 @@ func (s *Said) Tell(q *hiss.Call, t Told) {
 		s.told = map[string]Told{}
 	}
 	s.told[q.Key()] = t
+	s.full = s.full || len(s.told) >= MaxAsks
 }
+
+// Full says that no function is asked any more, as the time for it is over: those
+// without an answer have none. It is so after MaxAsks answers.
+func (s *Said) Full() { s.full = true }
 
 // Asks is the first question to a function of an extension that Match met since the
 // last call and that has no answer here; nil: there was none.
@@ -79,7 +86,7 @@ func (s *Said) answer(q *hiss.Call) (t Told, asked bool) {
 		t, asked = s.told[q.Key()]
 	}
 	if !asked {
-		return Told{Failed: true}, q.Gone
+		return Told{Failed: true}, q.Gone || s == nil || s.full
 	}
 	return t.Of(q), true
 }

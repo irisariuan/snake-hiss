@@ -1,10 +1,10 @@
 package hiss
 
 import (
-	"fmt"
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -34,6 +34,7 @@ type Call struct {
 	// Gone: nothing can answer, as the extension, or what the rule gives it, is not
 	// what it was, or is not known here (Extensions).
 	Gone bool
+	key  string
 }
 
 // Takes reports whether v is an answer: one of the type that the function declares.
@@ -44,16 +45,18 @@ func (q *Call) Takes(v Value) bool {
 // Key is the same for questions that are the same one, whatever happens without an
 // answer.
 func (q *Call) Key() string {
-	var b strings.Builder
-	b.WriteString(Started(q.Extension, q.Function))
+	if q.key != "" {
+		return q.key
+	}
+	out := Started(q.Extension, q.Function)
 	for _, v := range q.Given {
 		if v == nil {
-			b.WriteString(" none")
+			out += " none"
 		} else {
-			fmt.Fprintf(&b, " %s %q %v", v.Kind, v.Text, v.Num)
+			out += " " + string(v.Kind) + strconv.Quote(v.Text) + strconv.FormatFloat(v.Num, 'g', -1, 64)
 		}
 	}
-	return b.String()
+	return out
 }
 
 // Call is what the node asks an extension; nil: nothing.
@@ -266,6 +269,7 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 		for _, pick := range picks {
 			args, call := one(pick)
 			call.Extension, call.Function, call.Drop = u.Extension, u.Of, drops(given)
+			call.key = call.Key() // rules are asked often
 			x := &Node{Op: OpCall, Text: n.Text, Args: args, tok: n.tok, m: &matcher{call: call}}
 			if u.d != nil && !call.Gone {
 				call.Result = u.d.Result
@@ -452,30 +456,54 @@ func (c *checker) starts(r *Rule, on *trigger) (*Node, error) {
 // Waits are the questions to extensions that keep a rule from being certain: those
 // whose answer could still change whether it fits.
 func (s *Set) Waits(r *Rule, c *Case) (out []*Call) {
-	return s.waits(r, &asking{Case: c})
+	had := map[*Call]bool{}
+	s.EachWait(r, c, func(q *Call) bool {
+		if !had[q] {
+			had[q], out = true, append(out, q)
+		}
+		return true
+	})
+	return out
 }
 
-func (s *Set) waits(r *Rule, ask *asking) (out []*Call) {
-	names := r.names(ask.Case)
+// EachWait goes through Waits until f says false, maybe with one more than once.
+func (s *Set) EachWait(r *Rule, c *Case, f func(q *Call) bool) {
+	if r.plain {
+		return
+	}
+	ask := &asking{Case: c}
+	names := r.names(c)
 	if len(names) == 0 {
 		names = []string{""}
 	}
-	var walk func(n *Node, name string, neg bool)
-	walk = func(n *Node, name string, neg bool) {
+	var walk func(n *Node, name string, neg bool) bool
+	walk = func(n *Node, name string, neg bool) bool {
 		if s.is(n, ask, name, neg) != Maybe {
-			return
+			return true
 		}
-		if x := n.Call(); x != nil && !slices.Contains(out, x) {
-			out = append(out, x)
+		if x := n.Call(); x != nil && !f(x) {
+			return false
 		}
 		for _, k := range n.Kids {
-			walk(k, name, neg != (n.Op == OpNot))
+			if n.Op != OpCompare || k.Op == OpCall {
+				if !walk(k, name, neg != (n.Op == OpNot)) {
+					return false
+				}
+			}
 		}
+		return true
 	}
 	for _, name := range names {
-		walk(r.Target, name, false)
+		if !walk(r.Target, name, false) {
+			return
+		}
 	}
-	return out
+}
+
+// CouldBeSure: with the answers of extensions that are still asked for, the rule can be
+// certain to fit, whatever else is not known.
+func (s *Set) CouldBeSure(r *Rule, c *Case) bool {
+	return s.fits(r, &asking{Case: c, hope: true}) == YesSure
 }
 
 func isAnswer(n *Node) error {

@@ -50,9 +50,9 @@ type Case struct {
 	// Call tells what an extension answers; ok false: not known yet, or it does not
 	// answer. nil: none does.
 	Call func(q *Call) (v Value, ok bool)
-	// Silent: a rule that hangs on what q answers counts as if it were not there, as
-	// for an extension that only watches, or one that has no answer where nothing more
-	// will be known. nil: none does, so it could still fit.
+	// Silent: nothing that goes by what q answers makes a rule fit, as for an extension
+	// that only watches, or one that has no answer where nothing more will be known. A
+	// rule that fits without it, or could, still does. nil: a rule could fit by it.
 	Silent func(q *Call) bool
 	// Var tells a variable that was set; ok false: it is as it was written.
 	Var func(name string) (v Value, ok bool)
@@ -140,6 +140,7 @@ type asking struct {
 	done map[answer]bool
 	// facts are those with arguments that were asked for.
 	facts map[*Node]told
+	hope  bool // extensions answer what makes a rule fit
 }
 
 type told struct {
@@ -257,13 +258,13 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 	case OpFact, OpRef, OpCall:
 		v, ok := s.fact(n, c)
 		if !ok {
-			return Maybe
+			return c.unknown(n, neg)
 		}
 		return sure(v.Kind != "" && (v.Kind != Bool || v.Num != 0)) // param("id"): it is there
 	case OpCompare:
 		v, ok := s.fact(n.Kids[0], c)
 		if !ok {
-			return Maybe
+			return c.unknown(n.Kids[0], neg)
 		}
 		if n.Text != "matches" && n.Text != "contains" {
 			return sure(compare(v, n.Text, n.m.value))
@@ -271,6 +272,20 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 		return sure(c.once(n, "", func() bool { return compare(v, n.Text, n.m.value) }))
 	}
 	return No
+}
+
+// unknown is a fact or an answer that is not known. What neg turns round counts the
+// other way.
+func (c *asking) unknown(n *Node, neg bool) Sure {
+	q := n.Call()
+	switch {
+	case q == nil:
+	case c.hope:
+		return sure(!neg)
+	case c.Silent != nil && c.Silent(q):
+		return sure(neg)
+	}
+	return Maybe
 }
 
 // names: a rule of the policy names the site. That is what * stands for,
@@ -495,14 +510,6 @@ func (r *Rule) names(c *Case) []string {
 }
 
 func (s *Set) fits(r *Rule, c *asking) Sure {
-	out := s.could(r, c)
-	if out == Maybe && c.Silent != nil && slices.ContainsFunc(s.waits(r, c), c.Silent) {
-		return No
-	}
-	return out
-}
-
-func (s *Set) could(r *Rule, c *asking) Sure {
 	out := No
 	for _, n := range r.names(c.Case) {
 		if out = max(out, s.is(r.Target, c, n, false)); out == YesSure {

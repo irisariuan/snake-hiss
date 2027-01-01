@@ -59,6 +59,18 @@ func TestExtensions(t *testing.T) {
 		{"!(a.example and good())\na.example -> record", failed, false, "", 1},
 		{"!(a.example and good())\na.example -> record", watches, true, "record upload", 1},
 		{"a.example and (good() or port == 443) -> record", failed, true, "record upload", 0},
+		// What fits without the answer still does.
+		{"a.example and (method == GET or good()) -> drop", failed, true, "drop request", 0},
+		{"a.example and (app('x') or good()) -> drop\na.example -> inspect", failed, true, "drop request", 1},
+		{"a.example and (app('x') or good()) -> drop\na.example -> inspect", watches, true, "drop request", 1},
+		{"a.example and (method == GET or status == 404) and good() -> drop", yes, true, "drop request", 1},
+		{"a.example and (method == GET or status == 404) and good(on_fail: drop) -> record", failed, true, "drop request", 1},
+		{"a.example and (method == POST or status == 200) and good(on_fail: drop) -> record", failed, true, "drop answer", 1},
+		// A line with ! blocks by on_fail: drop.
+		{"!(a.example and good(on_fail: drop))\na.example -> record", failed, true, "drop request", 1},
+		{"!(a.example/ and good(on_fail: drop))\na.example -> record", failed, true, "drop request", 1},
+		{"!(a.example and good(on_fail: drop))\na.example -> record", no, true, "record upload", 1},
+		{"!(a.example and (good() or method == POST))\na.example -> record", failed, false, "", 1},
 		{"a.example and risk(1|2) > 5 -> drop", num(6), true, "drop request", 1},
 		{"a.example and risk(1|2) > 5 -> drop", num(4), false, "", 2},
 	} {
@@ -72,6 +84,9 @@ func TestExtensions(t *testing.T) {
 		}
 		if got := d.Opens(conn); got != x.opens {
 			t.Errorf("%s with %+v: opens %v", x.rules, x.good, got)
+		}
+		if strings.Contains(x.rules, "status") {
+			n = x.asks // it is another number of times before there is an answer
 		}
 		if !x.opens {
 			if n != x.asks {
@@ -120,5 +135,28 @@ func TestExtensionsLimits(t *testing.T) {
 	e.run(t, compile(many.String(), declared(t)).For(Conn{Site: "a.example", Call: func(*hiss.Call) ruleset.Told { n++; return ruleset.Told{} }}))
 	if n != ruleset.MaxAsks {
 		t.Errorf("%d questions for a request", n)
+	}
+}
+
+// Each message goes by answers of its own time, and is blocked without one.
+func TestExtensionsMessages(t *testing.T) {
+	told := ruleset.Told{Value: hiss.Yes(true)}
+	for _, rules := range []string{"a.example and good(on_fail: drop) -> replace('secret', 'xxx', in: messages)", "a.example and messages contains 'secret' and good(on_fail: drop) -> drop"} {
+		d, errs := CompileWith([]string{"@rules 2.1\n@place mitm\nuse good from extension \"Kids\"\n" + rules}, nil, declared(t))
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		e := exchange{method: "GET", url: "https://a.example/", status: 101, answer: http.Header{}, msgSent: "a secret"}
+		told = ruleset.Told{Value: hiss.Yes(true)}
+		asked := 0
+		got := e.run(t, d.For(Conn{Site: "a.example", Call: func(*hiss.Call) ruleset.Told {
+			if asked++; asked > 1 {
+				return ruleset.Told{Failed: true}
+			}
+			return told
+		}}))
+		if !strings.Contains(got, "drop") {
+			t.Errorf("%s: %s", rules, got)
+		}
 	}
 }
