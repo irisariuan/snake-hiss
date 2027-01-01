@@ -1026,6 +1026,13 @@ func (s *Sessions) Fact(device, fact string, in map[string]*hiss.Node) (v hiss.V
 	if fact == "connected" {
 		return hiss.Yes(s.connected(device, in["to"].Site)), true
 	}
+	if s.Clock != nil {
+		now, known := s.Clock()
+		if !known {
+			return v, false
+		}
+		return clock(now, fact)
+	}
 	return clock(s.Now(), fact)
 }
 
