@@ -1,6 +1,7 @@
 package ruleset
 
 import (
+	"fmt"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -693,6 +694,192 @@ func TestClockLeftOut(t *testing.T) {
 		}
 	}
 }
+
+func extensions21(t testing.TB) hiss.Extensions {
+	t.Helper()
+	var all []*hiss.Declared
+	for _, l := range []string{"good(): boolean", "risk(level: number[] = 1): number", "!lesson(subject: text)", "!bell"} {
+		d, err := hiss.Declare(strings.TrimPrefix(l, "!"), l[0] == '!')
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, d)
+	}
+	return func(name string) ([]*hiss.Declared, bool) { return all, name == "Kids" }
+}
+
+// A function of an extension is asked when its answer can change what is decided, and
+// without one its rule does not count.
+func TestHissCalls(t *testing.T) {
+	yes, no := Told{Value: hiss.Yes(true)}, Told{Value: hiss.Yes(false)}
+	num := func(n float64) Told { return Told{Value: hiss.Value{Kind: hiss.Number, Num: n}} }
+	failed, watches := Told{Failed: true}, Told{Watches: true}
+	for _, x := range []struct {
+		rules string
+		good  Told
+		want  string
+		asks  int
+	}{
+		{"a.example and good() -> drop\na.example", yes, "drop", 1},
+		{"a.example and good() -> drop\na.example", no, "route", 1},
+		{"a.example and good() -> drop\na.example", failed, "route", 1},
+		{"a.example and good() -> drop\na.example", num(1), "route", 1},
+		{"a.example and good() -> drop\na.example", watches, "route", 1},
+		{"a.example and not good() -> drop\na.example", no, "drop", 1},
+		{"a.example and not good() -> drop\na.example", failed, "route", 1},
+		{"a.example and not good() -> drop\na.example", watches, "route", 1},
+		{"a.example and good(on_fail: drop) -> route", failed, "drop", 1},
+		{"a.example and good(on_fail: drop) -> route", watches, "none", 1},
+		{"a.example and good(on_fail: drop) -> route", no, "none", 1},
+		{"a.example and good() -> route", failed, "none unsure", 1},
+		{"a.example and good() -> route", watches, "none", 1},
+		{"a.example and not good() -> route", failed, "none unsure", 1},
+		{"!(a.example and good())\na.example", yes, "leave", 1},
+		{"!(a.example and good())\na.example", no, "route", 1},
+		{"!(a.example and good())\na.example", failed, "route", 1},
+		{"!(a.example and good())\na.example", watches, "route", 1},
+		{"!(a.example and good(on_fail: drop))\na.example", failed, "drop", 1},
+		{"b.example and good() -> drop\na.example", yes, "route", 0},
+		{"a.example -> drop\na.example and good() -> route", yes, "drop", 0},
+		{"a.example and port == 80 and good(on_fail: drop) -> route\na.example", failed, "route", 0},
+		{"a.example and risk(1|2) > 5 -> drop", num(6), "drop", 1},
+		{"a.example and risk(1|2) > 5 -> drop", num(5), "none", 2},
+		{"a.example and risk(1) > 5 and risk(2) > 5 -> drop", num(5), "none", 1},
+		{"a.example and risk(1) > 5 -> drop\na.example and risk(1) < 3 -> route", num(1), "route", 1},
+		// What fits without the answer, or could, still does.
+		{"a.example and (port == 443 or good()) -> drop\na.example", failed, "drop", 0},
+		{"a.example and (app('x') or good()) -> drop\na.example", failed, "drop", 1},
+		{"a.example and (app('x') or good()) -> drop\na.example", watches, "drop", 1},
+		{"a.example and not (good() and app('x')) -> drop\na.example", failed, "drop", 1},
+		// Nobody is asked where it makes no difference, and then nothing is blocked.
+		{"a.example\na.example and good(on_fail: drop) -> route", failed, "route", 0},
+		{"a.example and good() and extension('x') == 'yes' -> route", yes, "none unsure", 1},
+		{"a.example -> route, prioritize(1)\na.example and good(on_fail: drop) -> drop", failed, "route", 0},
+		{"a.example -> drop\na.example and good() -> route, prioritize(1)", yes, "route", 1},
+		{"a.example and port == 443 -> route\na.example and good() -> route(for: 1h)", yes, "route", 1},
+		{"a.example -> route, prioritize(1)\nextension('x', on_fail: drop) == 'yes' -> drop", yes, "route", 0},
+		{"a.example -> drop\na.example and good() -> route, prioritize(1)", failed, "drop", 1},
+	} {
+		for _, have := range []hiss.Extensions{extensions21(t), nil} {
+			d, errs := CompileHissWith([]string{"@rules 2.1\nuse good, risk from extension \"Kids\"\n" + x.rules}, nil, have)
+			if len(errs)+len(d.Set().OnSave) > 0 {
+				t.Fatal(x.rules, errs, d.Set().OnSave)
+			}
+			s, asks := &Said{}, 0
+			f := Flow{Names: []string{"a.example"}, Dst: netip.MustParseAddr("192.0.2.1"), Facts: know("port=443"), Extensions: s}
+			var got Answer
+			for {
+				got = Match(1, []*Rules{d}, f)
+				if name := s.Needs(); name != "" {
+					s.Set(name, Says{Failed: true})
+				} else if q := s.Asks(); q != nil {
+					asks++
+					s.Tell(q, x.good)
+				} else {
+					break
+				}
+			}
+			if have == nil { // as if it failed, and nobody is asked
+				if x.good.Failed && got.short() != x.want || asks != 0 {
+					t.Errorf("%s without extensions: %s, asked %d times", x.rules, got.short(), asks)
+				}
+				continue
+			}
+			if got.short() != x.want || asks != x.asks {
+				t.Errorf("%s with %+v: %s, asked %d times", x.rules, x.good, got.short(), asks)
+			}
+			f.Extensions = nil
+			if was := Match(1, []*Rules{d}, f); x.good.Failed && was.short() != x.want {
+				t.Errorf("%s with nobody to ask: %s", x.rules, was.short())
+			}
+		}
+	}
+	d, _ := CompileHissWith([]string{"@rules 2.1\nuse good from extension \"Kids\"\na.example and good()", "@rules 2.1\nuse bell from extension \"KIDS\"\nextension('other') == 'yes' -> route"}, nil, nil)
+	if got := strings.Join(d.Extensions(), ","); got != "other,Kids" {
+		t.Error(got)
+	}
+}
+
+// A trigger of an extension sets variables for the device whose traffic it was.
+func TestHissStarted(t *testing.T) {
+	d, errs := CompileHissWith([]string{"@rules 2.1\nuse lesson, bell from extension \"Kids\"\nvar done = false\nvar home = false\non lesson(\"maths\") -> set($done, true, for: 1h)\non bell and network(\"Home\") -> set($home, true)\n$done and a.example -> drop\n$home and b.example -> drop"}, nil, extensions21(t))
+	if len(errs)+len(d.Set().OnSave) > 0 {
+		t.Fatal(errs, d.Set().OnSave)
+	}
+	s := NewSessions()
+	what := func(device, site string) string {
+		return Match(1, []*Rules{d}, Flow{Device: device, Names: []string{site}, Dst: netip.MustParseAddr("192.0.2.1"), Sessions: s}).short()
+	}
+	start := func(trigger, text, facts string) {
+		d.Started(1, Flow{Device: "tablet", Sessions: s, Facts: know(facts)}, "kids", trigger, text)
+	}
+	start("lesson", "art", "network=Home")
+	start("bell", "", "network=Work")
+	if what("tablet", "a.example") != "none" || what("tablet", "b.example") != "none" {
+		t.Error("another text, or another network, starts it")
+	}
+	start("lesson", "maths", "")
+	start("bell", "", "network=Home")
+	if what("tablet", "a.example") != "drop" || what("tablet", "b.example") != "drop" {
+		t.Error("it is not started")
+	}
+	if what("phone", "a.example") != "none" {
+		t.Error("it counts for another device")
+	}
+}
+
+// Of two extensions one only watches; and a rule without names is asked for when the
+// address has one.
+func TestHissCallsMore(t *testing.T) {
+	both := func(name string) ([]*hiss.Declared, bool) { return must2(extensions21(t)("Kids")), true }
+	run := func(rules string, f Flow, told map[string]Told) string {
+		d, errs := CompileHissWith([]string{"@rules 2.1\nuse good as a, risk from extension \"A\"\nuse good as b from extension \"B\"\n" + rules}, nil, both)
+		if len(errs)+len(d.Set().OnSave) > 0 {
+			t.Fatal(errs, d.Set().OnSave)
+		}
+		f.Extensions, f.Sessions = &Said{}, NewSessions()
+		for {
+			got := Match(1, []*Rules{d}, f)
+			q := f.Extensions.Asks()
+			if q == nil {
+				return got.short()
+			}
+			f.Extensions.Tell(q, told[q.Extension])
+		}
+	}
+	yes, failed := Told{Value: hiss.Yes(true)}, Told{Failed: true}
+	at := netip.MustParseAddr("192.0.2.1")
+	named := Flow{Names: []string{"a.example"}, Dst: at, Facts: know("port=443")}
+	if got := run("a.example and (a() or b()) -> drop\na.example", named, map[string]Told{"A": {Watches: true}, "B": yes}); got != "drop" {
+		t.Error("one that only watches silences the other:", got)
+	}
+	if got := run("a.example and (a() or b(on_fail: drop)) -> route", named, map[string]Told{"A": {Watches: true}, "B": failed}); got != "drop" {
+		t.Error(got)
+	}
+	look := Flow{Names: []string{"a.example"}, Lookup: true}
+	if got := run("a.example and (port == 443 or a()) -> route", look, map[string]Told{"A": {Watches: true}}); got != "route" {
+		t.Error("the name is asked for outside of the tunnel:", got)
+	}
+	if got := run("192.0.2.0/24 and not r.example and a() -> drop\nr.example -> route(reverse_dns: true)", Flow{Reverse: []string{"r.example"}, Dst: at}, map[string]Told{"A": yes}); got != "drop" {
+		t.Error("not asked about an address without a name:", got)
+	}
+	led := named
+	led.Lead = netip.MustParseAddr("10.0.0.9")
+	if got := run("10.0.0.0/8 -> drop\na.example and (192.0.2.0/24 or a()) -> route, prioritize(1)", led, map[string]Told{"A": yes}); got != "route" {
+		t.Error("what comes before the drop of where it leads is not asked:", got)
+	}
+	var many strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&many, "a.example and risk(%d) > 5 -> drop\n", i)
+	}
+	began := time.Now()
+	run(many.String(), named, map[string]Told{"A": {}})
+	if d := time.Since(began); d > time.Second {
+		t.Error(d)
+	}
+}
+
+func must2(d []*hiss.Declared, _ bool) []*hiss.Declared { return d }
 
 // Without an order of the lines, what is kept and what becomes of a lookup go by the
 // lines that count, not by all that fit.

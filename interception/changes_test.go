@@ -312,3 +312,31 @@ func TestSequence(t *testing.T) {
 		t.Error(steps)
 	}
 }
+
+// What an extension answers says which changes are made, too.
+func TestChangesAndExtensions(t *testing.T) {
+	yes, no, failed := ruleset.Told{Value: hiss.Yes(true)}, ruleset.Told{Value: hiss.Yes(false)}, ruleset.Told{Failed: true}
+	for _, x := range []struct {
+		rules string
+		good  ruleset.Told
+		want  string
+		wrong bool // on saving
+	}{
+		{"a.example and good() -> replace('a', 'x', in: response_body), prioritize(1)\na.example -> replace('a', 'y', in: response_body)", yes, ";x", false},
+		{"a.example and good() -> replace('a', 'x', in: response_body), prioritize(1)\na.example -> replace('a', 'y', in: response_body)", no, ";y", false},
+		{"a.example and good() -> replace('a', 'x', in: response_body), prioritize(1)\na.example -> replace('a', 'y', in: response_body)", failed, ";y", false},
+		{"a.example and good() -> replace('a', 'x', in: response_body)\na.example -> replace('a', 'y', in: response_body)", yes, "drop request", true},
+		{"a.example and good() -> replace('a', 'x', in: response_body)\na.example -> replace('a', 'y', in: response_body)", no, ";y", true},
+		{"a.example and good(on_fail: drop) -> run('guard', on_fail: drop)\na.example, ~exam -> append('x', in: response_body)", failed, "drop request", false},
+		{"sequence {\na.example and good() -> replace('a', 'b', in: response_body)\na.example -> replace('b', 'c', in: response_body)\n}", yes, ";c", false},
+	} {
+		d, errs := CompileWith([]string{"@rules 2.1\n@place mitm\nuse good from extension \"Kids\"\n" + x.rules}, nil, declared(t))
+		if len(errs) > 0 || (len(d.Set().OnSave) > 0) != x.wrong {
+			t.Fatal(x.rules, errs, d.Set().OnSave)
+		}
+		e := exchange{method: "GET", url: "https://a.example/", status: 200, got: "a"}
+		if got := e.run(t, d.For(Conn{Site: "a.example", Call: func(*hiss.Call) ruleset.Told { return x.good }})); !strings.HasSuffix(got, x.want) {
+			t.Errorf("%s with %+v: %s", x.rules, x.good, got)
+		}
+	}
+}
