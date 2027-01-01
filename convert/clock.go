@@ -23,17 +23,19 @@ type Times struct {
 	set   *hiss.Set
 	conds []*hiss.Node
 	at    map[string]int // by hiss.NodeKey
+	of    map[*hiss.Node]int
 }
 
 // Unset is the way as long as the clock of the router is not set. Then no rule is known
 // not to count: what blocks does, and what routes does too. What leads elsewhere blocks,
-// and a line with ! leaves nothing out.
+// and a line with ! leaves nothing out. Nothing is remembered (for:), as it would last
+// longer than the clock is not set.
 const Unset = "?"
 
 // TimesOf finds them. nil: what the rules do does not depend on the time. The rules that
 // the clock starts are not among them.
 func TimesOf(s *hiss.Set) *Times {
-	t := &Times{at: map[string]int{}}
+	t := &Times{at: map[string]int{}, of: map[*hiss.Node]int{}}
 	var find func(n *hiss.Node)
 	find = func(n *hiss.Node) {
 		if n == nil {
@@ -46,10 +48,13 @@ func TimesOf(s *hiss.Set) *Times {
 			return
 		}
 		key := hiss.NodeKey(n)
-		if _, had := t.at[key]; !had {
-			t.at[key] = len(t.conds)
+		i, had := t.at[key]
+		if !had {
+			i = len(t.conds)
+			t.at[key] = i
 			t.conds = append(t.conds, n)
 		}
+		t.of[n] = i
 	}
 	for _, r := range s.Rules {
 		if r.Trigger != "time" {
@@ -147,8 +152,8 @@ func (t *Times) Rules(s *hiss.Set, way string) *hiss.Set {
 		if x.Target = n; n == nil { // it is for no site, and ForRouter tells
 			x.Target = t.conds[0]
 		}
-		if way == Unset && r.Does("redirect") != nil {
-			x.Do = []*hiss.Do{{Name: "drop"}}
+		if way == Unset {
+			x.Do = unset(r)
 		}
 		if way == Unset && r.Does("route") != nil { // it opens nothing that another one blocks
 			x = *x.Weakest()
@@ -156,6 +161,20 @@ func (t *Times) Rules(s *hiss.Set, way string) *hiss.Set {
 		rules = append(rules, &x)
 	}
 	return s.Having(rules)
+}
+
+// unset is what a rule does until the clock is set.
+func unset(r *hiss.Rule) []*hiss.Do {
+	if r.Does("redirect") != nil {
+		return []*hiss.Do{{Name: "drop"}}
+	}
+	var out []*hiss.Do
+	for _, d := range r.Do {
+		x := *d
+		x.Args = slices.DeleteFunc(slices.Clone(d.Args), func(a hiss.Arg) bool { return a.Name == "for" || a.Name == "share" })
+		out = append(out, &x)
+	}
+	return out
 }
 
 // cut works out what n says of the time. nil: nothing else is left, and it is that.
@@ -168,7 +187,10 @@ func (t *Times) cut(n *hiss.Node, way string, neg bool) (*hiss.Node, hiss.Sure) 
 	}
 	switch {
 	case timely(n):
-		i, ok := t.at[hiss.NodeKey(n)]
+		i, ok := t.of[n]
+		if !ok {
+			i, ok = t.at[hiss.NodeKey(n)]
+		}
 		if way == Unset || !ok || i >= len(way) {
 			return nil, sure(!neg)
 		}
@@ -224,21 +246,33 @@ func started(r *hiss.Rule) (why string) {
 	return ""
 }
 
-// maxWritten is how many rules are looked at when a policy is checked, for all its ways.
-const maxWritten = 1 << 20
+const (
+	// maxTimes is how many different conditions on the time there can be.
+	maxTimes = 100
+	// maxWritten is how much is looked at when a policy is checked, for all its ways, and
+	// fewWays is how many there can be in any case.
+	maxWritten, fewWays = 1 << 19, 8
+)
 
 // ForRouterAll checks the rules for every time of the week. The rules are all that one of
-// these times has, each once: how they count at one time says ForRouter of Times.Rules. times
-// is nil if it is always the same.
+// these times has, or that count until the clock is set, each once: how they count at one
+// time says ForRouter of Times.Rules. times is nil if it is always the same.
+//
+// What ForRouter says of Times.Rules for Unset is not checked: lines for different times
+// count together then, which the router cannot always do. Who uses it blocks in that case.
 func ForRouterAll(s *hiss.Set) (rules []RouterRule, times *Times, errs []RouterError) {
 	times = TimesOf(s)
 	if times == nil {
 		rules, errs = ForRouter(s)
 		return rules, nil, errs
 	}
-	most := max(2, maxWritten/max(1, len(s.Rules)))
-	ways := times.Ways(most)
-	if len(ways) > most {
+	var ways []string
+	near := times.near(s)
+	most := max(fewWays, maxWritten/max(1, size(near)))
+	if len(times.conds) <= maxTimes {
+		ways = times.Ways(most)
+	}
+	if ways == nil || len(ways) > most {
 		at := s.Rules[slices.IndexFunc(s.Rules, func(r *hiss.Rule) bool { return r.Target != nil && r.Trigger != "time" && asksTime(r.Target) })]
 		return nil, times, []RouterError{{at.Pos, at.End, at.Part, "on a router the rules of a policy ask for too many different times for so many lines: use fewer times, or put these lines into a policy of their own"}}
 	}
@@ -248,8 +282,15 @@ func ForRouterAll(s *hiss.Set) (rules []RouterRule, times *Times, errs []RouterE
 	}
 	had, failed := map[said]bool{}, map[RouterError]bool{}
 	c := &toRouter{ports: map[string]int{}}
-	for _, w := range ways {
-		list, wrong := ForRouter(times.Rules(s, w))
+	pairs := 2 * maxOrdered // for all ways
+	write := func(s *hiss.Set, way string) (list []RouterRule, wrong []RouterError) {
+		left := min(maxOrdered, pairs)
+		pairs -= left
+		list, wrong = forRouterUpTo(times.Rules(s, way), &left)
+		pairs += max(0, left)
+		return list, wrong
+	}
+	add := func(list []RouterRule, wrong []RouterError) {
 		for _, r := range list {
 			if k := (said{r.Line, r.Port}); !had[k] {
 				had[k] = true
@@ -268,8 +309,88 @@ func ForRouterAll(s *hiss.Set) (rules []RouterRule, times *Times, errs []RouterE
 			}
 		}
 	}
+	for i, w := range ways {
+		if i > 0 {
+			add(write(near, w))
+		} else {
+			add(write(s, w))
+		}
+	}
+	if list, wrong := write(s, Unset); len(wrong) == 0 {
+		add(list, nil)
+	}
 	slices.SortStableFunc(errs, func(a, b RouterError) int { return cmp.Or(a.Part-b.Part, a.Pos-b.Pos) })
 	return rules, times, errs
+}
+
+// near is s without the lines that are written the same whatever time it is, and that say
+// nothing of the others: those for sites alone, and without a number of their own, that no
+// line of another kind can meet.
+func (t *Times) near(s *hiss.Set) *hiss.Set {
+	var plain, other []*hiss.Rule
+	leave := map[*hiss.Rule]bool{}
+	for _, r := range s.Rules {
+		switch {
+		case r.Target == nil || r.Trigger == "time":
+		case r.Trigger == "connect" && (class(r) == 1 || class(r) == 3) && r.Priority() == 0 && !lasting(r) && onlySites(r.Target):
+			plain = append(plain, r)
+			leave[r] = true
+		default:
+			other = append(other, r)
+		}
+	}
+	at := newNearby(plain)
+	var find func(n *hiss.Node)
+	find = func(n *hiss.Node) {
+		if n == nil || len(leave) == 0 || timely(n) {
+			return
+		}
+		switch n.Op {
+		case hiss.OpSite, hiss.OpAddr, hiss.OpNet:
+			for _, i := range at.near(&hiss.Rule{Target: n}) {
+				delete(leave, plain[i])
+			}
+		}
+		for _, k := range n.Kids {
+			find(k)
+		}
+		for _, a := range n.Args {
+			find(a.Value)
+		}
+	}
+	for _, r := range other {
+		find(r.Target)
+	}
+	if len(leave) == 0 {
+		return s
+	}
+	return s.Having(slices.DeleteFunc(slices.Clone(s.Rules), func(r *hiss.Rule) bool { return leave[r] }))
+}
+
+func onlySites(n *hiss.Node) bool {
+	return n.Op == hiss.OpSite || n.Op == hiss.OpOr && !slices.ContainsFunc(n.Kids, func(k *hiss.Node) bool { return !onlySites(k) })
+}
+
+// size is how much there is to look at.
+func size(s *hiss.Set) (n int) {
+	var count func(x *hiss.Node)
+	count = func(x *hiss.Node) {
+		if x == nil {
+			return
+		}
+		n++
+		for _, k := range x.Kids {
+			count(k)
+		}
+		for _, a := range x.Args {
+			count(a.Value)
+		}
+	}
+	for _, r := range s.Rules {
+		n++
+		count(r.Target)
+	}
+	return n
 }
 
 func asksTime(n *hiss.Node) bool {

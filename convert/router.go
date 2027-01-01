@@ -38,12 +38,18 @@ type RouterRule struct {
 // but for what LANGUAGE.md says ("On a router"). With errors the rules are not to be
 // used: what is missing may be a site that was left out.
 func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
+	left := maxOrdered
+	return forRouterUpTo(s, &left)
+}
+
+// forRouterUpTo is ForRouter with a limit, see inOrder.
+func forRouterUpTo(s *hiss.Set, left *int) (rules []RouterRule, errs []RouterError) {
 	if s.Lost {
 		errs = append(errs, RouterError{Text: "a line that says what to leave out cannot be read"})
 	}
 	old := s.Ordered()
 	if !old {
-		s, errs = inOrder(s, errs)
+		s, errs = inOrder(s, errs, left)
 	}
 	c := &toRouter{ports: map[string]int{}, plain: map[string]bool{}, asks: map[string]bool{}, fails: map[string]bool{}, read: map[string]*match.Pattern{}}
 	byName := -1                // the last rule that leads a name elsewhere

@@ -52,7 +52,7 @@ func TestTimes(t *testing.T) {
 		// Until the clock is set nothing opens what another rule blocks.
 		{"~a -> drop\na.example and time in 09:00..17:00 -> route, prioritize(1)", "a.example\ndrop:and:(~a, not:a.example)", "drop:~a", "a.example\ndrop:~a"},
 		{"c.example\nconnected(c.example) and a.example and time < 12:00 -> drop", "c.example", "c.example\nif:c.example;then:drop:a.example", "c.example\nif:c.example;then:drop:a.example"},
-		{"a.example and time in 22:00..07:00 -> route(for: 10m)\non time(22:00) and night_of == fri -> turn_on(\"Night\")", "", "route[ttl=10m]:a.example", "route[ttl=10m]:a.example"},
+		{"a.example and time in 22:00..07:00 -> route(for: 10m)\non time(22:00) and night_of == fri -> turn_on(\"Night\")", "", "route[ttl=10m]:a.example", "a.example"},
 	} {
 		s := compiled(t, "@rules 2.1\n"+c.text)
 		_, x, errs := ForRouterAll(s)
@@ -157,5 +157,118 @@ func TestTimesAsApps(t *testing.T) {
 	}
 	if tried < 200 {
 		t.Errorf("only %d texts", tried)
+	}
+}
+
+// With a rule list, prioritize, lines without a time and what remembers: nothing that is
+// blocked at some time is open until the clock is set, and leaving out what the time has
+// nothing to do with (near) changes nothing.
+func TestTimesWithList(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	conds := []string{"", " and time < 09:30", " and time >= 12:00", " and weekday == sun", " and not time in 08:00..10:00"}
+	sites := []string{"a.example", "b.example", "~x", "x.c.example", "c.example", "d.example", "x.d.example", "a.example or e.example", "a.example and not x.a.example", "connected(d.example) and b.example", "192.0.2.0/24"}
+	does := []string{" -> drop", " -> drop", "", "", " -> route, prioritize(1)", " -> drop, prioritize(-2)", " -> route(for: 1h)", " -> redirect(f.example)", " -> drop(for: 1d)"}
+	pick := func(list []string) string { return list[r.IntN(len(list))] }
+	tried, listed := 0, 0
+	for range 3000 {
+		var sets []*hiss.Set
+		var texts []string
+		for range 1 + r.IntN(2) {
+			lines := []string{pick([]string{"@rules 2.1", "@rules 2.1", "@rules 2"})}
+			for range 1 + r.IntN(6) {
+				lines = append(lines, pick(sites)+pick(conds)+pick(does))
+			}
+			s, bad := hiss.Compile(strings.Join(lines, "\n"), hiss.Connections)
+			if len(bad) == 0 {
+				sets, texts = append(sets, s), append(texts, strings.Join(lines, "\n"))
+			}
+		}
+		if len(sets) == 0 {
+			continue
+		}
+		s, err := hiss.Join(sets...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules, x, errs := ForRouterAll(s)
+		if x == nil {
+			continue
+		}
+		ways := x.Ways(1000)
+		var all, got []string
+		for _, w := range ways {
+			list, wrong := ForRouter(x.Rules(s, w))
+			for _, e := range wrong {
+				all = append(all, e.Text)
+			}
+			for _, l := range list {
+				all = append(all, l.Line)
+			}
+		}
+		unset, wrong := ForRouter(x.Rules(s, Unset))
+		if len(wrong) == 0 {
+			for _, l := range unset {
+				all = append(all, l.Line)
+			}
+		}
+		for _, l := range rules {
+			got = append(got, l.Line)
+		}
+		for _, e := range errs {
+			got = append(got, e.Text)
+		}
+		slices.Sort(all)
+		slices.Sort(got)
+		if all, got = slices.Compact(all), slices.Compact(got); !slices.Equal(all, got) {
+			t.Fatalf("%s\ngot  %q\nwant %q", strings.Join(texts, "\n---\n"), got, all)
+		}
+		if len(errs) > 0 || len(wrong) > 0 {
+			continue
+		}
+		tried++
+		if len(texts) > 1 {
+			listed++
+		}
+		set := match.MustCompile(strings.Split(at(t, s, x, Unset), "\n"))
+		for _, w := range ways {
+			m := match.MustCompile(strings.Split(at(t, s, x, w), "\n"))
+			for _, n := range []string{"a.example", "x.a.example", "b.example", "x.example", "x.c.example", "c.example", "x.d.example", "e.example"} {
+				if m.MatchAny(n).Drop && !set.MatchAny(n).Drop {
+					t.Fatalf("%s\n%s is blocked in way %s, and open until the clock is set", strings.Join(texts, "\n---\n"), n, w)
+				}
+			}
+		}
+	}
+	if tried < 300 || listed < 100 {
+		t.Errorf("only %d texts, %d with a list", tried, listed)
+	}
+}
+
+// What takes longest for its length is refused, or done soon.
+func TestTimesLong(t *testing.T) {
+	lines := func(n int, line func(i int) string) string {
+		var b strings.Builder
+		b.WriteString("@rules 2.1\n")
+		for i := range n {
+			b.WriteString(line(i) + "\n")
+		}
+		return b.String()
+	}
+	clock := func(i int) string { return fmt.Sprintf("%02d:%02d", i/60%24, i%60) }
+	for name, text := range map[string]string{
+		"many times":     "@rules 2.1\na.example and (" + strings.Repeat("time == 00:00 or ", 20) + strings.TrimSuffix(strings.ReplaceAll(lines(1440, func(i int) string { return "time == " + clock(i) + " or" })[11:], "\n", " "), " or ") + ") -> drop\n",
+		"a large list":   lines(20000, func(i int) string { return fmt.Sprintf("s%d.example -> drop", i) }) + lines(25, func(i int) string { return fmt.Sprintf("t%d.example and time == %s -> drop", i, clock(i)) })[11:],
+		"many sites":     lines(700, func(i int) string { return fmt.Sprintf("t%d.example and time == %s -> drop", i, clock(i)) }) + "(" + strings.TrimSuffix(strings.ReplaceAll(lines(20000, func(i int) string { return fmt.Sprintf("s%d.example or", i) })[11:], "\n", " "), " or ") + ") and time < 12:00\n",
+		"many that lift": lines(800, func(i int) string { return fmt.Sprintf([]string{"~a%d and time != %s -> drop", "~b%d and time != %s -> route, prioritize(1)"}[i%2], i, clock(i/2%99)) }),
+	} {
+		s := compiled(t, text)
+		start := time.Now()
+		_, _, errs := ForRouterAll(s)
+		if d := time.Since(start); d > 20*time.Second {
+			t.Errorf("%s: %v", name, d)
+		}
+		if refused := len(errs) > 0; refused == (name == "a large list") {
+			t.Errorf("%s: %v", name, errs[:min(1, len(errs))])
+		}
 	}
 }

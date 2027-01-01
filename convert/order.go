@@ -51,14 +51,15 @@ func class(r *hiss.Rule) int {
 }
 
 // inOrder gives the rules as they count in the order of version 1.
-func inOrder(s *hiss.Set, errs []RouterError) (*hiss.Set, []RouterError) {
+// left is how many pairs of lines may be looked at.
+func inOrder(s *hiss.Set, errs []RouterError, left *int) (*hiss.Set, []RouterError) {
 	out := &hiss.Set{}
 	fail := func(r *hiss.Rule, text string) { errs = append(errs, RouterError{r.Pos, r.End, r.Part, text}) }
 	var of [4][]*hiss.Rule
 	for _, r := range s.Rules {
 		of[class(r)] = append(of[class(r)], r)
 	}
-	over, much := lifted(s, of)
+	over, much := lifted(s, of, left)
 	if much != nil {
 		fail(much, errLift.many)
 		return &hiss.Set{}, errs
@@ -131,9 +132,9 @@ func inOrder(s *hiss.Set, errs []RouterError) (*hiss.Set, []RouterError) {
 
 // lifted are for each rule those that come before it, other than in version 1, and can fit
 // at the same time. much: there are too many, as of this one.
-func lifted(s *hiss.Set, of [4][]*hiss.Rule) (out map[*hiss.Rule][]*hiss.Rule, much *hiss.Rule) {
+func lifted(s *hiss.Set, of [4][]*hiss.Rule, left *int) (out map[*hiss.Rule][]*hiss.Rule, much *hiss.Rule) {
 	out = map[*hiss.Rule][]*hiss.Rule{}
-	left, all := maxOrdered, 0
+	all := 0
 	for _, low := range []int{3, 2} { // what version 1 puts first
 		// Most lines have no number of their own, and then there is nothing to do.
 		both := func(r *hiss.Rule) (int, int) {
@@ -164,7 +165,7 @@ func lifted(s *hiss.Set, of [4][]*hiss.Rule) (out map[*hiss.Rule][]*hiss.Rule, m
 		for _, o := range above {
 			for _, i := range at.near(o) {
 				r := below[i]
-				if left--; left < 0 {
+				if *left--; *left < 0 {
 					return nil, o
 				}
 				if s.Over(o, r) <= 0 || hiss.Apart(r, o) || !hiss.Meet(r, o) {
@@ -173,6 +174,7 @@ func lifted(s *hiss.Set, of [4][]*hiss.Rule) (out map[*hiss.Rule][]*hiss.Rule, m
 				if all++; all > maxLeftOut || len(out[r]) == maxOfOne {
 					return nil, o
 				}
+				*left -= 32 // it is written out, which takes longer
 				out[r] = append(out[r], o)
 			}
 		}
