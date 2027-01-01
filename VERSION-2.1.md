@@ -24,7 +24,7 @@ does not change in 2.1. With each part, [LANGUAGE.md](LANGUAGE.md),
 | 14 | A night belongs to the day on which it began | `night_of == fri` |
 | 15 | Redirect to another port, and a second destination if the first fails | `redirect(x.example else y.example, port: 8443)` |
 | 16 | Time and variables in the rules of a router | |
-| 17 | A comma is parallel, or the line is refused | `replace("a", "b"), replace("b", "c")` |
+| 17 | Everything is unordered, unless you write an order | `replace("a", "b"), replace("b", "c")` |
 | 18 | Notes: a line can be right and still deserve a word | |
 | 19 | Lines that run in order | `sequence { ... }` |
 | 20 | Which line wins where two collide | `a.example -> route, prioritize(10)` |
@@ -155,7 +155,7 @@ written form is tried with transposition and equivalence.
 | Where | What is different |
 |---|---|
 | Something is not known yet, as the port at a lookup | There is a third answer, "not known". The laws above hold with it. But `x or not x` is then also not known instead of always true, and the connection waits (standard 8). Two lines can also wait where one line with `or` would not. What is done in the end is the same. |
-| `then`, `sequence { }` and `else` | are sequences: their order is their meaning (11, 15, 19). Nothing else is. |
+| `then`, `sequence { }` and `else` | are ordered: their order is their meaning (11, 15, 19). Nothing else is. |
 | `not` with the contents of a body or a message | That a text is not in there is known only at the end, so `not` is refused there, also twice. |
 | A router | It takes some forms only as they are, such as `redirect` for a site by itself. What it cannot do, it refuses with the reason. |
 | A variable | All conditions see its value from before the match, so the order of the lines does not matter. |
@@ -243,8 +243,8 @@ on join("Home"|"Office") -> set($safe, true)
 
 ## 5. Types of a parameter
 
-`?` means "or nothing" for what stands in front of it. `[]` means several, parallel: the
-order does not matter. `<>` means several in sequence: one after the other.
+`?` means "or nothing" for what stands in front of it. `[]` means several, unordered: the
+order does not matter. `<>` means several, ordered: one after the other.
 
 | Type | Takes | `fn f(a: TYPE)` can be called as |
 |---|---|---|
@@ -257,7 +257,7 @@ order does not matter. `<>` means several in sequence: one after the other.
 | `site<>` | one or more sites, tried in this order | `f(x.example)` `f(x.example else y.example)` |
 
 - Inside of the function a parameter with `[]` is one value, as each call gets one (4).
-- `<>` goes with `site` only: the one sequence of values there is, is where `redirect`
+- `<>` goes with `site` only: the one ordered choice of values there is, is where `redirect`
   leads (15). For the others it is refused, and the message says so.
 - `[]` works for every type that a parameter can have, but for `condition`: several
   conditions are one, joined with `or`. A function that says what to do takes no `[]`.
@@ -613,9 +613,9 @@ nas.example and port == 443 -> redirect(192.0.2.10 else 192.0.2.11, port: 8443)
 **Stays refused there, with the reason:** `port`, `protocol`, `app`, `network`, `on join`, `on leave`
 (the router does not see them), `device` and `group` (chosen in the policy).
 
-## 17. A comma is parallel, or the line is refused
+## 17. Everything is unordered, unless you write an order
 
-| | **Parallel** | **Sequence** |
+| | **Unordered** | **Ordered** |
 |---|---|---|
 | Means | The order does not matter. All see the same original, and are done at once. | One after the other; the next one depends on the one before. |
 | Values | `(a\|b)`, `or`, `[80, 443]`, `"A"\|"B"`: type `text[]` | `x else y`: the next one after a failure, type `site<>` |
@@ -623,18 +623,18 @@ nas.example and port == 443 -> redirect(192.0.2.10 else 192.0.2.11, port: 8443)
 | Lines of a text | always | only in `sequence { }` (19) |
 | A policy and its rule lists | always | |
 
-**Everything is parallel. A sequence is always written down**, with `then`, `sequence { }` or
+**Everything is unordered. An order exists only where you write it**, with `then`, `sequence { }` or
 `else`. That is standard 17. That the headers of a request leave before its body is no order
 of rules: a request is made that way.
 
 So `replace("a", "b"), replace("b", "c")` makes `b c` out of `a b`, in whichever order the
 two are written. Today it makes `c c`.
 
-**If Snake cannot be sure that two things are parallel, that is an error** when you save. The
+**If Snake cannot be sure that two things are unordered, that is an error** when you save. The
 message offers `then`, `sequence { }` or `prioritize` where they fit. It is the same for two actions behind one comma and
 for two lines whose sites overlap.
 
-| Two of these, for the same request | Parallel, if |
+| Two of these, for the same request | Unordered, if |
 |---|---|
 | `replace`, `remove` in the same part | both look for plain texts, and these can never overlap: none is in the other, and none begins as the other ends. A regular expression beside another change of the same part collides. |
 | the same, and both put the same text there | always, for plain texts, also if they overlap: the match that begins first counts, then the longest. `replace("ab", "x"), replace("bc", "x")` makes `xc` out of `abc`, in any order. |
@@ -698,7 +698,7 @@ and a comma does not. It was never a short form.
 | **Conditions** | of all its lines are asked before the first one does anything, as everywhere. So a `set` in one line does not change whether the next one matches. |
 | **`set` twice** | of one variable: the last one that matches stays. |
 | **What it does not change** | which of `drop`, `redirect`, `fake`, `rewrite` and `route` wins: that is a matter of priority (20). |
-| **Towards other lines** | The block as a whole is parallel to all lines outside, and the same proofs are asked for (17). |
+| **Towards other lines** | The block as a whole is unordered towards all lines outside, and the same proofs are asked for (17). |
 | **Where** | in policy rules and in MITM rules, in a place block, in an `if`, and in a rule list. An `if` can stand in it. |
 | **Refused** | a `sequence` in a `sequence`, as it says nothing more; `const`, `var`, `fn`, `use` or a place block in it; a line that changes what an earlier line of the block lets go already, as headers behind a body (the parts are in 11). |
 | **Cost** | as the changes of one line behind the other today |
@@ -733,7 +733,7 @@ no number, as they never exclude each other. If both numbers are equal, the smal
 counts (10). If there are still two results, the line is refused.
 
 It is a **maximum**, and a maximum does not care for order: *max(a, b) = max(b, a)*. So it is no
-hidden sequence (standard 17).
+hidden order (standard 17).
 
 | | |
 |---|---|
@@ -753,7 +753,7 @@ hidden sequence (standard 17).
 ads.shop.example    -> route, prioritize(10)
 ```
 
-**A policy and its rule lists** are parallel as well:
+**A policy and its rule lists** are unordered as well:
 
 1. Each text finds the line that counts in it, by both numbers.
 2. These lines are compared with each other. The number of a list does not count there, it
