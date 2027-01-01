@@ -166,6 +166,7 @@ func (c *checker) elsewhere(st *stmt) {
 	if st.out {
 		c.outs++
 	}
+	c.away = append(c.away, st.do...)
 	for _, in := range slices.Concat(st.body, st.other) {
 		c.elsewhere(in)
 	}

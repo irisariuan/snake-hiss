@@ -61,7 +61,7 @@ func TestChanges(t *testing.T) {
 		{"sequence {\na.example -> replace('a', 'x', in: response_body)\na.example -> set_header('X', '1', in: response)\n}", "", ""},
 		{"sequence {\na.example -> set_header('X', '1', in: response)\na.example -> replace('a', 'x', in: response_body)\n}", "a", "x"},
 		{"sequence {\na.example -> replace('a', 'x', in: response_body)\na.example -> replace('a', 'x', in: request_body)\n}", "", ""},
-		{"var v = 'a'\na.example -> replace(\"$v\", 'x', in: response_body), replace('b', 'y', in: response_body)", "", ""},
+		{"var v = 'a'\na.example -> replace(\"$v\", 'x', in: response_body), replace('b', 'y', in: response_body)", "a b", "x y"},
 		// What one line of a sequence says has no order, and doubles are one.
 		{"sequence {\na.example, ~exam -> append('x', in: response_body)\n}", "a", "ax"},
 		{"sequence {\na.example -> replace('a', 'b', in: response_body), replace('b', 'c', in: response_body)\na.example -> replace('c', 'd', in: response_body)\n}", "a b", "b d"},

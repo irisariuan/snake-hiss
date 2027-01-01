@@ -455,7 +455,7 @@ func Meet(r, o *Rule) bool {
 	if r.Trigger != o.Trigger {
 		return false
 	}
-	x := &so{deep: true}
+	x := holding(r, o)
 	return !x.add(r.Target) && !x.add(o.Target)
 }
 
@@ -800,6 +800,7 @@ type values struct {
 	spans  [][2]float64 // both ends are in it
 	but    bool
 	texts  []string
+	exact  bool // capital letters are other ones, as in variables
 }
 
 // maxValues bounds them: what has more is not looked at.
@@ -827,6 +828,9 @@ func valuesOf(n *Node) (of string, v values, ok bool) {
 			}
 		}
 		return of, v, len(n.Kids) > 0
+	}
+	if n.Op == OpRef { // it stands alone, so it is yes or no
+		return "$" + n.Text, values{number: true, spans: [][2]float64{{1, 1}}}, true
 	}
 	if n.Op == OpStart {
 		return "on", values{texts: []string{n.m.value.Text}}, true
@@ -869,6 +873,10 @@ func valuesOf(n *Node) (of string, v values, ok bool) {
 		v.spans = [][2]float64{{w.Num, math.Inf(1)}}
 	default: // contains, matches
 		return "", v, false
+	}
+	if n.Kids[0].Op == OpRef {
+		v.exact = true
+		return "$" + n.Kids[0].Text, v, true
 	}
 	return key(n.Kids[0]), v, true
 }
@@ -919,8 +927,8 @@ func (v values) and(w values) values {
 		return w.and(v)
 	default:
 		v.texts = slices.DeleteFunc(slices.Clone(v.texts), func(s string) bool {
-			if w.but {
-				return slices.Contains(w.texts, s)
+			if w.but || v.exact {
+				return w.but == slices.Contains(w.texts, s)
 			}
 			return !slices.ContainsFunc(w.texts, func(t string) bool { return strings.EqualFold(s, t) })
 		})
@@ -947,6 +955,8 @@ type Clash struct {
 	// Change: they change the same, and it depends on the order what comes of it. Back:
 	// both are in a sequence, and the later one changes what was passed on already.
 	Change, Back bool
+	// Unknown, with Change: it would go together if it were known what this is.
+	Unknown *Unknown
 }
 
 // maxCompared is how many pairs of sites are compared.
@@ -994,7 +1004,7 @@ type lying struct {
 func (c *comparing) of(r *Rule) *lying {
 	l := c.made[r]
 	if l == nil {
-		l = &lying{sites: alternatives(r.Target), only: positive(r.Target), facts: &so{deep: true}}
+		l = &lying{sites: alternatives(r.Target), only: positive(r.Target), facts: holding(r)}
 		kids := []*Node{r.Target}
 		for len(kids) > 0 {
 			k := kids[0]
@@ -1078,7 +1088,7 @@ func (c *comparing) meet(r, o *Rule) bool {
 	}
 	for _, both := range [][2]*Node{{r.Target, o.Target}, {o.Target, r.Target}} {
 		c.left -= (len(x.sites) + 1) * (len(y.sites) + 1)
-		x := &so{deep: true}
+		x := holding(r, o)
 		if x.add(both[0]) || x.add(both[1]) {
 			return false
 		}
@@ -1269,12 +1279,37 @@ func (c *checker) collide() {
 			tell = c.onSave
 		}
 		n := 1 + strings.Count(c.src[:line.Pos], "\n")
+		var of string // a name of which it is not known what it is, and the line because of which
+		from := 0
+		if u := x.Unknown; u != nil {
+			if of = shown(u.Name); u.From != nil {
+				from = 1 + strings.Count(c.src[:u.From.Pos], "\n")
+			}
+		}
 		switch {
 		case x.Back && (at.Does("slow") != nil || line.Does("slow") != nil):
 			tell(&Error{at.Pos, at.End, "slow has a place of its own: behind the body of a request, and between the headers and the body of an answer. Write it in that order, or outside of the sequence"})
 			continue
 		case x.Back:
 			tell(&Error{at.Pos, at.End, fmt.Sprintf("a request goes before its answer, and in both an extension is asked first, then come the headers and then the body. So line %d of this sequence comes behind this line in any case: swap the two", n)})
+			continue
+		case of != "" && x.Unknown.Much && at.order(line) == 0:
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("there is too much that %s can be to tell whether two changes of this line go together. Write a sequence { } with a line for each", of)})
+			continue
+		case of != "" && x.Unknown.Much:
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("there is too much that %s can be to tell whether this line and line %d go together. Write both in one sequence { }, a condition that only one of them has, or prioritize(10) behind the one that counts", of, n)})
+			continue
+		case of != "" && at.order(line) == 0 && from > 0:
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("two changes of this line do not go together unless it is sure what %s is, and line %d gives it a value that is known only later. Write a sequence { } with a line for each", of, from)})
+			continue
+		case of != "" && at.order(line) == 0:
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("two changes of this line do not go together unless it is sure what %s is, and it can be anything. Write a sequence { } with a line for each", of)})
+			continue
+		case of != "" && from > 0:
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d do not go together unless it is sure what %s is, and line %d gives it a value that is known only later. Write both in one sequence { }, a condition that only one of them has, or prioritize(10) behind the one that counts", n, of, from)})
+			continue
+		case of != "":
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d do not go together unless it is sure what %s is, and it can be anything. Write both in one sequence { }, a condition that only one of them has, or prioritize(10) behind the one that counts", n, of)})
 			continue
 		case x.Change && at.order(line) == 0:
 			tell(&Error{at.Pos, at.End, "two changes of this line do not go together, as nothing says which one is made first. Write a sequence { } with a line for each"})

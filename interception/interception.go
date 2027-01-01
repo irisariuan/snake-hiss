@@ -130,6 +130,10 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 		x.rivals = x.Excludes() && slices.ContainsFunc(d.compared, func(o *hiss.Rule) bool { return o != x.plain && o.Excludes() && !hiss.Apart(o, x.Rule) })
 	}
 	d.changes, d.changed = compare(s, d.rules), map[*content.Rule]int{}
+	d.changes.ways = nil
+	for _, c := range d.changes.all {
+		c.named = nil
+	}
 	for i, c := range d.changes.all {
 		d.changed[c.w] = i
 	}
@@ -646,8 +650,8 @@ func (c *conn) keeps(x *hiss.Case, a *answers, w *content.Rule, q content.Reques
 // what is sent the first counts.)
 func (c *conn) blocksTorn(w *content.Rule, q content.Request) *content.Rule {
 	x := c.ask(&q, q.Host)
-	if c.vars != nil && w.Where != content.InMessage { // as in make
-		x.Var = q.Done.First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
+	if c.vars != nil { // as in make
+		x.Var = now(w, q).First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
 	}
 	a := c.answersOn(w, q)
 	c.hear(x, a, watches)
@@ -686,8 +690,8 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 	// began, so what it sets itself never blocks it halfway. What is written has
 	// them as they are now, and each message goes by them anew.
 	current := *x
-	if c.vars != nil && w.Where != content.InMessage {
-		x.Var = q.Done.First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
+	if c.vars != nil {
+		x.Var = now(w, q).First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
 	}
 	a := c.answersOn(w, q)
 	c.hear(x, a, watches)
@@ -784,7 +788,14 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 	if once && w.Where != content.InMessage && q.Done.Has(p.do) {
 		return nil
 	}
-	text := func(n *hiss.Node) (string, bool) { return c.text(n, &current, w, &q) }
+	text := func(n *hiss.Node) (string, bool) {
+		if n == finder(p.do) && !c.set.InOrder(r.Part) {
+			// As conditions do: that lines do not change the same is proven for what the
+			// variables are at one moment.
+			return c.text(n, x, w, &q)
+		}
+		return c.text(n, &current, w, &q)
+	}
 	out := *w
 	if fills(p.do) {
 		now := c.filled(p, text)

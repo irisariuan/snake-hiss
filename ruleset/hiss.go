@@ -1269,7 +1269,7 @@ func (s *Sessions) varsOf(k varKey, rules *hiss.Set) map[string]hiss.Value {
 	now := s.Now()
 	out := map[string]hiss.Value{}
 	for name, was := range rules.Vars {
-		if v, ok := s.held(k.of(rules, name), was.Kind, now); ok {
+		if v, ok := s.held(k.of(rules, name), was.Kind, now); ok && rules.Can(name, v) {
 			out[name] = v
 		}
 	}
@@ -1321,7 +1321,7 @@ func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set, now time.Tim
 	}
 	was := map[string]hiss.Value{}
 	for name, w := range rules.Vars {
-		if v, ok := s.held(k.of(rules, name), w.Kind, now); ok {
+		if v, ok := s.held(k.of(rules, name), w.Kind, now); ok && rules.Can(name, v) {
 			was[name] = v
 		}
 	}

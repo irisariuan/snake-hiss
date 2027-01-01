@@ -645,8 +645,7 @@ This makes `b c` out of `a b`, whichever of the two you write first.
   of the same text, `append` with two different texts, two values for one header or field,
   `run` twice. Two texts that can overlap are fine if the same is put in the place of both.
 - Two that are the same are one: `a.example, www.a.example -> append("x")` adds it once.
-- A text to look for with a variable in it can be anything, so it goes beside another one
-  only if both put the same text there.
+- A text to look for can have a variable in it: see "Proofs" below.
 - `prioritize` helps here too: of two changes that do not go together, the one of the line
   with the higher number is made, and the other one is left out for that request.
 - Conditions, `record` and `drop` see what came, not what was made of it. `record` also
@@ -679,6 +678,43 @@ sequence {
   an answer. A sequence that says it the other way round is refused.
 - If more than one of its lines changes the same text, no line outside of it can change that
   text for the same requests.
+
+## Proofs
+
+`replace("$v", "x"), replace("$w", "y")` is fine only if the two can never overlap. Snake
+does not guess that: it takes the lines if it can prove it, and refuses them if not.
+
+```
+@rules 2.1
+@place mitm
+var v = "cat"
+var w = "dog"
+a.example/start -> set($w, "bird")
+a.example -> replace("$v", "x", in: response_body), replace("$w", "y", in: response_body)
+```
+
+- A variable is what it starts with, or what a `set` gives it. Here `$v` is always `cat`, and
+  `$w` is `dog` or `bird`, so the two never overlap. With `one` and `two` they could, in `twone`.
+- A condition takes values away: with `a.example and $w != "bird"` the value `bird` does not
+  count for that line.
+- A `set` on a line that can never count gives nothing. In `$mode == "on" -> set($w, "cat")`
+  the value `cat` is left out if nothing ever sets `$mode` to `on`. A condition on something
+  else does not help, as a variable keeps its value for other connections. For a `set` in the
+  other tab or the other `@place` this is not looked at: it counts in any case, and if it
+  gives anything but a value that is written out, the variable can be anything.
+- The same is used for all lines that say different things: with `var night = false`, lines
+  with `$night` and with `not $night` never meet, and if no line sets it, the ones with
+  `$night` never count.
+- A variable with a value that is known only later, as `param("q")`, `"$path"` or `"$v!"`, can
+  be anything.
+- The looking has limits, and behind them the lines are refused: 256 values for a variable,
+  4096 ways for several to be at once, 8192 letters for a text to look for, and about 260,000
+  ways and 4 million letters for all lines together. The message says so.
+- Two changes that put the same text there need no proof, unless a `then` waits for one of
+  them. Neither does `append`.
+- What to look for goes by the variables as they were when the request began, as conditions do.
+- What a variable was set to before the rules were changed no longer counts if the new rules
+  cannot give it: it starts anew.
 
 ## then: only after success
 
