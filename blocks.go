@@ -263,6 +263,6 @@ func (c *checker) other() *checker {
 	}
 	o.set = &Set{place: o.place, Vars: c.set.Vars}
 	o.made, o.lists, o.free = map[made]*Node{}, map[listed]Value{}, map[*Node]bool{}
-	o.saved, o.lone = map[Error]bool{}, map[*Node]*Node{}
+	o.saved, o.lone, o.rights = map[Error]bool{}, map[*Node]*Node{}, map[*Node]*Node{}
 	return &o
 }

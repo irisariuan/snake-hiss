@@ -507,3 +507,19 @@ func TestUseBlocks(t *testing.T) {
 		t.Error(names)
 	}
 }
+
+// A const that an answer is compared with is a site elsewhere.
+func TestUseShared(t *testing.T) {
+	for _, have := range []Extensions{kids(t), nil} {
+		s, errs := CompileWith(usesAll+"const q = /ads/\na.example and kind_of(\"a\") matches $q -> drop\n$q -> drop", Connections, have)
+		if len(errs)+len(s.OnSave) > 0 || s.Decide(&Case{Names: []string{"ads.example"}}).One == nil {
+			t.Error(errs, s.OnSave)
+		}
+		if _, errs = CompileWith(usesAll+"const q = \"ads.example\"\na.example and kind_of(\"a\") == $q -> drop\n$q -> drop", Connections, have); len(errs) != 1 {
+			t.Error("a text is a site:", errs)
+		}
+	}
+	if errs := Check("@rules 2.1\n@place mitm {\nconst x = b.example\n}\nuse lucky from extension \"Kids time\"\n$x and lucky() -> drop", Connections); len(errs) > 0 {
+		t.Error(errs)
+	}
+}

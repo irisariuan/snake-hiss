@@ -127,13 +127,15 @@ func (c *checker) onSave(err error) {
 }
 
 // wrong tells of what two conditions or lines say against each other. Which questions
-// are the same one can depend on what the extension declares: that only a save tells.
-func (c *checker) wrong(n *Node, err error) {
-	if asksCall(n) {
+// are the same one can depend on what the extension declares: that only a save tells,
+// and the rule stays.
+func (c *checker) wrong(n *Node, err error) (stays bool) {
+	if stays = c.asksCall(n); stays {
 		c.onSave(err)
 	} else {
 		c.fail(err)
 	}
+	return stays
 }
 
 // triggers: the language has a trigger with this name.
@@ -142,8 +144,17 @@ func (c *checker) triggers(name string) bool {
 	return slices.ContainsFunc(c.place.Triggers, is) || c.whole && slices.ContainsFunc(c.other().place.Triggers, is)
 }
 
-func asksCall(n *Node) bool {
-	return n.first(func(n *Node) bool { return n.Op == OpCall }) != nil
+// asksCall: an extension is asked in n.
+func (c *checker) asksCall(n *Node) bool {
+	if len(c.uses) == 0 {
+		return false
+	}
+	out, had := c.calls[n]
+	if !had {
+		out = n.Op == OpCall || n.Op != OpList && slices.ContainsFunc(n.Kids, c.asksCall)
+		c.calls[n] = out
+	}
+	return out
 }
 
 // bring takes the names of a use line in.
@@ -490,7 +501,7 @@ func (c *checker) above(list []*stmt) {
 			ruled = true
 		case st.what == "place":
 			c.above(st.body)
-			ruled = true
+			ruled = ruled || slices.ContainsFunc(st.body, func(in *stmt) bool { return in.what == "rule" || in.what == "if" })
 		case st.what == useWord && ruled:
 			c.fail(errAt(token{pos: st.pos, end: st.end}, "use stands above the first rule"))
 		}

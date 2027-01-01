@@ -240,6 +240,8 @@ type checker struct {
 	have   Extensions
 	saved  map[Error]bool  // is in Set.OnSave
 	lone   map[*Node]*Node // what alone made
+	calls  map[*Node]bool  // an extension is asked in it
+	rights map[*Node]*Node // the values that answers are compared with
 	whole  bool            // it has the rules of both places
 	placed bool            // it has place blocks
 	outs   int             // lines with ! for another place
@@ -265,7 +267,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	if !whole {
 		main = place
 	}
-	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, errs: errs, old: old, whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
+	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
@@ -617,9 +619,7 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 				}
 				in := &so{up: so_}
 				if in.add(k) && len(list) > 0 {
-					all := both(cond, k)
-					c.wrong(all, errAt(n.tok, "what stands in these { } can never count"))
-					if !asksCall(all) {
+					if !c.wrong(both(cond, k), errAt(n.tok, "what stands in these { } can never count")) {
 						continue
 					}
 				}
@@ -702,11 +702,11 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 		}
 	}
 	if (&so{up: around}).add(n) {
-		if err := errAt(q.tok, "this can never be: no site fits all of it"); asksCall(r.Target) {
-			c.onSave(err)
-		} else {
+		err := errAt(q.tok, "this can never be: no site fits all of it")
+		if !c.asksCall(r.Target) {
 			return nil, err
 		}
+		c.onSave(err)
 	}
 	if c.more != nil {
 		if err := c.more(c.set, r); err != nil {
@@ -1685,8 +1685,17 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 			}
 			c.lists[k] = v
 		}
-		if right.m == nil { // so that it is counted once, not for each question
-			right.m = &matcher{}
+		if right.m == nil {
+			// A node of its own that keeps its size, so that it is counted once and not
+			// for each question. The one of a const can also stand for a site.
+			one := c.rights[right]
+			if one == nil {
+				x := *right
+				x.m = &matcher{}
+				one = &x
+				c.rights[right] = one
+			}
+			right = one
 		}
 		if n.Text == "matches" && v.Kind == Text && v.List == nil && v.re == nil {
 			if v.re, err = c.glob(v.Text, right.tok); err != nil {
