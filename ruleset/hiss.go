@@ -26,10 +26,11 @@ import (
 
 // program are the rules of a policy in Hiss.
 type program struct {
-	srcs  []string // the texts that set was joined from
-	set   *hiss.Set
-	about *hiss.About
-	asns  map[string]*Prefixes // by "AS13335"; nil: not known yet
+	srcs     []string // the texts that set was joined from
+	switches []Switch // see Switches
+	set      *hiss.Set
+	about    *hiss.About
+	asns     map[string]*Prefixes // by "AS13335"; nil: not known yet
 	// steps has the rules that remember (for:) by their key, and lasts them.
 	steps      steps
 	keys       map[*hiss.Rule]string
@@ -125,6 +126,7 @@ func CompileHissWith(texts []string, asn ASNPrefixes, have hiss.Extensions) (d *
 			}
 		}
 	}
+	p.switches = switches(p.set)
 	d.steps.reverse, d.steps.rules = p.steps.reverse, p.steps.rules
 	d.shares = len(p.shares) > 0
 	return d, errs
@@ -1116,17 +1118,23 @@ type Switch struct {
 // Switches are what the rules can turn on or off when the network changes, each once.
 // While it is not known where the device is, a policy that one of them could turn on
 // has to count as on.
-func (d *Rules) Switches() (out []Switch) {
+func (d *Rules) Switches() []Switch {
 	if d == nil || d.hiss == nil {
 		return nil
 	}
-	for _, r := range d.hiss.set.Rules {
+	return d.hiss.switches
+}
+
+func switches(s *hiss.Set) (out []Switch) {
+	had := map[Switch]bool{}
+	for _, r := range s.Rules {
 		if r.Trigger != "join" && r.Trigger != "leave" {
 			continue
 		}
 		for _, do := range r.Do {
 			if on := do.Name == "turn_on"; on || do.Name == "turn_off" {
-				if x := (Switch{Turn{do.Arg("policy").Text, on}, r.Trigger == "leave"}); !slices.Contains(out, x) {
+				if x := (Switch{Turn{do.Arg("policy").Text, on}, r.Trigger == "leave"}); !had[x] {
+					had[x] = true
 					out = append(out, x)
 				}
 			}
@@ -1229,15 +1237,17 @@ func (d *Rules) Clock(s *Sessions, policy int, at Moment, facts func(fact string
 
 // switched are what steps turn on or off, each policy once.
 func switched(steps []hiss.Step) (out []Turn) {
+	at := map[string]int{}
 	for _, st := range steps {
 		on := st.Do.Name == "turn_on"
 		if !on && st.Do.Name != "turn_off" {
 			continue
 		}
 		name := st.Do.Arg("policy").Text
-		if i := slices.IndexFunc(out, func(t Turn) bool { return t.Policy == name }); i >= 0 {
+		if i, had := at[name]; had {
 			out[i].On = out[i].On || on
 		} else {
+			at[name] = len(out)
 			out = append(out, Turn{name, on})
 		}
 	}
@@ -1246,10 +1256,12 @@ func switched(steps []hiss.Step) (out []Turn) {
 
 // Turns are the names of the policies that rules in Hiss turn on or off.
 func Turns(s *hiss.Set) (out []string) {
+	had := map[string]bool{}
 	for _, r := range s.Rules {
 		for _, do := range r.Do {
 			if do.Name == "turn_on" || do.Name == "turn_off" {
-				if n := do.Arg("policy").Text; !slices.Contains(out, n) {
+				if n := do.Arg("policy").Text; !had[n] {
+					had[n] = true
 					out = append(out, n)
 				}
 			}

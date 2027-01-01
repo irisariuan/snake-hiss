@@ -111,7 +111,8 @@ on leave("Home") -> turn_on("Work VPN")
 - `turn_off` needs the name of the network, and does not go with `on leave`: to be on a
   network has to be proven, but to leave it takes only silence, and whoever keeps your router
   from answering could turn your VPN off. For the same reason `on leave` does not turn on a
-  policy that goes out directly.
+  policy that goes out directly. Keep that in mind with the clock too: `not network("Home")`
+  is also true while the router does not answer, so do not let `turn_off` depend on it.
 - A policy does not turn itself off, as it could not turn itself on again.
 - A router joins no network, so it refuses such lines.
 

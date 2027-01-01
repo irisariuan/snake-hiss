@@ -1090,7 +1090,7 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 			case t.Name == "leave":
 				return nil, errAt(d.tok, "on leave turns no policy off: to keep a network from answering is enough to make it look as if the device had left")
 			case t.Name == "join" && on.of == nil:
-				return nil, errAt(d.tok, "say on which network, as in on join(\"Home\"): else any network that the device comes onto turns the policy off")
+				return nil, noNetwork(d.tok)
 			}
 		}
 		actions := t.actions(c.old)
@@ -1131,6 +1131,10 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 		if err != nil {
 			return nil, err
 		}
+		unnamed := func(n *Node) bool { return n.Op == OpFact && n.Args[0].Value.Value().Text == "" }
+		if !c.old && of.first(unnamed) != nil && slices.ContainsFunc(c.done(do), func(d *Do) bool { return d.Name == "turn_off" }) {
+			return nil, noNetwork(on.of.tok)
+		}
 		return both(of, n), nil
 	}
 	of, err := c.expand(on.of, c.consts, 0)
@@ -1144,6 +1148,10 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 		return nil, errAt(on.of.tok, "in the parentheses of %s go only sites: conditions go behind it with and", t.Name)
 	}
 	return both(of, n), nil
+}
+
+func noNetwork(t token) error {
+	return errAt(t, "say on which network, as in on join(\"Home\"): else any network that the device comes onto turns the policy off")
 }
 
 // minute is the time of day in the parentheses of a trigger.

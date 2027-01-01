@@ -1046,4 +1046,14 @@ func TestSwitches(t *testing.T) {
 	if got := d.Switches(); !slices.Equal(got, want) {
 		t.Error(got)
 	}
+	// As many as you like.
+	var b strings.Builder
+	for i := range 30_000 {
+		fmt.Fprintf(&b, "on join('Home') -> turn_on('p%d')\n", i)
+	}
+	d = inHiss(t, b.String())
+	began := time.Now()
+	if len(d.Joined(s, 1, "Home", true)) != 30_000 || len(d.Switches()) != 30_000 || len(Turns(d.Set())) != 30_000 || time.Since(began) > 500*time.Millisecond {
+		t.Error(time.Since(began))
+	}
 }

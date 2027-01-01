@@ -624,6 +624,8 @@ func TestClock(t *testing.T) {
 		"@rules 2\non leave('Home') -> turn_off('a')":                                    "nothing to turn_off",
 		"on join -> turn_off('a')":                                                       "say on which network",
 		"on join and network('Home') -> turn_off('a')":                                   "say on which network",
+		"on join('') -> turn_off('a')":                                                   "say on which network",
+		"fn off() = -> turn_off('a')\nconst n = ''\non join('Home'|$n) -> off()":         "say on which network",
 		"on leave('Home') -> turn_off('a')":                                              "on leave turns no policy off",
 		"fn off() = -> turn_off('a')\non leave -> off()":                                 "on leave turns no policy off",
 		"on leave('Home'), on join('Home') -> turn_off('a')":                             "on leave turns no policy off",
