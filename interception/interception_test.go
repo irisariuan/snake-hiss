@@ -299,6 +299,30 @@ func TestLanguage(t *testing.T) {
 	}
 }
 
+// So are those of GLOSSARY.md, which stand last in the lines of its tables.
+func TestGlossary(t *testing.T) {
+	b, err := os.ReadFile("../GLOSSARY.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, m := range regexp.MustCompile(`(?s)<!-- \w+: [\w ]*interception -->\n\n(\|.*?)\n(?:\n|$)`).FindAllStringSubmatch(string(b), -1) {
+		for _, l := range strings.Split(m[1], "\n")[2:] {
+			l = strings.ReplaceAll(l, `\|`, "\x00")
+			c := strings.Split(strings.ReplaceAll(l[strings.LastIndex(strings.TrimSuffix(l, "|"), "|")+1:], "\x00", "|"), "`")
+			var rule []string
+			for i := 1; i < len(c); i += 2 {
+				rule = append(rule, c[i])
+			}
+			compiled(t, strings.Join(rule, "\n"))
+			n++
+		}
+	}
+	if n < 40 {
+		t.Error(n)
+	}
+}
+
 func TestRefuses(t *testing.T) {
 	for rule, want := range map[string]string{
 		"a.example and request_body contains 'a' and response_body contains 'b' -> drop": "only one text",

@@ -25,6 +25,14 @@ it does not, names the form that would.
 A request that breaks 2, 5, 6, 8, 9, 13 or 15 is not built in that form. For the
 others the person can decide on an exception, which is written down here.
 
+New things are called by the names in the [glossary](GLOSSARY.md), and a new trigger,
+fact, action or type gets its line there.
+
+## Decided
+
+- `(a.example, b.example)` stays refused (2027-01-01). `|` and `or` say it already (3), and
+  a comma stands between whole triggers (2).
+
 ## Exceptions
 
 None yet.
