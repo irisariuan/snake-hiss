@@ -262,6 +262,8 @@ func TestTimesLong(t *testing.T) {
 		"many that lift": lines(800, func(i int) string {
 			return fmt.Sprintf([]string{"~a%d and time != %s -> drop", "~b%d and time != %s -> route, prioritize(1)"}[i%2], i, clock(i/2%99))
 		}),
+		"a long drop": "@rules 2.1\n(" + strings.TrimSuffix(strings.ReplaceAll(lines(10000, func(i int) string { return fmt.Sprintf("s%d.example or", i) })[11:], "\n", " "), " or ") + ") and time in 22:00..07:00 -> drop\n" +
+			lines(60, func(i int) string { return fmt.Sprintf("x.s%d.example -> route, prioritize(1)", i) })[11:],
 		"long that lift": lines(72, func(i int) string {
 			return fmt.Sprintf([]string{"(%s) and time != %s -> drop", "(%s) and time != %s -> route, prioritize(1)"}[i%2], strings.TrimSuffix(strings.ReplaceAll(lines(32, func(j int) string { return fmt.Sprintf("~w%dx%d or", i, j) })[11:], "\n", " "), " or "), clock(i))
 		}),
@@ -272,7 +274,7 @@ func TestTimesLong(t *testing.T) {
 		if d := time.Since(start); d > 20*time.Second {
 			t.Errorf("%s: %v", name, d)
 		}
-		if refused := len(errs) > 0; refused == (name == "a large list") {
+		if refused := len(errs) > 0; refused == (name == "a large list" || name == "a long drop") {
 			t.Errorf("%s: %v", name, errs[:min(1, len(errs))])
 		}
 	}
