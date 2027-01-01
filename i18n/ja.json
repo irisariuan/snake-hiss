@@ -74,6 +74,7 @@
  "a router cannot read who else it is for, or for how long": "このルールがほかに誰に、またはどれだけの間有効かを、ルーターは読み取れません",
  "a router does not block a site that a connected(...) of this policy asks for: leave it out, as in and not {0}": "このポリシーの connected(...) が調べるサイトを、ルーターはブロックしません。除外してください（例：and not {0}）",
  "a router does not see which app connects: put this rule in a Snake App": "どのアプリが接続しているか、ルーターには分かりません。このルールは Snake アプリに入れてください",
+ "a router cannot ask the functions of an extension in a policy's rules yet: put this rule in a Snake App, or in the MITM tab": "ルーターはまだポリシーのルールで拡張機能の関数に問い合わせできません。このルールは Snake App か MITM タブに入れてください",
  "a router has no variables (var) yet": "ルーターにはまだ変数（var）がありません",
  "a router looks at redirects of names first: put this one for an address below them": "ルーターは名前のリダイレクトを先に見ます。アドレス用のこのルールはその下に置いてください",
  "a router sees connections to a site only if this policy takes it: add a line {0}": "ルーターがサイトへの接続を見られるのは、このポリシーがそのサイトを扱う場合だけです。{0} の行を追加してください",

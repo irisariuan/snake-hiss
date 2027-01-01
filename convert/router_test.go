@@ -107,6 +107,25 @@ func TestForRouter(t *testing.T) {
 }
 
 // Rules of version 1 come back as they were, and rules in Hiss decide the same.
+// What an extension adds to the rules is for a Snake App.
+func TestForRouterExtensionNames(t *testing.T) {
+	const use = "@rules 2.1\nuse late, seen from extension \"Kids\"\n"
+	for rule, want := range map[string]string{
+		"a.example and late(22) -> drop":                    "functions of an extension",
+		"a.example and not late(22) -> route":               "functions of an extension",
+		"var b = false\non seen -> set($b, true)":           "cannot do on seen",
+		"var b = false\nlate(22) -> set($b, true, for: 1h)": "functions of an extension",
+	} {
+		s, errs := hiss.Compile(use+rule, hiss.Connections)
+		if len(errs) > 0 {
+			t.Fatal(rule, errs)
+		}
+		if _, errs := ForRouter(s); len(errs) == 0 || !strings.Contains(errs[0].Error(), want) {
+			t.Errorf("%s: %v", rule, errs)
+		}
+	}
+}
+
 func TestForRouterDecides(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
 	compared, some, tried, lost := 0, 0, 0, 0
