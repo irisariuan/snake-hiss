@@ -21,6 +21,7 @@ func TestRun(t *testing.T) {
 	}{
 		{"check -", "a.example -> dorp", "-:1:14: \"dorp\"", true},
 		{"check " + f, "", "", false},
+		{"check -", "a.example\nads.a.example -> drop", "-:1:1: note: line 2 can block a part of this: ads.a.example\n", false},
 		{"format -", "a.example->drop", "a.example -> drop\n", false},
 		{"format -mitm -", "a.example->record", "a.example -> record\n", false},
 		{"try " + f + " a.example port=443", "", "line 1: drop\n", false},

@@ -20,7 +20,8 @@ import (
 	"github.com/irisariuan/snake-hiss/lsp"
 )
 
-const usage = `hiss check FILE...            tells what is wrong; exit code 1 if anything is
+const usage = `hiss check FILE...            tells what is wrong, and what is good to know;
+                              exit code 1 if anything is wrong
 hiss format [-w] FILE...      prints the usual form; -w writes it to the file
 hiss try FILE SITE [KEY=VALUE...]
                               what the rules do with a site, and why
@@ -101,6 +102,11 @@ func run(args []string, in io.Reader, out io.Writer) error {
 				fmt.Fprintf(out, "%s:%s: %v\n", name, at(e), e)
 			}
 			wrong = wrong || len(errs) > 0
+			if args[0] == "check" {
+				for _, n := range hiss.Notes(src, place(name, src)) {
+					fmt.Fprintf(out, "%s:%s: note: %s\n", name, at(&hiss.Error{Pos: n.Pos, End: n.End}), n.Text)
+				}
+			}
 			if args[0] == "check" || len(errs) > 0 {
 				continue
 			}

@@ -685,6 +685,19 @@ which one counts, the connections or requests for which that is so are blocked.
 `redirect`, and that before `route`, as above, and of several with the same action the first
 one counts. The policy's own lines stand before those of its lists.
 
+### Notes
+
+A line can be right and still be easy to read wrong, or never count. From version 2.1 on the
+editor shows a note on it then, and the text can be saved as it is:
+
+| Line | What the note says |
+|---|---|
+| `a.example, b.example and port == 443 -> route` | The port is for `b.example` only. |
+| `$mode == "x" -> drop`, and nothing ever gives `$mode` that value | The line never counts. |
+| `www.a.example -> route` and `a.example -> drop` | `route` never counts there. |
+| `a.example -> route` and `ads.a.example -> drop` | How many lines can block a part of this, with up to three of them. |
+| `a.example -> route, prioritize(10)` and `ads.a.example -> drop` | Which block the line can lift. |
+
 ## Changes, and sequence
 
 In the MITM tab, lines that change contents do not exclude each other: all that fit are done.
