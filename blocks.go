@@ -258,7 +258,7 @@ func (c *checker) locals(list []*stmt, global map[string]bool, block int, sum [s
 				}
 			}
 			for _, d := range st.do {
-				if fns[d.Name] {
+				if fns[d.Name] && !brought[d.Name] { // an extension has no actions
 					d.Name += sign
 				}
 				for _, a := range d.Args {

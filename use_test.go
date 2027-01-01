@@ -579,6 +579,10 @@ func TestUseLocal(t *testing.T) {
 			t.Errorf("%s\n%q\nwant %s", src, got, want)
 		}
 	}
+	// The name of an action stays one behind ->.
+	if p, _, errs := CompileBothWith("@rules 2.1\n@place policy {\nlocal use lucky as drop"+kid+"\na.example -> drop\n}", kids(t)); len(errs) > 0 || len(p.Rules) != 1 || !strings.Contains(texts(p.OnSave), "drop means something already") {
+		t.Error(errs, p.OnSave)
+	}
 	// The editor knows them in their block only.
 	known := Known{Declares: kids(t)}
 	has := func(at int, name string) bool {
