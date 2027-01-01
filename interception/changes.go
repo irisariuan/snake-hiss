@@ -49,6 +49,10 @@ type change struct {
 	does, to, text int
 	fold           []rune
 	next           []int
+	// names is the number of the names in what it looks for, and named what it is in each
+	// of their ways.
+	names int
+	named map[int]*change
 	// weight is what prioritize says inside of the text, and among texts.
 	weight [2]int
 	// against are the changes that do not go together with it, and like those above that do
@@ -104,9 +108,10 @@ type changes struct {
 	// tangled: what is made of them differs by what fits.
 	tangled bool
 	lines   int
-	// unknown are the names because of which two are taken not to go together.
-	unknown map[[2]*change]*hiss.Unknown
-	ways    int // that can still be looked at
+	// ways are what the names in what they look for can be, and letters how many can still
+	// be put there for them.
+	ways    *hiss.Ways
+	letters int
 }
 
 // stages are the places in the order in which a message goes through them.
@@ -164,12 +169,13 @@ func ordered(s *hiss.Set, a, b *hiss.Rule) bool {
 
 // maxMet is how many pairs of rules are asked whether both can fit, and maxFolded how many
 // letters are compared to find out whether two texts overlap. Of more than that it is taken
-// that they do.
-const maxMet, maxFolded = 1 << 17, 1 << 28
+// that they do. maxNamed is how long a text can be with what its names stand for, and
+// maxLetters how long all of them together.
+const maxMet, maxFolded, maxNamed, maxLetters = 1 << 17, 1 << 28, 1 << 13, 1 << 22
 
 // compare finds which changes do not go together, and which are the same one.
 func compare(s *hiss.Set, rules []*rule) *changes {
-	d := &changes{set: s, ways: hiss.MaxWays}
+	d := &changes{set: s, ways: hiss.NewWays(), letters: maxLetters}
 	by := map[[2]string][]int{}
 	keys := map[string]int{"": 0}
 	number := func(k string) int {
@@ -193,6 +199,9 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 				c.fold = folded(c.w.Pattern)
 				c.next = nexts(c.fold)
 			}
+			if x := finder(c.part.do); x != nil && x.Fills {
+				c.names = d.ways.Names(x.Within())
+			}
 			for o := c.part.do.After; o != nil; o = o.After {
 				c.step, c.behind = c.step+1, append(c.behind, number("do "+hiss.DoKey(o)))
 			}
@@ -211,6 +220,7 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 		}
 		d.texts[c.rule.Part].put(i, n)
 	}
+	hit := func(a, b *change, left *int) bool { is, _ := d.collides(a, b, left); return is }
 	type two struct{ a, b *hiss.Rule }
 	met := map[two]bool{}
 	meet := func(a, b *change) bool {
@@ -263,7 +273,7 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 						b.also = append(b.also, a.part.key)
 					}
 					d.tangled = true
-				case d.collides(a, b, &left) && meet(a, b):
+				case hit(a, b, &left) && meet(a, b):
 					a.against.put(j, n)
 					b.against.put(i, n)
 					d.tangled = true
@@ -369,58 +379,78 @@ func finder(d *hiss.Do) *hiss.Node {
 	return nil
 }
 
-// where is c with what its finder is in this way; nil: it finds nothing then.
-func (d *changes) where(c *change, way map[string]hiss.Value) *change {
+// where is c with what its finder is in this way; nil: it finds nothing then. ok false:
+// that is too long.
+func (d *changes) where(c *change, way int) (is *change, ok bool) {
 	n := finder(c.part.do)
-	if n == nil || !later(n) {
-		return c
+	if !n.Fills {
+		return c, true
 	}
-	x := &hiss.Case{Var: func(name string) (hiss.Value, bool) { v, ok := way[name]; return v, ok }}
+	if is, had := c.named[way]; had {
+		return is, true
+	}
+	values, long := d.ways.Values(c.names, way), len(n.Text)
+	for _, name := range n.Within() {
+		long += len(values[name].String())
+	}
+	if d.letters -= long; long > maxNamed || d.letters < 0 {
+		return nil, false
+	}
+	if c.named == nil {
+		c.named = map[int]*change{}
+	}
+	c.named[way] = nil
+	x := &hiss.Case{Var: func(name string) (hiss.Value, bool) { v, ok := values[name]; return v, ok }}
 	t, ok := d.set.Text(n, x, func(string) (string, bool) { return "", false })
 	if !ok || t == "" {
-		return nil
+		return nil, true
 	}
 	w, out := *c.w, *c
 	out.w = &w
 	if w.Field == nil {
 		out.fold = folded(t)
 		out.next = nexts(out.fold)
-		return &out
+	} else if f, err := content.ParseField(t); err != nil {
+		return nil, true
+	} else {
+		w.Field = &f
 	}
-	f, err := content.ParseField(t)
-	if err != nil {
-		return nil
-	}
-	w.Field = &f
-	return &out
+	c.named[way] = &out
+	return &out, true
 }
 
 // collides is collide for what names can stand for. Where it is not known what one is, it
-// takes it that they collide, and notes the name.
-func (d *changes) collides(a, b *change, left *int) bool {
+// takes it that they collide, and not says why.
+func (d *changes) collides(a, b *change, left *int) (is bool, not *hiss.Unknown) {
 	x, y := finder(a.part.do), finder(b.part.do)
-	if x == nil || y == nil || !later(x) && !later(y) || a.stage != b.stage || (a.w.Field == nil) != (b.w.Field == nil) {
-		return collide(a, b, left)
+	switch {
+	case x == nil || y == nil || !later(x) && !later(y) || a.stage != b.stage || (a.w.Field == nil) != (b.w.Field == nil):
+		return collide(a, b, left), nil
+	case later(x) && !x.Fills || later(y) && !y.Fills:
+		return true, nil
+	case a.w.Field == nil && (a.to == b.to && !a.leads && !b.leads || (a.chained || b.chained) && !oneLine(a, b)):
+		return collide(a, b, left), nil // whatever it is that they look for
+	case *left < 0:
+		return true, d.ways.Much(a.names, b.names)
 	}
-	names := append(x.Within(), y.Within()...)
-	if !collide(a, b, left) && a.to == b.to && a.w.Field == nil {
-		return false // whatever it is that they look for
-	}
-	ways, not := hiss.Ways(a.rule, b.rule, names, &d.ways)
+	both, not := d.ways.Both(a.rule, b.rule, a.names, b.names)
 	if not != nil {
-		if d.unknown == nil {
-			d.unknown = map[[2]*change]*hiss.Unknown{}
-		}
-		d.unknown[[2]*change{a, b}], d.unknown[[2]*change{b, a}] = not, not
-		return true
+		return true, not
 	}
-	for _, way := range ways {
-		*left--
-		if x, y := d.where(a, way), d.where(b, way); *left < 0 || x != nil && y != nil && collide(x, y, left) {
-			return true
+	for _, way := range both {
+		x, short := d.where(a, way[0])
+		y, short2 := d.where(b, way[1])
+		if *left -= 8; *left < 0 || !short || !short2 {
+			return true, d.ways.Much(a.names, b.names)
+		}
+		if x != nil && y != nil && collide(x, y, left) {
+			if *left < 0 {
+				return true, d.ways.Much(a.names, b.names)
+			}
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // reaches: the text of b stands in that of a, or begins as that one ends.
@@ -476,6 +506,7 @@ func clashes(s *hiss.Set, outside bool) (out []hiss.Clash) {
 		}
 	}
 	d, k := compare(s, rules), 0
+	left := maxFolded
 	if outside {
 		k = 1
 	}
@@ -486,7 +517,11 @@ func clashes(s *hiss.Set, outside bool) (out []hiss.Clash) {
 			}
 			for j := range a.against.both(text) {
 				if b := d.all[j]; a.weight[k] == b.weight[k] && a.order(b) >= 0 {
-					out = append(out, hiss.Clash{One: a.rule, Other: b.rule, Change: true, Unknown: d.unknown[[2]*change{a, b}]})
+					is, not := d.collides(a, b, &left)
+					if !is { // there was no more time for these two
+						not = d.ways.Much(a.names, b.names)
+					}
+					out = append(out, hiss.Clash{One: a.rule, Other: b.rule, Change: true, Unknown: not})
 					break
 				}
 			}

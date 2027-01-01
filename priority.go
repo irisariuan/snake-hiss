@@ -800,6 +800,7 @@ type values struct {
 	spans  [][2]float64 // both ends are in it
 	but    bool
 	texts  []string
+	exact  bool // capital letters are other ones, as in variables
 }
 
 // maxValues bounds them: what has more is not looked at.
@@ -874,6 +875,7 @@ func valuesOf(n *Node) (of string, v values, ok bool) {
 		return "", v, false
 	}
 	if n.Kids[0].Op == OpRef {
+		v.exact = true
 		return "$" + n.Kids[0].Text, v, true
 	}
 	return key(n.Kids[0]), v, true
@@ -925,8 +927,8 @@ func (v values) and(w values) values {
 		return w.and(v)
 	default:
 		v.texts = slices.DeleteFunc(slices.Clone(v.texts), func(s string) bool {
-			if w.but {
-				return slices.Contains(w.texts, s)
+			if w.but || v.exact {
+				return w.but == slices.Contains(w.texts, s)
 			}
 			return !slices.ContainsFunc(w.texts, func(t string) bool { return strings.EqualFold(s, t) })
 		})
@@ -1291,14 +1293,20 @@ func (c *checker) collide() {
 		case x.Back:
 			tell(&Error{at.Pos, at.End, fmt.Sprintf("a request goes before its answer, and in both an extension is asked first, then come the headers and then the body. So line %d of this sequence comes behind this line in any case: swap the two", n)})
 			continue
+		case of != "" && x.Unknown.Much && at.order(line) == 0:
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("there is too much that %s can be to tell whether two changes of this line go together. Write a sequence { } with a line for each", of)})
+			continue
+		case of != "" && x.Unknown.Much:
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("there is too much that %s can be to tell whether this line and line %d go together. Write both in one sequence { }, a condition that only one of them has, or prioritize(10) behind the one that counts", of, n)})
+			continue
 		case of != "" && at.order(line) == 0 && from > 0:
-			tell(&Error{at.Pos, at.End, fmt.Sprintf("two changes of this line do not go together unless it is sure what %s is, and line %d gives it a value from outside. Write a sequence { } with a line for each", of, from)})
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("two changes of this line do not go together unless it is sure what %s is, and line %d gives it a value that is known only later. Write a sequence { } with a line for each", of, from)})
 			continue
 		case of != "" && at.order(line) == 0:
 			tell(&Error{at.Pos, at.End, fmt.Sprintf("two changes of this line do not go together unless it is sure what %s is, and it can be anything. Write a sequence { } with a line for each", of)})
 			continue
 		case of != "" && from > 0:
-			tell(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d do not go together unless it is sure what %s is, and line %d gives it a value from outside. Write both in one sequence { }, a condition that only one of them has, or prioritize(10) behind the one that counts", n, of, from)})
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d do not go together unless it is sure what %s is, and line %d gives it a value that is known only later. Write both in one sequence { }, a condition that only one of them has, or prioritize(10) behind the one that counts", n, of, from)})
 			continue
 		case of != "":
 			tell(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d do not go together unless it is sure what %s is, and it can be anything. Write both in one sequence { }, a condition that only one of them has, or prioritize(10) behind the one that counts", n, of)})

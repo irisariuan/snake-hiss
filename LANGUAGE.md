@@ -687,24 +687,31 @@ does not guess that: it takes the lines if it can prove it, and refuses them if 
 ```
 @rules 2.1
 @place mitm
-var v = "one"
-var w = "two"
-a.example/start -> set($w, "three")
+var v = "cat"
+var w = "dog"
+a.example/start -> set($w, "bird")
 a.example -> replace("$v", "x", in: response_body), replace("$w", "y", in: response_body)
 ```
 
-- A variable is what it starts with, or what a `set` gives it. Here `$v` is always `one`, and
-  `$w` is `two` or `three`, so the two never overlap.
-- A condition takes values away: with `a.example and $w != "three"` the value `three` does not
+- A variable is what it starts with, or what a `set` gives it. Here `$v` is always `cat`, and
+  `$w` is `dog` or `bird`, so the two never overlap. With `one` and `two` they could, in `twone`.
+- A condition takes values away: with `a.example and $w != "bird"` the value `bird` does not
   count for that line.
-- A `set` on a line that can never count gives nothing. In `$mode == "on" -> set($w, "one")`
-  the value `one` is left out if nothing ever sets `$mode` to `on`. A condition on something
-  else does not help, as a variable keeps its value for other connections.
-- The same is used for all lines that say different things: with `var on = false`, lines with
-  `$on` and with `not $on` never meet, and if no line sets it, the ones with `$on` never count.
-- A variable with a value from outside, as `param("q")` or `"$path"`, can be anything. So can
-  one with more than 256 values, or several with more than 4096 ways to be at once.
-- Two changes that put the same text there need no proof, and neither does `append`.
+- A `set` on a line that can never count gives nothing. In `$mode == "on" -> set($w, "cat")`
+  the value `cat` is left out if nothing ever sets `$mode` to `on`. A condition on something
+  else does not help, as a variable keeps its value for other connections. For a `set` in the
+  other tab or the other `@place` this is not looked at: it counts in any case, and if it
+  gives anything but a value that is written out, the variable can be anything.
+- The same is used for all lines that say different things: with `var night = false`, lines
+  with `$night` and with `not $night` never meet, and if no line sets it, the ones with
+  `$night` never count.
+- A variable with a value that is known only later, as `param("q")`, `"$path"` or `"$v!"`, can
+  be anything.
+- The looking has limits, and behind them the lines are refused: 256 values for a variable,
+  4096 ways for several to be at once, 8192 letters for a text to look for, and about 260,000
+  ways and 4 million letters for all lines together. The message says so.
+- Two changes that put the same text there need no proof, unless a `then` waits for one of
+  them. Neither does `append`.
 - What to look for goes by the variables as they were when the request began, as conditions do.
 - What a variable was set to before the rules were changed no longer counts if the new rules
   cannot give it: it starts anew.

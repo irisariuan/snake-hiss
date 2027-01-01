@@ -3,6 +3,8 @@ package interception_test
 import (
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +32,14 @@ func TestProofs(t *testing.T) {
 		{"a.example -> replace(\"$path\", 'x'), replace('b', 'y')", "$path is, and it can be anything"},
 		{"a.example -> replace(\"$path\", 'x')\n~exam -> replace('b', 'y')", "$path is, and it can be anything"},
 		{"a.example -> replace(\"$path\", 'x'), replace('b', 'x')", ""},
+		// A then waits for one of them.
+		{"var v = 'b'\na.example -> replace('b', 'x', in: response_body) then record\n~exam -> replace(\"$v\", 'x', in: response_body)", "which one is made first"},
+		{"var v = 'c'\na.example -> replace('b', 'x', in: response_body) then record\n~exam -> replace(\"$v\", 'x', in: response_body)", ""},
+		{"a.example -> replace('b', 'x', in: response_body) then record\n~exam -> replace(\"$path\", 'x', in: response_body)", "$path is, and it can be anything"},
+		{"a.example -> remove('b', in: response_body) then record\n~exam -> remove(\"$path\", in: response_body)", "$path is, and it can be anything"},
+		// Capital letters are other ones in a variable.
+		{"var v = 'a'\nvar w = 'c'\na.example and ($v == 'a' or $w == 'b') -> replace('q', 'x')\na.example and $v == 'A' -> replace('q', 'y')", ""},
+		{"var v = 'a'\nvar w = 'c'\na.example and $v == 'A' -> replace('q', 'y')\na.example and ($v == 'a' or $w == 'b') -> replace('q', 'x')", ""},
 		// From another variable.
 		{"var v = 'a'\nvar w = 'b'\nvar u = 'c'\na.example/y -> set($w, $u)\n" + two, ""},
 		{"var v = 'a'\nvar w = 'b'\nvar u = 'c'\na.example/x -> set($u, 'a')\na.example/y -> set($w, $u)\n" + two, "which one is made first"},
@@ -96,35 +106,60 @@ func TestProofsKept(t *testing.T) {
 	}
 }
 
-// Many variables with many values stop at a limit, and soon.
+var raced bool // by go test -race
+
+// There are limits, they are reached soon, and the message says so.
 func TestProofsLimits(t *testing.T) {
-	var b strings.Builder
-	names := ""
-	for i := range 8 {
-		fmt.Fprintf(&b, "var v%d = 'q'\n", i)
-		names += fmt.Sprintf("$v%d", i)
-		for k := range 20 {
-			fmt.Fprintf(&b, "a.example/%d -> set($v%d, '%d')\n", k, i, k)
+	lines := func(n int, f string) string {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString(strings.ReplaceAll(strings.ReplaceAll(f, "#+", fmt.Sprint(i+1)), "#", fmt.Sprint(i)) + "\n")
+		}
+		return b.String()
+	}
+	const much, taken, any = "there is too much", "", "-"
+	for name, x := range map[string]struct{ rules, want string }{
+		"values":  {"var v = 'q'\n" + lines(255, "a.example/# -> set($v, '<#>')") + "a.example -> replace(\"$v\", 'x'), replace('b', 'y')", taken},
+		"values2": {"@rules 2.1\nvar v = 'q'\n" + lines(200, "a.example/# -> set($v, '<#>')") + "@place mitm {\n" + lines(100, "a.example/# -> set($v, '>#<')") + "a.example -> replace(\"$v\", 'x'), replace('b', 'y')\n}", much},
+		"ways": {lines(3, "var v# = 'q'") + lines(20, "a.example/# -> set($v0, '#'), set($v1, '#'), set($v2, '#')") +
+			"a.example -> replace(\"$v0$v1$v2\", 'x'), replace('b', 'y')", much},
+		"lines":      {"var v = 'q'\na.example/0 -> set($v, 'q0')\n" + lines(200, "a.example -> replace(\"=#z$v;\", 'r#')"), taken},
+		"conditions": {"var v = 'q'\na.example/0 -> set($v, 'q0')\n" + lines(200, "a.example and $v != 'x#' -> replace(\"=#z$v;\", 'r#')"), taken},
+		"letters":    {"var v = '" + strings.Repeat("v", 2000) + "'\n" + lines(80, "a.example -> replace(\"<#z"+strings.Repeat("$v", 200)+"\", 'r#')"), much},
+		"value":      {"var v = '" + strings.Repeat("v", 100_000) + "'\na.example -> replace(\"1$v$v\", 'x'), replace(\"2$v$v\", 'y')", much},
+		"many":       {"var v = 'q'\n" + lines(50, "a.example/# -> set($v, 'q#')") + lines(200, "a.example -> "+strings.TrimSuffix(strings.Repeat("replace(\"=#z$v;\", 'r#'), ", 9), ", ")), any},
+		"path":       {lines(200, "a.example -> "+strings.TrimSuffix(strings.Repeat("replace(\"=#z$path;\", 'r#'), ", 9), ", ")), any},
+		"chain":      {lines(2001, "var v# = 'q#'") + "a.example -> " + strings.ReplaceAll(strings.TrimSuffix(lines(2000, "set($v#, $v#+),"), ",\n"), "\n", " ") + "\na.example -> replace(\"$v0\", 'x'), replace('b', 'y')", any},
+	} {
+		if raced && slices.Contains([]string{"letters", "many", "chain"}, name) {
+			continue // these take 20 times as long then
+		}
+		began := time.Now()
+		_, errs := Compile(x.rules, nil)
+		if took := time.Since(began); took > 10*time.Second {
+			t.Error(name, took)
+		}
+		if x.want != any && len(errs) > 0 != (x.want != taken) || x.want == much && !strings.Contains(errs[0].Error(), much) {
+			t.Error(name, len(errs), fmt.Sprintf("%.300v", errs))
 		}
 	}
-	_, errs := Compile(b.String()+"a.example -> replace(\""+names+"\", 'x'), replace('b', 'y')", nil)
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "it can be anything") {
-		t.Error(errs)
+}
+
+// What the documents show is taken.
+func TestExamples(t *testing.T) {
+	src, err := os.ReadFile("../LANGUAGE.md")
+	if err != nil {
+		t.Fatal(err)
 	}
-	b.Reset()
-	for i := range 8 {
-		fmt.Fprintf(&b, "var v%d = 'q'\n", i)
-		for k := range 6 {
-			fmt.Fprintf(&b, "a.example/%d -> set($v%d, 'q%d')\n", k, i, k+10*i)
+	all := strings.Split(string(src), "```\n@rules 2.1\n")[1:]
+	if len(all) < 5 {
+		t.Error(len(all))
+	}
+	for _, x := range all {
+		x, _, _ = strings.Cut(x, "```")
+		if _, errs := Compile("@rules 2.1\n"+x, nil); len(errs) > 0 {
+			t.Errorf("%s\n%v", x, errs)
 		}
-	}
-	for i := range 200 {
-		fmt.Fprintf(&b, "a.example and $v%d != 'x' and method == POST -> replace(\"%dz$v%d$v%d\", '%d')\n", i%7, i, i%8, (i+1)%8, i)
-	}
-	began := time.Now()
-	_, errs = Compile(b.String(), nil)
-	if took := time.Since(began); took > 10*time.Second || len(errs) > 0 && strings.Contains(errs[0].Error(), "256") {
-		t.Error(took, len(errs))
 	}
 }
 

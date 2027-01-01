@@ -130,6 +130,10 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 		x.rivals = x.Excludes() && slices.ContainsFunc(d.compared, func(o *hiss.Rule) bool { return o != x.plain && o.Excludes() && !hiss.Apart(o, x.Rule) })
 	}
 	d.changes, d.changed = compare(s, d.rules), map[*content.Rule]int{}
+	d.changes.ways = nil
+	for _, c := range d.changes.all {
+		c.named = nil
+	}
 	for i, c := range d.changes.all {
 		d.changed[c.w] = i
 	}
