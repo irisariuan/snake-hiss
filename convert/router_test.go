@@ -106,7 +106,6 @@ func TestForRouter(t *testing.T) {
 	}
 }
 
-// Rules of version 1 come back as they were, and rules in Hiss decide the same.
 // What an extension adds to the rules is for a Snake App.
 func TestForRouterExtensionNames(t *testing.T) {
 	const use = "@rules 2.1\nuse late, seen from extension \"Kids\"\n"
@@ -126,6 +125,7 @@ func TestForRouterExtensionNames(t *testing.T) {
 	}
 }
 
+// Rules of version 1 come back as they were, and rules in Hiss decide the same.
 func TestForRouterDecides(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
 	compared, some, tried, lost := 0, 0, 0, 0
