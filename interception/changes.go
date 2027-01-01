@@ -121,7 +121,7 @@ func changesOf(x *rule, looks bool) (out []*change) {
 		for _, w := range p.rules {
 			if stage(w) >= 0 {
 				out = append(out, &change{rule: x.Rule, part: p, w: w, at: i})
-			} else if looks && p.atom != nil {
+			} else if looks && p.atom != nil && w.Action != Set { // which comes first in any case
 				out = append(out, &change{rule: x.Rule, part: p, w: w, at: i, looks: true})
 			}
 		}

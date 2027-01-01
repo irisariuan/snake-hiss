@@ -620,7 +620,7 @@ func (c *conn) keeps(x *hiss.Case, a *answers, w *content.Rule, q content.Reques
 // what is sent the first counts.)
 func (c *conn) blocksTorn(w *content.Rule, q content.Request) *content.Rule {
 	x := c.ask(&q, q.Host)
-	if c.vars != nil {
+	if c.vars != nil && w.Where != content.InMessage { // as in make
 		x.Var = q.Done.First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
 	}
 	a := c.answersOn(w, q)

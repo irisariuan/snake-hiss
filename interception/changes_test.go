@@ -316,6 +316,25 @@ func TestSequence(t *testing.T) {
 	}
 }
 
+// Which changes of a message are made goes by the variables as they are then.
+func TestChangesOfMessages(t *testing.T) {
+	head := "var v = 0\na.example and messages_sent contains 'start' -> set($v, 1)\n"
+	for _, x := range []struct{ policy, list, want string }{
+		{head + "a.example and $v == 1 -> replace('a', 'x', in: messages_received), prioritize(1)\na.example -> replace('a', 'y', in: messages_received)", "b.example", ";x"},
+		{head + "a.example and $v == 1 -> replace('a', 'x', in: messages_received)", "a.example -> replace('a', 'y', in: messages_received)", "dropped"},
+		{"b.example", "@rules 2\nvar w = 0\na.example -> replace('a', 'x', in: messages_sent)\na.example and messages_sent contains 'a' -> set($w, 2)\na.example and $w == 2 -> replace('a', 'z', in: messages_received)", ";z"},
+	} {
+		d, errs := CompileAll([]string{x.policy, x.list}, nil)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		e := exchange{method: "GET", url: "https://a.example/", status: 101, msgSent: "start a", msgGot: "a"}
+		if got := e.run(t, d.For(Conn{Site: "a.example", Sessions: ruleset.NewSessions()})); !strings.HasSuffix(got, x.want) {
+			t.Errorf("%q: %s", x, got)
+		}
+	}
+}
+
 // What an extension answers says which changes are made, too.
 func TestChangesAndExtensions(t *testing.T) {
 	// What clashes only once the answer or a message comes is blocked then.

@@ -682,7 +682,7 @@ sequence {
 
 **In version 2** all changes are done from top to bottom, and there is no `sequence`. A list in
 version 2 with several lines that change or look at the same text goes beside no other change
-of that text.
+of that text. Its `replace` never changes the name of a header, as in version 2.1.
 
 ## Versions
 
