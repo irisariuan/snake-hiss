@@ -44,6 +44,11 @@ type Param struct {
 	Must, Named bool
 	// Several: one or more, with | between them; the fact is so if it is for one.
 	Several bool
+	// Order: one or more, with else between them, each for when those in front of it fail.
+	Order bool
+	// Max, of a number: a whole one from 1 to that. New: see Action.
+	Max float64
+	New bool
 }
 
 // Fact is something that a rule can ask for.
@@ -448,7 +453,24 @@ func (c *checker) typed(n *Node, p param) error {
 		if p.typ.Left || p.typ.Many && p.typ.None {
 			return nil
 		}
+		if p.typ.Order {
+			return errAt(n.tok, "%s: a %s goes here", p.name, p.typ.Name)
+		}
 		return errAt(n.tok, "%s: none goes here only if the type says so with a ?, as in %s?", p.name, p.typ)
+	}
+	if p.typ.Order {
+		of := []*Node{n}
+		if n.Op == OpElse {
+			of = n.Kids
+		}
+		for _, k := range of {
+			if k.Op != OpSite && k.Op != OpAddr {
+				return errAt(k.tok, "%s: a %s goes here", p.name, p.typ.Name)
+			}
+		}
+		return nil
+	} else if n.Op == OpElse {
+		return notInOrder(n)
 	}
 	many, ok := []*Node(nil), false
 	if p.typ.Name != "condition" { // that can be a long one
@@ -531,6 +553,11 @@ func (c *checker) stands(st *stmt) (err error) {
 			}
 			n := *samples[p.typ.Name]
 			n.tok = p.tok
+			if p.typ.Order {
+				one, two := n, n
+				two.Text = "b.example"
+				n = Node{Op: OpElse, Kids: []*Node{&one, &two}, tok: p.tok}
+			}
 			args = append(args, Arg{Name: p.name, Value: &n})
 			if p.def != nil {
 				d, e := c.expandValue(p.def, c.consts, 0)
@@ -1375,8 +1402,16 @@ func (c *checker) args(name string, params []Param, args []Arg, t token, fact bo
 		if _, many := items(n); many && q.Kind != Any {
 			return nil, errAt(n.tok, "%s: one value goes here, not several with |", q.Name)
 		}
+		if q.New && c.old {
+			return nil, newer(true, n.tok)
+		}
 		if n, err = c.fits(n, *q); err != nil {
 			return nil, err
+		}
+		if q.Max > 0 {
+			if v := n.Value().Num; v < 1 || v > q.Max || v != math.Trunc(v) {
+				return nil, errAt(n.tok, "%s: a whole number from 1 to %v goes here", q.Name, q.Max)
+			}
 		}
 		i := slices.IndexFunc(params, func(p Param) bool { return p.Name == q.Name })
 		slots[i] = &Arg{q.Name, n, !q.Named}
@@ -1422,6 +1457,29 @@ func pair(name string, params []Param, args []Arg) ([]*Param, error) {
 }
 
 func (c *checker) fits(n *Node, q Param) (*Node, error) {
+	if n.Op == OpElse {
+		if !q.Order {
+			return nil, notInOrder(n)
+		}
+		out := *n
+		out.Kids, out.m = nil, &matcher{}
+		had := map[string]bool{}
+		for _, k := range n.Kids {
+			if _, many := items(k); many {
+				return nil, errAt(k.tok, "%s: one value goes here, not several with |", q.Name)
+			}
+			k, err := c.fits(k, q)
+			if err != nil {
+				return nil, err
+			}
+			if had[key(k)] {
+				return nil, errAt(k.tok, "%s: stands there twice", k.Text)
+			}
+			had[key(k)] = true
+			out.Kids = append(out.Kids, k)
+		}
+		return &out, nil
+	}
 	bad := func() error { return errAt(n.tok, "%s: a %s goes here", q.Name, q.Kind) }
 	switch q.Kind {
 	case Var:
@@ -1641,6 +1699,8 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 		return n, nil
 	case n.Op == opSome:
 		return c.collect(n, in, depth)
+	case n.Op == OpElse:
+		return c.ordered(n, in, depth)
 	case n.Op == OpText && n.Fills && !n.late:
 		return c.filled(n, in, depth)
 	case n.Op == OpText || n.Op == OpWord || n.Op == OpRegex:
@@ -1745,6 +1805,9 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	}
 	if n.Op == opSome || n.Op == opNone {
 		return asOr(n)
+	}
+	if n.Op == OpElse {
+		return nil, notInOrder(n)
 	}
 	if n.m != nil {
 		return n, nil

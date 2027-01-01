@@ -171,7 +171,7 @@ func between(a, b token) bool {
 		return t.kind == tPunct && strings.Contains(of, " "+t.text+" ")
 	}
 	switch {
-	case sign(a, " ( [ ! | "), sign(b, " , ) ] | "):
+	case sign(a, " ( [ ! | "), sign(b, " , ) ] | <> "):
 		return false
 	case a.text == "]" && b.kind == tWord && b.text == "?": // text[]?
 		return false

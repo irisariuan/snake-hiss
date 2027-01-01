@@ -51,7 +51,7 @@ func errAt(t token, f string, a ...any) error {
 
 func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\r' }
 
-var puncts = []string{"->", "==", "!=", "<=", ">=", "<", ">", "(", ")", "{", "}", ",", "|", "!", "=", "[", "]"}
+var puncts = []string{"->", "<>", "==", "!=", "<=", ">=", "<", ">", "(", ")", "{", "}", ",", "|", "!", "=", "[", "]"}
 
 // lex cuts the text into tokens. Line ends inside ( ) and [ ], and those
 // around something that cannot end or begin a rule, are left out.

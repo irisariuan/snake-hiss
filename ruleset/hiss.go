@@ -189,6 +189,7 @@ type asked struct {
 	c      hiss.Case
 	vars   map[string]hiss.Value
 	open   map[*hiss.Node]bool // connected(...)
+	port   int                 // where the redirect leads that was decided on; 0: as it is
 	now    time.Time
 	// needs is the first extension without an answer, failed that one gave none
 	// or failed. With maybe such a one is not known; else it said nothing.
@@ -253,10 +254,10 @@ func (a *asked) waits(r *hiss.Rule, f func(q *hiss.Call) bool) {
 	}
 	each()
 	if a.f.Lead.IsValid() && !r.Out {
-		was := c.Addr
-		c.Addr = a.f.Lead
+		addr, ask := c.Addr, c.Ask
+		a.led(&c)
 		each()
-		c.Addr = was
+		c.Addr, c.Ask = addr, ask
 	}
 	if len(a.f.Names) == 0 && len(a.f.Reverse) > 0 && a.steps.reverse {
 		c.Names = a.f.Reverse
@@ -350,6 +351,19 @@ func (a *asked) outs() hiss.Case {
 	return c
 }
 
+// led has c ask for what the redirect leads to: its address, and its port.
+func (a *asked) led(c *hiss.Case) {
+	c.Addr = a.f.Lead
+	if ask := c.Ask; a.port > 0 {
+		c.Ask = func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+			if fact == "port" {
+				return hiss.Value{Kind: hiss.Number, Num: float64(a.port)}, true
+			}
+			return ask(fact, in)
+		}
+	}
+}
+
 // view is what the rules say of a flow, by all that it can be asked of.
 type view struct {
 	d hiss.Decision
@@ -372,7 +386,10 @@ func (p *program) look(a *asked, f Flow) (v view) {
 	}
 	if f.Lead.IsValid() && !f.PastDrops {
 		c := a.c
-		c.Addr = f.Lead
+		if a.port = 0; v.d.One != nil && v.d.One.Does("redirect") != nil {
+			_, a.port = v.d.One.Does("redirect").Leads()
+		}
+		a.led(&c)
 		v.lead = p.set.Decide(&c)
 		for _, r := range v.lead.Open {
 			if what(r) == "drop" {
@@ -472,7 +489,8 @@ func (p *program) answer(r *hiss.Rule) Answer {
 	case "drop":
 		return Answer{What: Drop, Rule: p.text(r), DropType: dropType(r)}
 	case "redirect":
-		return Answer{What: Route, Rule: p.text(r), To: strings.TrimPrefix(r.Does("redirect").Arg("to").Text, "=")}
+		to, port := r.Does("redirect").Leads()
+		return Answer{What: Route, Rule: p.text(r), To: to[0], Port: port, others: strings.Join(to[1:], " ")}
 	case "route":
 		return Answer{What: Route, Rule: p.text(r)}
 	}

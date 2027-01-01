@@ -199,6 +199,8 @@ rule when it is saved, and never leaves a part of one out.
 | Rule | On a router |
 |---|---|
 | sites, addresses, `AS13335`, `!SITE`, `drop`, `redirect` | yes |
+| `redirect` with `else` | no: a router only says where a name leads, so it does not learn that a connection failed |
+| `redirect` with `port:` | not yet |
 | `for:`, `share:`, `reply:`, `dns:`, `reverse_dns:`, `on lookup(...)` | yes; `for:` with names only |
 | `~ads and not ok.example -> drop` | yes |
 | the same with `route` | with `for:`. Without it write `!ok.example` in a line of its own |
@@ -346,6 +348,7 @@ several values, so `f("A"|"B")` is `f("A") or f("B")` for it too:
 | `text?` | one, or nothing | `f("A")`, `f(none)`, `f()` |
 | `text[]` | one or more | `f("A"\|"B")` |
 | `text[]?` | one or more, or nothing | `f("A"\|"B")`, `f(none)`, `f()` |
+| `site<>` | one or more sites or addresses, tried in this order | `f(x.example)`, `f(x.example else y.example)` |
 | `text?[]` | one or more, each of which can be nothing | `f("A"\|none)` |
 | `text?[]?` | the same, and it can be left out | `f("A"\|none)`, `f()` |
 
@@ -502,8 +505,29 @@ shop.example and response_header("Content-Type") matches "text/html*"
   the connection, that takes the more protected way. With `on_fail: drop` it is
   blocked. Capital letters do not count in what an extension says.
 - After a `redirect`, a `drop` for addresses goes by the new address too, also by one
-  that a line with `!` leaves out.
+  that a line with `!` leaves out, and by the new port if there is one.
 - `AS13335` fits nothing until its list of addresses is loaded; the app says so.
+
+## Where redirect leads
+
+```
+@rules 2.1
+old.example -> redirect(new.example)
+nas.example and port == 443 -> redirect(192.0.2.10 else 192.0.2.11, port: 8443)
+```
+
+- `port:` is the port to connect to there. Without it the port stays as it is.
+- `x.example else y.example`: if the first one fails, the next one is tried, up to 8 of them.
+  `port:` counts for all. A connection that has two destinations by two lines is still
+  refused: `else` is the one way to name several.
+- **Failed** means that it has no address, or that no connection to any of its addresses could
+  be opened. A wrong certificate or an error page comes later, and is no failure. Neither is a
+  tunnel that is down: then the connection waits or is blocked, as the policy says.
+- Each destination goes through the same policy, and each is asked about by `drop` by itself.
+- What failed is left out for a minute. With UDP and QUIC nothing says that a connection
+  failed, so there the first one counts.
+- The app still expects the certificate of the name that it asked for.
+- Version 2 has neither `port:` nor `else`.
 
 ## What MITM rules see
 

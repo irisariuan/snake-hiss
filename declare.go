@@ -148,10 +148,10 @@ func (p *parser) declared() (q DeclaredParam, err error) {
 	if q.Name, q.Kind = name, declaredKinds[strings.TrimSuffix(typ, "?")]; q.Kind == "" {
 		return q, errAt(t, "say what %s is, as in %s: text (%s)", name, name, declaredNames)
 	}
-	for p.is("[") || p.is("]") || p.is("<") || p.is(">") || p.cur().kind == tWord && strings.Trim(p.cur().text, "?") == "" {
+	for p.is("[") || p.is("]") || p.is("<>") || p.is("<") || p.is(">") || p.cur().kind == tWord && strings.Trim(p.cur().text, "?") == "" {
 		typ += p.next().text
 	}
-	if q.Type, err = ParseType(typ); err != nil {
+	if q.Type, err = ParseType(typ); err != nil || q.Type.Order {
 		return q, errAt(t, "say what %s is, as in %s: text (%s)", name, name, declaredNames)
 	}
 	if c := &p.toks[p.i]; c.kind == tWord && len(c.text) > 1 && c.text[0] == '=' { // =60

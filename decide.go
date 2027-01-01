@@ -815,6 +815,26 @@ func (d *Do) Arg(name string) *Node {
 	return nil
 }
 
+// Leads are where a redirect leads, in the order in which they are tried, and the port
+// there; 0: as the app asks for.
+func (d *Do) Leads() (to []string, port int) {
+	n := d.Arg("to")
+	if d.Name != "redirect" || n == nil {
+		return nil, 0
+	}
+	of := []*Node{n}
+	if n.Op == OpElse {
+		of = n.Kids
+	}
+	for _, k := range of {
+		to = append(to, strings.TrimPrefix(k.Text, "="))
+	}
+	if n := d.Arg("port"); n != nil {
+		port = int(n.Value().Num)
+	}
+	return to, port
+}
+
 // Fitting are the rules that certainly fit and do this action, from top to
 // bottom, also those that another one beats. Lines with ! are not looked at.
 func (s *Set) Fitting(c *Case, action string) (out []*Rule) {

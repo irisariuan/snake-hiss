@@ -139,14 +139,14 @@ func TestDeep(t *testing.T) {
 }
 
 func TestTypes(t *testing.T) {
-	for s, want := range map[string]Type{"text": {Name: "text"}, "text?": {Name: "text", Left: true}, "site[]": {Name: "site", Many: true},
+	for s, want := range map[string]Type{"text": {Name: "text"}, "text?": {Name: "text", Left: true}, "site[]": {Name: "site", Many: true}, "site<>": {Name: "site", Order: true},
 		"site?[]": {Name: "site", None: true, Many: true}, "site[]?": {Name: "site", Many: true, Left: true}, "site?[]?": {Name: "site", None: true, Many: true, Left: true}} {
 		got, err := ParseType(s)
 		if err != nil || got != want || got.String() != s {
 			t.Errorf("%s: %+v, %v", s, got, err)
 		}
 	}
-	for _, s := range []string{"", "str", "text??", "text[", "text[?]", "text[][]", "[]", "text|text", "text[]??", "text|...", "site<>"} {
+	for _, s := range []string{"", "str", "text??", "text[", "text[?]", "text[][]", "[]", "text|text", "text[]??", "text|...", "<>", "text<>", "site<>?", "site?<>", "site[]<>", "site<"} {
 		if got, err := ParseType(s); err == nil {
 			t.Errorf("%q is %+v", s, got)
 		}
