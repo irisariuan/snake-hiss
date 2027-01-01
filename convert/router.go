@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
@@ -36,6 +37,10 @@ type RouterRule struct {
 func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 	if s.Lost {
 		errs = append(errs, RouterError{Text: "a line that says what to leave out cannot be read"})
+	}
+	old := s.Ordered()
+	if !old {
+		s, errs = inOrder(s, errs)
 	}
 	c := &toRouter{plain: map[string]bool{}, asks: map[string]bool{}, fails: map[string]bool{}, read: map[string]*match.Pattern{}}
 	byName := -1                // the last rule that leads a name elsewhere
@@ -94,6 +99,12 @@ func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 		}
 		if _, ok := routes.meets(d.names, nil); ok && d.lasts {
 			fail(d.rule, "on a router a rule with route and for:, or with connected(...), would end this block too early: name other sites there")
+		}
+	}
+	if !old {
+		// The longest time counts, and in version 1 the last line.
+		for _, list := range [][]RouterRule{rules, last} {
+			slices.SortStableFunc(list, func(a, b RouterRule) int { return cmp.Compare(ttl(a.Line), ttl(b.Line)) })
 		}
 	}
 	return append(rules, last...), errs
