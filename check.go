@@ -412,6 +412,9 @@ func (c *checker) defined(list []*stmt) {
 		case st.what == "fn" && c.fns[st.name] == st:
 			var args []Arg
 			for _, p := range st.params {
+				if !c.old && c.known(p.name) && err == nil { // else a default could mean either
+					err = errAt(p.tok, "there is already something called %s", p.name)
+				}
 				n := *samples[p.typ.Name]
 				n.tok = p.tok
 				args = append(args, Arg{Name: p.name, Value: &n})

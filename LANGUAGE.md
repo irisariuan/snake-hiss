@@ -361,7 +361,8 @@ y.example and either("Steam") -> drop
 
 - This goes for every type but `condition`: several of them are one, joined with `or`. A
   function that says what to do takes one value each.
-- What can be left out says what it then is: `b: text? = none`.
+- What can be left out says what it then is: `b: text? = none`. A parameter has no name
+  that a `const`, `var` or `fn` has.
 - Of several values, those that are `none` are left out. A fact that has none left is
   refused: `app(none)` is never any app, and `not network(none)` is never always so.
 - An argument of an action that is `none` counts as left out: `drop(for: none)`.
