@@ -205,6 +205,9 @@ type rule struct {
 	index int
 	label string
 	some  bool
+	// plain is the rule without the variables that it sets behind then: these count once they
+	// are set, as those of a rule that waits for a text.
+	plain *hiss.Rule
 	// rivals: another rule can be done in its place.
 	rivals bool
 }
@@ -250,8 +253,15 @@ func make1(s *hiss.Set, r *hiss.Rule, src string) (*rule, error) {
 			}
 		}
 	}
+	if x.plain = r; slices.ContainsFunc(r.Do, toldSet) {
+		p := *r
+		p.Do = slices.DeleteFunc(slices.Clone(r.Do), toldSet)
+		x.plain = &p
+	}
 	return x, x.fails(s)
 }
+
+func toldSet(d *hiss.Do) bool { return d.Name == "set" && d.After != nil }
 
 // leadOf is the nearest one in front of then that can fail: on that one it waits.
 func leadOf(d *hiss.Do) *hiss.Do {

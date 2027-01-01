@@ -51,6 +51,13 @@ func TestThen(t *testing.T) {
 		{"fn more() = -> run('ok', in: request) then set_header('X-B', '1', in: request)\na.example -> more()", "x-b: 1"},
 		{"fn more() = -> run('bad', in: request) then set_header('X-B', '1', in: request)\na.example -> more()", "/abc ;"},
 		{"fn more() = -> replace('b', 'y', in: response_body), replace('x', 'z', in: response_body)\na.example -> replace('a', 'x', in: response_body) then more()", "b z y z;"},
+		// One is done for all that do the same.
+		{"a.example -> append('x', in: response_body)\na.example -> append('x') then record", "record download body;"},
+		{"a.example -> append('x') then record\na.example -> append('x', in: response_body)", "record download body;"},
+		{"a.example -> remove_header('x-a', in: response)\na.example -> remove_header('X-A', in: response) then replace('a', 'x')", "b x b x;"},
+		{"a.example -> remove_header('X-A', in: response) then replace('a', 'x')\na.example -> remove_header('x-a', in: response)", "b x b x;"},
+		{"a.example -> replace('a', 'x', in: messages_sent)\na.example -> replace('a', 'x', in: messages) then record", "record upload message;"},
+		{"a.example -> run('ok', in: request) then replace('a', '!')\na.example -> replace('b', '!')", ";! ! ! !;"},
 		// The same in two lines is done once, and each line goes on.
 		{"a.example -> run('ok', in: request) then set_header('X-B', '1', in: request)\n~exam -> run('ok', in: request) then set_header('X-C', '1', in: request)", "run up ok false;/abc x-b: 1|x-c: 1;"},
 		{"a.example, ~exam -> replace('a', 'b', in: response_body) then replace('b', 'c', in: response_body)", "b c c c;"},
@@ -94,6 +101,7 @@ func TestThenRefuses(t *testing.T) {
 		"var v = 0\na.example -> replace('a', 'x', in: request_body) then set($v, status)":                                                     "is not there yet",
 		"a.example -> replace('a', 'x', in: response_body) then replace('b', 'y', in: response_body), replace('c', 'd', in: response_body)":    "which one is made first",
 		"a.example -> replace('a', 'x', in: response_body) then replace('b', 'y', in: response_body)\n~exam -> append('c', in: response_body)": "which one is made first",
+		"a.example -> replace('ab', 'x') then record\na.example -> replace('abc', 'x')":                                                        "which one is made first",
 		"fn two() = -> replace('a', 'x'), replace('b', 'x')\na.example -> two() then record":                                                   "two does several things",
 		"@rules 2\na.example -> replace('a', 'x') then record":                                                                                 "version 2.1",
 		"a.example -> replace('a', 'x') then":                                                                                                  "an action goes behind",
@@ -125,11 +133,17 @@ func TestThenSets(t *testing.T) {
 		{"a.example/abc and $v == 'no' -> run('ok', in: request) then set($v, 'yes')\na.example/abc and $v == 'yes' -> run('ok', in: request) then set($v, 'more')", "yes"},
 		{"a.example/abc -> run('ok', in: request) then set($v, 'yes'), prioritize(1)\na.example/abc -> set($v, 'other')", "yes"},
 		{"a.example/abc -> replace('a', 'x', in: response_body) then set($v, response_header('X-A'))", "1"},
+		{"sequence {\na.example/abc -> set($v, 'one')\na.example/abc -> run('bad', in: request) then set($v, 'two')\n}", "one"},
+		{"sequence {\na.example/abc -> set($v, 'one')\na.example/abc -> run('ok', in: request) then set($v, 'two')\n}", "two"},
+		{"sequence {\na.example/abc -> run('ok', in: request) then set($v, 'one')\na.example/abc -> run('bad', in: request) then set($v, 'two')\n}", "one"},
+		{"sequence {\na.example/abc -> run('ok', in: request) then set($v, 'one')\na.example/abc -> set($v, 'two')\n}", "two"},
+		{"a.example/abc -> run('bad', in: request) then set($v, 'yes'), prioritize(1)\na.example/abc -> set($v, 'other')", "other"},
+		{"a.example/abc -> run('ok', in: request) then set($v, 'yes'), set($w, 1)\na.example/abc -> set($w, 1)", "yes"},
 	} {
 		if x.want == "" {
 			continue
 		}
-		d := compiled(t, "var v = 'no'\n"+x.rules+"\na.example/see -> set_header('X-See', \"$v\", in: request)")
+		d := compiled(t, "var v = 'no'\nvar w = 0\n"+x.rules+"\na.example/see -> set_header('X-See', \"$v\", in: request)")
 		c := Conn{Site: "a.example", Sessions: ruleset.NewSessions()}
 		e := exchange{method: "GET", url: "https://a.example/abc", status: 200, got: "a a a", answer: map[string][]string{"X-A": {"1"}}, msgSent: "a", fails: "bad"}
 		e.run(t, d.For(c))
@@ -144,8 +158,8 @@ func TestThenAnyOrder(t *testing.T) {
 	r := rand.New(rand.NewPCG(3, 3))
 	one := func(s ...string) string { return s[r.IntN(len(s))] }
 	act := func() string {
-		w, to, in := one("'a'", "'b'", "'ab'", "'c'", "/a+/", "'x'"), one("'x'", "'a'", "'b'"), one("response_body", "response_body", "messages", "response_headers")
-		return one("replace("+w+", "+to+", in: "+in+")", "remove("+w+", in: "+in+")", "append("+to+", in: response_body)", "remove_header('X-A', in: response)", "run('"+one("ok", "bad")+"', in: "+one("request", "response")+")")
+		w, to, in := one("'a'", "'b'", "'ab'", "'c'", "/a+/", "'x'"), one("'x'", "'a'", "'b'"), one(", in: response_body", "", ", in: messages", ", in: messages_sent", ", in: response_headers")
+		return one("replace("+w+", "+to+in+")", "remove("+w+in+")", "append("+to+one("", ", in: response_body")+")", "remove_header('"+one("X-A", "x-a")+"', in: response)", "run('"+one("ok", "bad")+"', in: "+one("request", "response")+")")
 	}
 	line := func() string {
 		s := one("a.example", "~exam", "a.example and status == 200", "a.example and method == POST") + " -> " + act()

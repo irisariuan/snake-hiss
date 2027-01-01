@@ -716,10 +716,12 @@ was done is taken back.
   then replace("b", "c", in: response_body)` makes `b c` out of `b a`. Of several JSON
   documents in one body it begins with the one in which the first change was made.
 - In a WebSocket each message goes through the chain by itself.
-- A change behind `then` goes beside no other change of the same text or header in another
-  line, not even the same one.
-- Of two lines with `prioritize` the one with the higher number counts, also if what stands
-  in front of its `then` fails.
+- If `then` joins two changes of one text, nothing outside of the chain can change that text
+  for the same requests. All other changes go together as described above, but one behind
+  `then` is never the same as another one, and a `replace` in front of it can overlap with
+  none.
+- Of two changes in lines with `prioritize` the one with the higher number counts, also if
+  what stands in front of its `then` fails. A `set` behind `then` counts once it is done.
 - A function with several actions can stand behind `then`, not in front of it.
 - In policy rules nothing can fail, so a comma says the same, and `then` is refused.
 

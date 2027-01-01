@@ -489,7 +489,7 @@ answer:   run ─▶ headers ─▶ slow ─▶ body ─▶ app
 ```
 
 `slow` in a request slows the body while that goes on, so it cannot wait for a change of the
-body. A change behind `then` goes beside no other change of the same text in another line.
+body. If `then` joins two changes of one text, nothing outside of the chain can change that text.
 
 `replace("a", "b", in: response_body) then set_header("X", "1", in: response)` is refused:
 the headers are with the app before the body is read.

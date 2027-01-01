@@ -40,7 +40,9 @@ type change struct {
 	// those of a line that are made at once.
 	step, up, side int
 	leads          bool // something waits for it
-	behind         []int
+	// also are the keys of those that do the same in other words: one of them is done for all.
+	also   []string
+	behind []int
 	// does, to and text are numbers for what it does in all, puts there and looks for:
 	// the same number is the same thing. fold is the text to look for, see folded, and
 	// next has where the search for it goes on.
@@ -251,6 +253,9 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 				case a.looks || b.looks || ordered(s, a.rule, b.rule) || a.follows(b) || b.follows(a):
 				case same(a, b):
 					a.like.put(j, n)
+					if x, y := a.part.key, b.part.key; x != y {
+						a.also, b.also = append(a.also, y), append(b.also, x)
+					}
 					d.tangled = true
 				case collide(a, b, &left) && meet(a, b):
 					a.against.put(j, n)
@@ -340,9 +345,7 @@ func collide(a, b *change, left *int) bool {
 		return false // what is added is not searched
 	case x.Field != nil || y.Field != nil, a_ || b_, x.Regex || y.Regex:
 		return true
-	case a.to == b.to && (a.leads || b.leads) && slices.Equal(a.fold, b.fold):
-		return true // only one of them finds it, and the other one has not succeeded
-	case a.to == b.to:
+	case a.to == b.to && !a.leads && !b.leads: // else the one that does not count has not succeeded
 		return false // the one that begins first counts, and what is put there is the same
 	case a.part.do.Arg("text").Fills || b.part.do.Arg("text").Fills:
 		return true // it could be any text
