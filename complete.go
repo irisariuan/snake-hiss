@@ -298,6 +298,18 @@ func (c *completer) arguments(list []Param, prev token) {
 	}
 	open := c.w.calls[len(c.w.calls)-1]
 	used := c.src[open.pos:c.w.prev.end]
+	if prev.text == "|" { // another value of the same argument
+		last := strings.TrimSpace(used[max(strings.LastIndexByte(used, ','), strings.IndexByte(used, '('))+1:])
+		name, _, ok := strings.Cut(last, ":")
+		q := find(list, name, func(q Param) string { return q.Name })
+		if n := strings.Count(used, ","); !ok && n < len(list) {
+			q = &list[n]
+		}
+		if q != nil && q.Several {
+			c.values(q.Kind, q.Words)
+		}
+		return
+	}
 	n := 0 // how many stand there without a name
 	if c.w.prev.text == "," || c.w.prev.text == "|" {
 		n = strings.Count(used, ",")

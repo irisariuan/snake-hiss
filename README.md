@@ -10,7 +10,7 @@ on lookup(cdn.example)              -> route(for: 10m)
 
 - [LANGUAGE.md](LANGUAGE.md): the language, beside version 1.
 - [GLOSSARY.md](GLOSSARY.md): what each thing in it is called, and every trigger, fact and action.
-- [VERSION-2.1.md](VERSION-2.1.md): what changes in version 2.1, as a proposal.
+- [VERSION-2.1.md](VERSION-2.1.md): all that changes in version 2.1, which is being built.
 - [STANDARDS.md](STANDARDS.md): what every new or changed rule is checked against.
 
 The apps, their core and the router read, check and apply rules with this code, so that a rule means the same everywhere.

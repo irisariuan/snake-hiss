@@ -411,11 +411,7 @@ func (c *checker) defined(list []*stmt) {
 			for _, p := range st.params {
 				n := *samples[p.typ.Name]
 				n.tok = p.tok
-				v := &n
-				if p.typ.Many {
-					v = &Node{Op: opSome, Kids: []*Node{&n, &n}, tok: p.tok}
-				}
-				args = append(args, Arg{Name: p.name, Value: v})
+				args = append(args, Arg{Name: p.name, Value: &n})
 				if p.def != nil {
 					d, e := c.expandValue(p.def, c.consts, 0)
 					if e == nil {
@@ -514,6 +510,10 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 				c.fail(err)
 				continue // neither branch: which one it would be is not known
 			}
+			if size(n) > maxAsked {
+				c.fail(errAt(n.tok, "the rules ask too much, with the conditions of the ifs around them"))
+				continue
+			}
 			for i, list := range [][]*stmt{st.body, st.other} {
 				k := n
 				if i == 1 {
@@ -576,13 +576,13 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 		}
 	}
 	r.Target = both(cond, n)
-	if x := bare(n, c.set.Vars); x != nil {
-		return nil, isBare(x)
-	}
 	if k := size(r.Target); c.asked+k <= maxAsked {
 		c.asked += k
 	} else {
 		return nil, errAt(q.tok, "the rules ask too much, with the conditions of the ifs around them")
+	}
+	if x := bare(n, c.set.Vars); x != nil {
+		return nil, isBare(x)
 	}
 	if x := c.noSite(r); x != nil {
 		return nil, errAt(x.tok, "on %s there is no connection, so nothing goes to %s", r.Trigger, x)
@@ -596,6 +596,11 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 	}
 	if err := c.actions(r, st.do); err != nil {
 		return nil, err
+	}
+	for _, d := range r.Do { // now that one that is none is gone
+		if t := find(c.place.Triggers, r.Trigger, func(t Trigger) string { return t.Name }); slices.Contains(t.Lasting, d.Name) && d.Arg("for") == nil {
+			return nil, errAt(d.tok, "on %s there is no connection yet: say how long, as in %s(for: 10m)", t.Name, d.Name)
+		}
 	}
 	if (&so{up: around}).add(n) {
 		return nil, errAt(q.tok, "this can never be: no site fits all of it")
@@ -663,7 +668,7 @@ func size(n *Node) int {
 	if n.m == nil || n.m.size == 0 {
 		k := 1
 		for _, x := range n.Kids {
-			k += size(x)
+			k = min(k+size(x), maxAsked+1)
 		}
 		if n.m == nil {
 			return k
@@ -828,9 +833,6 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 		if t.Actions != nil && !slices.Contains(t.Actions, d.Name) && c.action(d.Name) != nil {
 			return nil, errAt(d.tok, "on %s there is nothing to %s (%s)", t.Name, d.Name, strings.Join(t.Actions, ", "))
 		}
-		if slices.Contains(t.Lasting, d.Name) && !slices.ContainsFunc(d.Args, func(a Arg) bool { return a.Name == "for" }) {
-			return nil, errAt(d.tok, "on %s there is no connection yet: say how long, as in %s(for: 10m)", t.Name, d.Name)
-		}
 	}
 	if t.Of == Time {
 		at, err := c.minute(t, on)
@@ -969,7 +971,7 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 			return errAt(d.tok, "%q is nothing that can be done here (%s)", d.Name, join(c.place.Actions, func(a Action) string { return a.Name }))
 		}
 		c.late = true
-		args, err := c.args(d.Name, a.Params, d.Args, d.tok)
+		args, err := c.args(d.Name, a.Params, d.Args, d.tok, false)
 		c.late = false
 		if err != nil {
 			return err
@@ -1032,7 +1034,7 @@ func join[T any](list []T, name func(T) string) string {
 }
 
 // args puts the arguments in the order of the parameters and checks them.
-func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg, error) {
+func (c *checker) args(name string, params []Param, args []Arg, t token, fact bool) ([]Arg, error) {
 	to, err := pair(name, params, args)
 	if err != nil {
 		return nil, err
@@ -1054,7 +1056,7 @@ func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg,
 			if err := newer(c.old, n.tok); err != nil {
 				return nil, err
 			}
-			if q.Must || !c.late { // app(none) would be any app
+			if q.Must || fact { // app(none) would be any app
 				return nil, errAt(n.tok, "%s: none is nothing to ask for: leave it out, or write what it is", q.Name)
 			}
 			continue
@@ -1212,7 +1214,11 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 			if p.def == nil {
 				return nil, errAt(t, "%s lacks its %s", fn.name, p.name)
 			}
-			if in.vals[p.name] = p.def; isNone(p.def, Text) {
+			v, err := c.expandValue(p.def, c.consts, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			if in.vals[p.name] = v; isNone(v, Text) {
 				in.vals[p.name] = &Node{Op: opNone, Text: "none", tok: t, m: &matcher{}}
 			}
 		}

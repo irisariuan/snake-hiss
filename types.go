@@ -79,6 +79,9 @@ func (p *parser) some(n *Node) (*Node, error) {
 	if !p.is("|") {
 		return n, nil
 	}
+	if err := newer(p.old, p.cur()); err != nil {
+		return nil, err
+	}
 	out := &Node{Op: opSome, Kids: []*Node{n}, tok: n.tok}
 	for p.eat("|") {
 		k, err := p.primary()
@@ -189,13 +192,13 @@ func (c *checker) distribute(n *Node, f *Fact, given []Arg) (*Node, error) {
 		}
 		all = next
 	}
-	if err := c.grow(len(all)*len(given), n.tok); err != nil {
+	if err := c.grow((len(all)-1)*len(given), n.tok); err != nil {
 		return nil, err
 	}
 	out := &Node{Op: OpOr, tok: n.tok, m: &matcher{}}
 	for _, args := range all {
 		x := &Node{Op: OpFact, Text: n.Text, tok: n.tok, m: &matcher{fact: f}}
-		if x.Args, err = c.args(n.Text, f.Params, args, n.tok); err != nil {
+		if x.Args, err = c.args(n.Text, f.Params, args, n.tok, true); err != nil {
 			return nil, err
 		}
 		out.Kids = append(out.Kids, x)
