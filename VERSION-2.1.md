@@ -335,12 +335,12 @@ games.example and over_limit(60, on_fail: drop) and not $bonus -> drop
 | **Types** | `text`, `site`, `number`, `boolean`, `time`, `duration`, `speed`, each also with `?` and `[]` as in section 5 |
 | **Result** | `boolean`, `number` or `text`. Never a site: an extension does not choose where traffic goes. |
 | **In a rule** | A `boolean` is a condition by itself: `over_limit(60)`. A `number` or a `text` is compared: `risk(5) > 7`. |
-| **What the script gets** | first the connection, then the arguments in the order of the line. `text`, `site` and `time` (`"22:30"`) come as text, a `duration` as milliseconds, a `speed` as bytes a second, `none` as `null`. Several values are several calls (4), so a script never gets a list. |
+| **What the script gets** | first the connection, then the arguments in the order of the line. `text`, `site` and `time` (`"22:30"`) come as text, a `duration` as milliseconds, a `speed` as bytes a second, `none` as `null`. A `duration` cannot be `forever` here. Several values are several calls (4), so a script never gets a list. |
 | **When it is asked** | only if the rule could still count without it. An answer counts for two seconds for the same connection and the same arguments. |
 | **Where** | In conditions of `on connect` and of MITM rules. Not on `on lookup`, `join`, `leave` and `time`, where `extension("NAME")` is not known either. `extension("NAME")` itself is for policy rules only. |
 | **Limits** | 16 functions for an extension, 8 parameters each. 10 ms for an answer, and 250 ms for all extensions together that one connection asks, or in MITM rules one request. At most 16 different questions for one of them; each call with other arguments is one. |
-| **Refused when the extension is saved** | the types `condition` and `address`; another result; a default other than `none` for a `site`; a line longer than 1,000 letters or with a sign that cannot be seen; a parameter called `on_fail`; a parameter without a default behind one that has one; the same name twice; a name without its JavaScript function. |
-| **Refused when the rule is saved** | a wrong type or too many arguments; a `number` or `text` that is not compared; an answer as the argument of an action, as in `redirect(risk(5))` or `set($x, risk(5))`. |
+| **Refused when the extension is saved** | the types `condition` and `address`; another result; a default other than `none` for a `site`; `forever` as a default; a line longer than 1,000 letters or with a sign that cannot be seen; a parameter called `on_fail`; a parameter without a default behind one that has one; the same name twice; a name without its JavaScript function. |
+| **Refused when the rule is saved** | a wrong type or too many arguments; `forever` for a `duration`; a `number` or `text` that is not compared; an answer as the argument of an action, as in `redirect(risk(5))` or `set($x, risk(5))`. |
 
 ### on_fail, and no answer
 

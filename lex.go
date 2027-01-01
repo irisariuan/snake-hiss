@@ -290,13 +290,14 @@ func lexString(s string, i int) (token, int, error) {
 			case '\\', '"', '\'':
 				b.WriteByte(s[i])
 			default:
-				return token{}, 0, &Error{i - 1, i + 1, fmt.Sprintf(`\%c means nothing in a text: write \\ for a backslash, or the text in '...'`, s[i])}
+				r, n := utf8.DecodeRuneInString(s[i:])
+				return token{}, 0, &Error{i - 1, i + n, fmt.Sprintf(`\%c means nothing in a text: write \\ for a backslash, or the text in '...'`, r)}
 			}
 		default:
 			b.WriteByte(s[i])
 		}
 	}
-	return token{}, 0, &Error{from, i, "the last quotation mark is missing"}
+	return token{}, 0, &Error{from, min(i, len(s)), "the last quotation mark is missing"}
 }
 
 func lexRegex(s string, i int) (token, int, error) {
@@ -321,7 +322,7 @@ func lexRegex(s string, i int) (token, int, error) {
 			return t, t.end, nil
 		}
 	}
-	return token{}, 0, &Error{from, i, "a path needs its site in front, as in example.com/news or **/news; a regular expression ends with /"}
+	return token{}, 0, &Error{from, min(i, len(s)), "a path needs its site in front, as in example.com/news or **/news; a regular expression ends with /"}
 }
 
 // joinLines leaves out the line ends that do not end a rule: after -> , and an
