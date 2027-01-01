@@ -2,10 +2,10 @@ package hiss
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -60,8 +60,9 @@ const ofBlock = "\x00"
 
 var ofBlockRe = regexp.MustCompile(ofBlock + `[0-9a-f]{16}`)
 
-func signOf(src string, block int) string {
-	sum := sha256.Sum256([]byte(strconv.Itoa(block) + "\n" + src))
+// signOf is that sign. text is the sum of the whole text.
+func signOf(text [sha256.Size]byte, block int) string {
+	sum := sha256.Sum256(binary.BigEndian.AppendUint64(text[:], uint64(block)))
 	return ofBlock + hex.EncodeToString(sum[:8])
 }
 
@@ -101,7 +102,7 @@ func (c *checker) blocks(list []*stmt, main *Place) (rules, names []*stmt) {
 			}
 		}
 	}
-	n := 0
+	n, sum := 0, sha256.Sum256([]byte(c.src))
 	for _, st := range list {
 		switch {
 		case st.local:
@@ -122,7 +123,7 @@ func (c *checker) blocks(list []*stmt, main *Place) (rules, names []*stmt) {
 		default:
 			n++
 			c.placed = true
-			c.locals(st.body, global, n)
+			c.locals(st.body, global, n, sum)
 			for _, in := range st.body {
 				if in.name != "" || in.what == "if" {
 					names = append(names, in)
@@ -154,7 +155,7 @@ func (c *checker) elsewhere(st *stmt) {
 
 // locals gives the local names of a block the sign of that block, where they are made
 // and where they are used.
-func (c *checker) locals(list []*stmt, global map[string]bool, block int) {
+func (c *checker) locals(list []*stmt, global map[string]bool, block int, sum [sha256.Size]byte) {
 	own := map[string]bool{}
 	fns := map[string]bool{} // of these, what a name without $ can mean
 	for _, st := range list {
@@ -169,7 +170,7 @@ func (c *checker) locals(list []*stmt, global map[string]bool, block int) {
 	if len(own) == 0 {
 		return
 	}
-	sign := signOf(c.src, block)
+	sign := signOf(sum, block)
 	name := func(s string) string {
 		if own[s] {
 			return s + sign

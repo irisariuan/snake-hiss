@@ -169,7 +169,16 @@ func TestBlockNames(t *testing.T) {
 		}
 	}
 
+	for _, src := range []string{"@place mitm {\nlocal fn method() = port == 1\na.example and method == GET -> drop\n}", "@place policy {\nlocal fn f() = -> f()\na.example -> f()\n}"} {
+		for _, e := range Check("@rules 2.1\n"+src, Connections) {
+			if strings.Contains(e.Error(), "x00") {
+				t.Error(e)
+			}
+		}
+	}
+
 	began := time.Now()
+	Check("@rules 2.1\n"+strings.Repeat("@place mitm {\nlocal const x = a.example\n$x/p -> drop\n}\n", 10_000), Connections)
 	Check("@rules 2.1\n"+strings.Repeat("}\n", 50_000), Connections)
 	if took := time.Since(began); took > 2*time.Second {
 		t.Error(took)
