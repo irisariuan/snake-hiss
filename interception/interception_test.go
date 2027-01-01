@@ -324,10 +324,13 @@ func TestGlossary(t *testing.T) {
 }
 
 func TestRefuses(t *testing.T) {
+	compiled(t, "const s = 10.0.0.1\nfn f(x: address) = -> set_header('B', 'c')\na.example -> set_header('A', \"$s\"), f($s)")
 	for rule, want := range map[string]string{
-		"10.0.0.1 -> drop":           "by their names",
-		"(10.0.0.1|a.example)":       "by their names",
-		"** and not AS13335 -> drop": "by their names",
+		"10.0.0.1 -> drop":                            "by their names",
+		"(10.0.0.1|a.example)":                        "by their names",
+		"** and not AS13335 -> drop":                  "by their names",
+		"(10.0.0.1|a.example)/news -> drop":           "by their names",
+		"if site('10.0.0.1/a') { a.example -> drop }": "by their names",
 		"a.example and request_body contains 'a' and response_body contains 'b' -> drop": "only one text",
 		"a.example and not response_body contains 'a' -> drop":                           "known only at the end",
 		"a.example and response_body == 'a' -> drop":                                     "looked through",

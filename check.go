@@ -432,19 +432,30 @@ func (c *checker) noSite(r *Rule) *Node {
 	if t == nil || t.Of != Text && t.Of != Time || r.Out {
 		return nil
 	}
-	var in func(n *Node) *Node
-	in = func(n *Node) *Node {
-		if n.Op == OpSite || n.Op == OpAddr || n.Op == OpNet {
-			return n
-		}
-		for _, k := range n.Kids {
-			if x := in(k); x != nil {
-				return x
-			}
-		}
-		return nil
+	return r.Target.first(func(n *Node) bool { return n.Op == OpSite || n.Op == OpAddr || n.Op == OpNet })
+}
+
+// first is the first part of a node that is so.
+func (n *Node) first(is func(*Node) bool) *Node {
+	if is(n) {
+		return n
 	}
-	return in(r.Target)
+	for _, k := range n.Kids {
+		if x := k.first(is); x != nil {
+			return x
+		}
+	}
+	return nil
+}
+
+// byAddress: it asks for an address, with a path or without.
+func byAddress(n *Node) bool {
+	if n.Op == OpSite {
+		host, path, _ := strings.Cut(strings.TrimPrefix(n.Text, "="), "/")
+		_, ok := isAddress(host)
+		return ok && path != ""
+	}
+	return n.Op == OpAddr || n.Op == OpNet
 }
 
 func (c *checker) fact(name string) *Fact {
@@ -542,6 +553,13 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 	}
 	if x := c.noSite(r); x != nil {
 		return nil, errAt(x.tok, "on %s there is no connection, so nothing goes to %s", r.Trigger, x)
+	}
+	// Where sites are opened nobody tells the address, and a drop counts for what
+	// is not known: it would block every site.
+	if c.place.Paths {
+		if x := r.Target.first(byAddress); x != nil {
+			return nil, errAt(x.tok, "sites are opened by their names: write a name here, not an address or a network number")
+		}
 	}
 	if err := c.actions(r, st.do); err != nil {
 		return nil, err
@@ -1363,7 +1381,7 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	case OpRegex:
 		return c.site("/"+n.Text+"/", n.tok)
 	case OpAddr, OpNet:
-		return c.address(n.Text, n.tok)
+		return address(n.Text, n.tok), nil
 	case OpFact:
 		return c.call(n, in, depth)
 	case OpCompare:
@@ -1530,22 +1548,17 @@ type listed struct {
 	fact string
 }
 
-// address compiles an address, a network or a network number; nil if text is
+// address is the node of an address, a network or a network number; nil if text is
 // none.
-func (c *checker) address(text string, t token) (*Node, error) {
+func address(text string, t token) *Node {
 	n := &Node{Op: OpAddr, Text: text, tok: t, m: &matcher{}}
 	var ok bool
 	if n.m.net, ok = isAddress(text); !ok {
 		if n.Op, n.Text = OpNet, strings.ToUpper(text); !asnRe.MatchString(text) {
-			return nil, nil
+			return nil
 		}
 	}
-	// Where sites are opened nobody tells the address, and a drop counts for what
-	// is not known: it would block every site.
-	if c.place.Paths {
-		return nil, errAt(t, "sites are opened by their names: write a name here, not an address or a network number")
-	}
-	return n, nil
+	return n
 }
 
 // site compiles a pattern for names with its path.
@@ -1557,12 +1570,12 @@ func (c *checker) site(text string, t token) (*Node, error) {
 	// No site has an address for a name, so what reads as one is one here too:
 	// of a group, with a $name in it, in site("...") or behind =.
 	// A device can have the name as1, which =as1 is.
-	bare := text
-	if _, ok := isAddress(strings.TrimPrefix(text, "=")); ok && !strings.Contains(text, "/") {
-		bare = strings.TrimPrefix(text, "=")
+	bare := strings.TrimSuffix(text, "/")
+	if _, ok := isAddress(strings.TrimPrefix(bare, "=")); ok && !strings.Contains(bare, "/") {
+		bare = strings.TrimPrefix(bare, "=")
 	}
-	if n, err := c.address(bare, t); n != nil || err != nil {
-		return n, err
+	if n := address(bare, t); n != nil {
+		return n, nil
 	}
 	if len(text) > maxSite {
 		return nil, errAt(t, "this is too long for a site")

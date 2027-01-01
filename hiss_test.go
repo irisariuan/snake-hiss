@@ -691,6 +691,7 @@ func TestAddresses(t *testing.T) {
 		{"const n = 1\n(10.0.0.$n|a.example) -> drop", "(10.0.0.1 or a.example) -> drop"},
 		{"fn h(n: number) = 10.0.0.$n\nh(1) -> drop", "10.0.0.1 -> drop"},
 		{"=10.0.0.1 -> drop", "10.0.0.1 -> drop"},
+		{"10.0.0.1/ -> drop", "10.0.0.1 -> drop"},
 		{"site('10.0.0.1') -> drop", "10.0.0.1 -> drop"},
 		{"(=as1|10.0.0.1) -> drop", "(/^as1$/ or 10.0.0.1) -> drop"},
 		{"** -> drop\n!(10.0.0.1|a.example)", "** -> drop\n!(10.0.0.1 or a.example)"},
