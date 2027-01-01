@@ -679,3 +679,39 @@ func TestRenameExtensions(t *testing.T) {
 		}
 	}
 }
+
+// What reads as an address is one, however it is written.
+func TestAddresses(t *testing.T) {
+	for _, x := range [][2]string{
+		{"(10.0.0.1|10.0.0.2) -> drop", "(10.0.0.1 or 10.0.0.2) -> drop"},
+		{"10.0.0.(1|2) -> drop", "(10.0.0.1 or 10.0.0.2) -> drop"},
+		{"(10.0.0.2/31|a.example) -> drop", "(10.0.0.2/31 or a.example) -> drop"},
+		{"(as1|2001:db8::1|a.example) -> drop", "(AS1 or 2001:db8::1 or a.example) -> drop"},
+		{"(10.0.0.1|10.1.0.0)/16 -> drop", "(10.0.0.0/16 or 10.1.0.0/16) -> drop"},
+		{"const n = 1\n(10.0.0.$n|a.example) -> drop", "(10.0.0.1 or a.example) -> drop"},
+		{"fn h(n: number) = 10.0.0.$n\nh(1) -> drop", "10.0.0.1 -> drop"},
+		{"=10.0.0.1 -> drop", "10.0.0.1 -> drop"},
+		{"10.0.0.1/ -> drop", "10.0.0.1 -> drop"},
+		{"site('10.0.0.1') -> drop", "10.0.0.1 -> drop"},
+		{"(=as1|10.0.0.1) -> drop", "(/^as1$/ or 10.0.0.1) -> drop"},
+		{"** -> drop\n!(10.0.0.1|a.example)", "** -> drop\n!(10.0.0.1 or a.example)"},
+	} {
+		a, b := must(t, x[0], Connections), must(t, x[1], Connections)
+		did := map[string]bool{}
+		for _, site := range []string{"a.example", "b.example", "as1", "10.0.0.1"} {
+			for _, addr := range []string{"10.0.0.1", "10.0.0.2", "10.0.0.3", "2001:db8::1"} {
+				for _, in := range []bool{true, false} {
+					c := &Case{Names: []string{site}, Addr: netip.MustParseAddr(addr), Network: func(string, netip.Addr) (bool, bool) { return in, true }}
+					got, want := says(a.Decide(c)), says(b.Decide(c))
+					if got != want {
+						t.Errorf("%s: %s at %s: %s and not %s", x[0], site, addr, got, want)
+					}
+					did[got] = true
+				}
+			}
+		}
+		if len(did) < 2 {
+			t.Errorf("%s: always %v", x[0], did)
+		}
+	}
+}

@@ -211,6 +211,7 @@
  "share: goes with for:, which says how long it holds": "share: は、続く時間を示す for: と一緒に使います",
  "site or address": "サイトまたはアドレス",
  "site takes a text, as in site(\"example.com/a(b)\")": "site にはテキストを渡します（例：site(\"example.com/a(b)\")）",
+ "sites are opened by their names: write a name here, not an address or a network number": "サイトは名前で開かれます。アドレスやネットワーク番号ではなく、名前を書いてください",
  "something is missing at the end of the line": "行の終わりに何かが足りません",
  "something is missing behind {0}:": "{0}: の後ろに何かが足りません",
  "status is a whole number": "status は整数です",

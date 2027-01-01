@@ -211,6 +211,7 @@
  "share: goes with for:, which says how long it holds": "share:는 유지 시간을 나타내는 for:와 함께 씁니다",
  "site or address": "사이트 또는 주소",
  "site takes a text, as in site(\"example.com/a(b)\")": "site에는 텍스트를 넣습니다. 예: site(\"example.com/a(b)\")",
+ "sites are opened by their names: write a name here, not an address or a network number": "사이트는 이름으로 열립니다. 주소나 네트워크 번호가 아니라 이름을 쓰세요",
  "something is missing at the end of the line": "줄 끝에 빠진 것이 있습니다",
  "something is missing behind {0}:": "{0}: 뒤에 빠진 것이 있습니다",
  "status is a whole number": "status는 정수입니다",
