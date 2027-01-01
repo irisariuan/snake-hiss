@@ -25,21 +25,32 @@ var versionRe = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?`)
 
 // CompileBoth reads a text that has the rules of both places, and tells of all that is
 // wrong in it, from top to bottom.
-func CompileBoth(src string) (policy, mitm *Set, errs []error) {
-	policy, errs = Compile(src, Connections)
-	mitm, more := Compile(src, Interception)
-	had := map[Error]bool{}
-	for _, e := range errs {
-		had[*e.(*Error)] = true
-	}
-	for _, e := range more {
-		if !had[*e.(*Error)] {
-			errs = append(errs, e)
-		}
-	}
+func CompileBoth(src string) (policy, mitm *Set, errs []error) { return CompileBothWith(src, nil) }
+
+// CompileBothWith is CompileBoth for a device that has these extensions, as
+// CompileWith. What is wrong with a name for both places is in OnSave of policy only.
+func CompileBothWith(src string, have Extensions) (policy, mitm *Set, errs []error) {
+	policy, errs = CompileWith(src, Connections, have)
+	mitm, more := CompileWith(src, Interception, have)
+	errs = append(errs, others(more, errs)...)
+	mitm.OnSave = others(mitm.OnSave, policy.OnSave)
 	slices.SortStableFunc(errs, func(a, b error) int { return a.(*Error).Pos - b.(*Error).Pos })
 	policy.Also, mitm.Also = []*Set{mitm}, []*Set{policy.Naming()}
 	return policy, mitm, errs
+}
+
+// others are those of all that are not among had.
+func others(all, had []error) (out []error) {
+	in := map[Error]bool{}
+	for _, e := range had {
+		in[*e.(*Error)] = true
+	}
+	for _, e := range all {
+		if !in[*e.(*Error)] {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // Check is all that is wrong in a text: of both places, if it has the rules of both.
@@ -96,9 +107,15 @@ func (c *checker) blocks(list []*stmt, main *Place) (rules, names []*stmt) {
 		if st.name != "" {
 			global[st.name] = true
 		}
+		for _, u := range st.uses {
+			global[u.Name] = true
+		}
 		for _, in := range st.body {
 			if st.what == "place" && in.name != "" && !in.local {
 				global[in.name] = true
+			}
+			for _, u := range in.uses {
+				global[u.Name] = true
 			}
 		}
 	}
@@ -108,7 +125,7 @@ func (c *checker) blocks(list []*stmt, main *Place) (rules, names []*stmt) {
 		case st.local:
 			c.fail(errAt(token{pos: st.pos, end: st.end}, "local goes with a name in a place block, @place mitm { ... }: outside of one a name counts in the whole text"))
 			fallthrough
-		case st.name != "":
+		case st.name != "" || st.what == useWord:
 			st.place = main
 			names = append(names, st)
 		case st.what != "place":
@@ -125,10 +142,11 @@ func (c *checker) blocks(list []*stmt, main *Place) (rules, names []*stmt) {
 			c.placed = true
 			c.locals(st.body, global, n, sum)
 			for _, in := range st.body {
-				if in.name != "" || in.what == "if" {
+				named := in.name != "" || in.what == useWord
+				if named || in.what == "if" {
 					names = append(names, in)
 				}
-				if in.name != "" {
+				if named {
 					in.place = st.place
 					continue
 				}
@@ -245,5 +263,6 @@ func (c *checker) other() *checker {
 	}
 	o.set = &Set{place: o.place, Vars: c.set.Vars}
 	o.made, o.lists, o.free = map[made]*Node{}, map[listed]Value{}, map[*Node]bool{}
+	o.saved, o.lone, o.rights = map[Error]bool{}, map[*Node]*Node{}, map[*Node]*Node{}
 	return &o
 }

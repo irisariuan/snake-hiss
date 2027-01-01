@@ -368,6 +368,41 @@ y.example and either("Steam") -> drop
 - An argument of an action that is `none` counts as left out: `drop(for: none)`.
 - `none` is refused in a comparison, inside a text or a name, and as a site.
 
+### Names of an extension
+
+An extension can add functions and triggers to the rules. From version 2.1 on a `use`
+line says which of them a text uses, and from which extension:
+
+<!-- check: connections -->
+
+```
+@rules 2.1
+use over_limit, risk as danger, lesson_done from extension "Kids time"
+var bonus = false
+
+on lesson_done("maths"|"art") -> set($bonus, true, for: 1h)
+games.example and over_limit(60, on_fail: drop) and not $bonus -> drop
+chat.example and danger(5) > 7 -> drop
+```
+
+| | |
+|---|---|
+| Where it stands | above the first rule of the text, or of its place block; its names count in the whole text |
+| `as` | gives a name that is taken already another one here |
+| A function that answers with yes or no | is a condition by itself: `over_limit(60)` |
+| One that answers with a number or a text | is compared: `danger(5) > 7` |
+| Several values | `f("A"\|"B")` is `f("A") or f("B")`, if the type of the parameter says so |
+| `on_fail: drop` | without an answer the connection is blocked |
+| A trigger | starts rules of a policy that only `set`. `on lesson_done` is for any text, `on lesson_done("maths")` for exactly this one |
+
+- No answer is neither yes nor no, as all that is not known (see below).
+- A function can be asked when an app connects, and in the MITM tab. At a lookup, on `join`,
+  `leave` and `time`, and behind a trigger of an extension there is nothing to ask about.
+- What it answers goes in a condition, and can be given to nothing: an extension never says
+  where traffic goes.
+- A text is not saved if the extension is not there, declares no such name, or takes other
+  values. If that changes later, only the rules that ask for it have no answer.
+
 ## Texts
 
 | Text | What it is |

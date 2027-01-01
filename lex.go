@@ -157,7 +157,7 @@ func lex(s string) (out []token, errs []error) {
 			continue
 		}
 		n := wordEnd(s, i)
-		if len(held) > 0 && begins[s[i:n]] && strings.TrimSpace(s[held[len(held)-1].pos:i]) == "" {
+		if len(held) > 0 && (begins[s[i:n]] || s[i:n] == useWord && bringsIn(s[n:])) && strings.TrimSpace(s[held[len(held)-1].pos:i]) == "" {
 			release()
 		}
 		out = append(out, token{kind: tWord, text: s[i:n], pos: i, end: n, glued: glued})

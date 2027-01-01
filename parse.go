@@ -21,8 +21,10 @@ const (
 	OpRef     Op = "ref"     // Text: $name
 	OpText    Op = "text"
 	OpRegex   Op = "regex"
-	OpWord    Op = "word" // a number, a time, or a word such as POST
-	OpList    Op = "list" // [a, b]
+	OpWord    Op = "word"  // a number, a time, or a word such as POST
+	OpList    Op = "list"  // [a, b]
+	OpCall    Op = "call"  // what an extension is asked: Text, its name here; Args; Node.Call
+	OpStart   Op = "start" // Text: a trigger of an extension; Args: the text it comes with
 )
 
 // Node is a part of a rule.
@@ -32,11 +34,12 @@ type Node struct {
 	Fold bool // of a regex: capital letters make no difference
 	// Fills: a text that still has $name in it, for what is only known when the
 	// rule is used (see Set.Text). A $ that is only that is $$ then.
-	Fills bool
-	Kids  []*Node
-	Args  []Arg
-	tok   token
-	late  bool // Fills, and all else is filled in
+	Fills  bool
+	Kids   []*Node
+	Args   []Arg
+	tok    token
+	called bool // ( ) stands behind its name
+	late   bool // Fills, and all else is filled in
 
 	m *matcher // made by the check
 }
@@ -57,7 +60,8 @@ type Do struct {
 
 // stmt is what one line (or block) says.
 type stmt struct {
-	what   string // rule, if, const, var, fn, place
+	what   string // rule, if, const, var, fn, place, use
+	uses   []*used
 	target *Node
 	parts  []part // of a rule: each starts it
 	out    bool   // !TARGET
@@ -313,6 +317,9 @@ func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
 
 func (p *parser) stmt(errs *[]error) (*stmt, error) {
 	t := p.cur()
+	if p.uses() {
+		return p.use()
+	}
 	if t.kind == tWord {
 		switch t.text {
 		case "if":
@@ -868,7 +875,7 @@ func (p *parser) word(t token) (*Node, error) {
 		if n.Op != OpFact && n.Op != OpRef {
 			return nil, errAt(t, "%q is no function", t.text)
 		}
-		n.Op = OpFact
+		n.Op, n.called = OpFact, true
 		var err error
 		if n.Args, err = p.args(); err != nil {
 			return nil, err
