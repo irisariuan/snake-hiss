@@ -126,6 +126,20 @@ func (c *checker) onSave(err error) {
 	}
 }
 
+// wrong tells of what two conditions or lines say against each other. Which questions
+// are the same one can depend on what the extension declares: that only a save tells.
+func (c *checker) wrong(n *Node, err error) {
+	if asksCall(n) {
+		c.onSave(err)
+	} else {
+		c.fail(err)
+	}
+}
+
+func asksCall(n *Node) bool {
+	return n.first(func(n *Node) bool { return n.Op == OpCall }) != nil
+}
+
 // bring takes the names of a use line in.
 func (c *checker) bring(st *stmt) {
 	for _, u := range st.uses {
@@ -172,6 +186,7 @@ var onFail = Param{Name: "on_fail", Doc: "what happens when the extension gives 
 // one by itself, and one of them has to fit.
 func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 	given := make([]Arg, 0, len(n.Args))
+	picks := [][]*Node{nil} // the values of each question
 	for _, a := range n.Args {
 		v, err := c.expandValue(a.Value, in, depth)
 		if err != nil {
@@ -181,32 +196,61 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 		if a.Name == onFail.Name && !drops(given[len(given)-1:]) {
 			return nil, errAt(v.tok, "%s: %s goes here", onFail.Name, onFail.Words[0])
 		}
-		of, several := items(v)
-		if !several {
-			of = []*Node{v}
-		}
+		of := itemsOf(v)
 		for _, k := range of {
-			if k.Op == OpRef || k.Fills { // wrong whatever the extension takes
+			if k.Op == OpRef || k.Op == OpRegex || k.Op == OpList || k.Fills { // wrong whatever the extension takes
 				if _, err := c.value(k, nil); err != nil {
 					return nil, err
 				}
 			}
 		}
-	}
-	node := func(args []Arg, call *Call) *Node {
-		call.Extension, call.Function = u.Extension, u.Of
-		x := &Node{Op: OpCall, Text: n.Text, Args: args, tok: n.tok, m: &matcher{call: call}}
-		if u.d != nil && !call.Gone {
-			x.m.fact = &Fact{Name: n.Text, Kind: u.d.Result, Params: u.params}
+		if len(picks)*len(of) > maxGroup {
+			return nil, errAt(v.tok, "the parentheses stand for more than %d names: write several lines", maxGroup)
 		}
-		return x
+		var next [][]*Node
+		for _, have := range picks {
+			for _, k := range of {
+				next = append(next, append(slices.Clone(have), k))
+			}
+		}
+		picks = next
+	}
+	if err := c.grow((len(picks)-1)*(1+len(given)), n.tok); err != nil {
+		return nil, err
+	}
+	// The questions are the same ones whether the extension is known or not, so that
+	// what is too large is so on every device.
+	questions := func(one func(pick []*Node) ([]Arg, *Call)) *Node {
+		out := &Node{Op: OpOr, tok: n.tok, m: &matcher{asks: true}}
+		for _, pick := range picks {
+			args, call := one(pick)
+			call.Extension, call.Function, call.Drop = u.Extension, u.Of, drops(given)
+			x := &Node{Op: OpCall, Text: n.Text, Args: args, tok: n.tok, m: &matcher{call: call}}
+			if u.d != nil && !call.Gone {
+				x.m.fact = &Fact{Name: n.Text, Kind: u.d.Result, Params: u.params}
+			}
+			out.Kids = append(out.Kids, x)
+		}
+		if len(out.Kids) == 1 {
+			return out.Kids[0]
+		}
+		return out
+	}
+	silent := func(gone bool) *Node {
+		return questions(func(pick []*Node) ([]Arg, *Call) {
+			args := slices.Clone(given)
+			for i, k := range pick {
+				args[i].Value = k
+			}
+			return args, &Call{Gone: gone}
+		})
 	}
 	if u.d == nil { // what it takes is not known, and nothing will answer
-		return node(given, &Call{Gone: c.have != nil, Drop: drops(given)}), nil
+		return silent(c.have != nil), nil
 	}
 	gone := func(err error) (*Node, error) {
 		c.onSave(err)
-		return node(given, &Call{Gone: true, Drop: drops(given)}), nil
+		return silent(true), nil
 	}
 	if u.d.Trigger {
 		return gone(errAt(n.tok, "%s starts a rule: write on %s", n.Text, n.Text))
@@ -215,55 +259,50 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 	if err != nil {
 		return gone(err)
 	}
-	type one struct {
-		call *Call
-		args []Arg
-	}
-	first := one{call: &Call{Given: make([]*Value, len(u.d.Params)), Drop: drops(given)}}
+	start := make([]*Value, len(u.d.Params))
 	for i, q := range u.d.Params {
-		if first.call.Given[i] = q.Default; !q.Left && !slices.ContainsFunc(to, func(p *Param) bool { return p.Name == q.Name }) {
+		if start[i] = q.Default; !q.Left && !slices.ContainsFunc(to, func(p *Param) bool { return p.Name == q.Name }) {
 			return gone(errAt(n.tok, "%s lacks its %s", n.Text, q.Name))
 		}
 	}
-	all := []one{first}
+	at := make([]int, len(given)) // which parameter each argument is for; -1: on_fail
+	type place struct {           // one node can stand in several arguments
+		arg int
+		n   *Node
+	}
+	values := map[place]forScript{}
 	for k, a := range given {
-		i := slices.IndexFunc(u.d.Params, func(q DeclaredParam) bool { return q.Name == to[k].Name })
-		if i < 0 { // on_fail
-			for j := range all {
-				all[j].args = append(all[j].args, a)
-			}
+		at[k] = slices.IndexFunc(u.d.Params, func(q DeclaredParam) bool { return q.Name == to[k].Name })
+		if at[k] < 0 {
 			continue
 		}
-		of, err := c.toScript(a.Value, u.d.Params[i])
+		of, err := c.toScript(a.Value, u.d.Params[at[k]])
 		if err != nil {
 			return gone(err)
 		}
-		if len(all)*len(of) > maxGroup {
-			return gone(errAt(a.Value.tok, "the parentheses stand for more than %d names: write several lines", maxGroup))
+		for i, x := range itemsOf(a.Value) {
+			values[place{k, x}] = of[i]
 		}
-		var next []one
-		for _, x := range all {
-			for _, v := range of {
-				y := one{&Call{Given: slices.Clone(x.call.Given), Drop: x.call.Drop}, append(slices.Clone(x.args), Arg{Name: to[k].Name, Value: v.n, first: a.Name == ""})}
-				y.call.Given[i] = v.v
-				next = append(next, y)
+	}
+	return questions(func(pick []*Node) ([]Arg, *Call) {
+		args, call := slices.Clone(given), &Call{Given: slices.Clone(start)}
+		for k, x := range pick {
+			if i := at[k]; i >= 0 {
+				v := values[place{k, x}]
+				args[k] = Arg{Name: to[k].Name, Value: v.n, first: given[k].Name == ""}
+				call.Given[i] = v.v
 			}
 		}
-		all = next
+		return args, call
+	}), nil
+}
+
+// itemsOf are the values of an argument: those of a group, or the one.
+func itemsOf(n *Node) []*Node {
+	if of, several := items(n); several {
+		return of
 	}
-	more := (len(all) - 1) * (1 + len(given))
-	if c.nodes+more > maxNodes {
-		return gone(tooLarge(n.tok))
-	}
-	c.nodes += more
-	out := &Node{Op: OpOr, tok: n.tok, m: &matcher{asks: true}}
-	for _, x := range all {
-		out.Kids = append(out.Kids, node(x.args, x.call))
-	}
-	if len(out.Kids) == 1 {
-		return out.Kids[0], nil
-	}
-	return out, nil
+	return []*Node{n}
 }
 
 // drops: on_fail: drop is among the arguments.
@@ -284,12 +323,8 @@ func (c *checker) toScript(n *Node, q DeclaredParam) ([]forScript, error) {
 	if err := c.typed(n, param{name: q.Name, typ: q.Type}); err != nil {
 		return nil, err
 	}
-	of, several := items(n)
-	if !several {
-		of = []*Node{n}
-	}
 	var out []forScript
-	for _, n := range of {
+	for _, n := range itemsOf(n) {
 		if isNone(n, q.Kind) {
 			out = append(out, forScript{n, nil})
 			continue

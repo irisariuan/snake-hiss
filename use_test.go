@@ -54,6 +54,7 @@ func TestUse(t *testing.T) {
 		{`a.example and late(22:30, wait: 1h, fast: 50KB, big: false) -> drop`, "late 22:30 3600 50000 false"},
 		{"fn busy(n: number[]) = over_limit($n)\na.example and busy(1|2) -> drop", "over_limit 1, over_limit 2"},
 		{"fn level(n: number[]) = risk($n)\na.example and level(1|2) > 3 -> drop", "risk 1 -, risk 2 -"},
+		{"const n = 5|6\na.example and pairs($n, $n) -> drop", "pairs 5 5, pairs 5 6, pairs 6 5, pairs 6 6"},
 		{"a.example and risk(1, =B.example) > 3 -> drop", "risk 1 =b.example"},
 		{"fn busy(n: number[]) = risk($n) > 3\na.example and busy(1|2) -> drop", "risk 1 -, risk 2 -"},
 		{"if over_limit(5) {\n  a.example -> drop\n}", "over_limit 5"},
@@ -201,6 +202,11 @@ func TestUseMistakes(t *testing.T) {
 		{usesAll + "var n = 1\na.example -> set($n, risk(5))", "goes in a condition"},
 		{usesAll + "a.example -> redirect(kind_of(\"a\"))", ""},
 		{usesAll + "a.example and port == risk(5) -> drop", ""},
+		{usesAll + "a.example and pairs(" + strings.Repeat("1|", 60) + "1, " + strings.Repeat("2|", 60) + "2) -> drop", "more than 100"},
+		{usesAll + "a.example and kind_of(/(/) == \"x\" -> drop", "missing"},
+		{usesAll + "var n = 1\na.example and kind_of([\"$n\"]) == \"x\" -> drop", "known when saving"},
+		{usesAll + "const x = kind_of(" + strings.Repeat("\"a\"|", 99) + "\"a\") == \"b\"" + strings.Repeat("\na.example and ($x"+strings.Repeat(" or $x", 90)+") -> drop", 150), "ask too much"},
+		{"@rules 2.1\nfn f(n: number[]) = protocol\na.example and f(1|2) == htp -> drop", "can be compared"},
 		{usesAll + "a.example and over_limit(" + strings.Repeat("1|", 100) + "1) -> drop", "more than 100"},
 	} {
 		for _, have := range []Extensions{nil, kids(t)} {
@@ -237,7 +243,7 @@ func TestUseGone(t *testing.T) {
 		{usesAll + "a.example and late(22:30, forever) -> drop", "not forever"},
 		{usesAll + "a.example and late(22:30, big: port) -> drop", "big: a boolean goes here"},
 		{usesAll + "a.example and risk(9007199254741) > 3 -> drop", "too high"},
-		{usesAll + "a.example and pairs(" + strings.Repeat("1|", 60) + "1, " + strings.Repeat("2|", 60) + "2) -> drop", "more than 100"},
+		{usesAll + "a.example and kind_of(\"a\"|\"b\") == 5 -> drop", "this is a number"},
 		{usesAll + "a.example and lesson_done(\"a\") -> drop", "write on lesson_done"},
 		{"@rules 2.1\nuse port from extension \"Kids time\"\na.example and port() == 5 -> drop", "as my_port"},
 	} {
@@ -438,6 +444,30 @@ func TestUseDeep(t *testing.T) {
 		_, errs := CompileWith(usesAll+src, Connections, kids(t))
 		if len(errs) == 0 || time.Since(at) > 5*time.Second {
 			t.Errorf("%d letters take %v: %v", len(src), time.Since(at), errs)
+		}
+	}
+}
+
+// The same lines are lost with an extension as without it, and a long list is gone
+// through once for each comparison.
+func TestUseSame(t *testing.T) {
+	list := "const l = [" + strings.Repeat("1, ", 20000) + "1]\nconst q = risk(" + strings.Repeat("1|", 99) + "1)"
+	for _, text := range []string{
+		usesAll + list + strings.Repeat("\na.example and $q in $l -> drop", 300),
+		usesAll + strings.Repeat("\na.example and kind_of("+strings.Repeat("\"a\"|", 99)+"\"a\", \"x\") == \"b\" -> drop", 900) + "\nb.example -> drop",
+		usesAll + strings.Repeat("\na.example and kind_of("+strings.Repeat("\"a\"|", 99)+"\"a\") matches \"*"+strings.Repeat("a", 300)+"*\" -> drop", 27) + "\nb.example and extension(\"q\") matches /" + strings.Repeat("a", 60000) + "/ -> drop",
+		usesAll + "a.example and over_limit(5) and not over_limit(minutes: 5) -> drop",
+		usesAll + "a.example and over_limit(5) -> drop\na.example and over_limit(minutes: 5) -> route",
+		usesAll + "if over_limit(5) {\nif not over_limit(minutes: 5) {\na.example -> drop\n}\n}",
+	} {
+		start := time.Now()
+		known, errs := CompileWith(text, Connections, kids(t))
+		if d := time.Since(start); d > 3*time.Second {
+			t.Errorf("%.60s takes %v", text[len(usesAll):], d)
+		}
+		without, errs2 := Compile(text, Connections)
+		if texts(errs) != texts(errs2) || len(known.Rules) != len(without.Rules) {
+			t.Errorf("%.60s: %d rules and %d without the extension: %.300s ... %.300s", text[len(usesAll):], len(known.Rules), len(without.Rules), texts(errs), texts(errs2))
 		}
 	}
 }

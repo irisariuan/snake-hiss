@@ -247,7 +247,7 @@ func (c *checker) share(n *Node, fn *stmt, in *scope, depth int) (*Node, error) 
 		if err != nil {
 			return nil, err
 		}
-		out.m.asks = out.m.asks && (k.Op == OpCall || k.Op == OpFact || k.m.asks)
+		out.m.asks = out.m.asks && (k.Op == OpCall || k.m.asks)
 		out.Kids = append(out.Kids, k)
 	}
 	return out, nil

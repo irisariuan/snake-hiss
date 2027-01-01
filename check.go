@@ -562,8 +562,11 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 				}
 				in := &so{up: so_}
 				if in.add(k) && len(list) > 0 {
-					c.fail(errAt(n.tok, "what stands in these { } can never count"))
-					continue
+					all := both(cond, k)
+					c.wrong(all, errAt(n.tok, "what stands in these { } can never count"))
+					if !asksCall(all) {
+						continue
+					}
 				}
 				c.rules(list, both(cond, k), in)
 			}
@@ -644,7 +647,11 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 		}
 	}
 	if (&so{up: around}).add(n) {
-		return nil, errAt(q.tok, "this can never be: no site fits all of it")
+		if err := errAt(q.tok, "this can never be: no site fits all of it"); asksCall(r.Target) {
+			c.onSave(err)
+		} else {
+			return nil, err
+		}
 	}
 	if c.more != nil {
 		if err := c.more(c.set, r); err != nil {
@@ -666,7 +673,7 @@ func (c *checker) same(r *Rule) {
 		if o := c.seen[k]; o == nil {
 			c.seen[k] = r
 		} else if !slices.ContainsFunc(o.Do, func(x *Do) bool { return c.text([]*Do{x}) == c.text([]*Do{d}) }) {
-			c.fail(&Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
+			c.wrong(r.Target, &Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
 		}
 	}
 	if r.Out || r.rank == 1<<30 {
@@ -689,7 +696,7 @@ func (c *checker) same(r *Rule) {
 		}
 	}
 	if o != nil {
-		c.fail(&Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
+		c.wrong(r.Target, &Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
 	}
 }
 
@@ -1609,55 +1616,27 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !l.m.asks && l.Op != OpCall {
-		return c.compared(n, l, nil, in, depth)
-	}
-	// What is wrong with the value is so whatever the extension answers.
-	right, err := c.expandValue(n.Kids[1], in, depth)
-	if err != nil {
-		return nil, err
-	}
-	k := listed{right, left.Text}
-	if _, had := c.lists[k]; !had {
-		if c.lists[k], err = c.value(right, nil); err != nil {
+	if l.m.asks || l.Op == OpCall {
+		// What is wrong with the value is so whatever the extension answers.
+		right, err := c.expandValue(n.Kids[1], in, depth)
+		if err != nil {
 			return nil, err
 		}
-	}
-	return c.compareAsked(n, l, right, in, depth)
-}
-
-// compareAsked is compare for what an extension answers: of several questions each is
-// compared by itself. What does not go with its answer leaves the rule without one.
-func (c *checker) compareAsked(n, l, right *Node, in *scope, depth int) (*Node, error) {
-	switch {
-	case l.Op == OpOr:
-		out := &Node{Op: OpOr, tok: n.tok, m: &matcher{}}
-		for _, k := range l.Kids {
-			k, err := c.compareAsked(n, k, right, in, depth)
-			if err != nil {
+		k := listed{right, ""}
+		v, had := c.lists[k]
+		if !had {
+			if v, err = c.value(right, nil); err != nil {
 				return nil, err
 			}
-			out.Kids = append(out.Kids, k)
+			c.lists[k] = v
 		}
-		return out, nil
-	case l.Op != OpCall:
-		return c.compared(n, l, right, in, depth)
-	case l.m.fact != nil:
-		out, err := c.compared(n, l, right, in, depth)
-		if err == nil {
-			return out, nil
+		if n.Text == "matches" && v.Kind == Text && v.List == nil && v.re == nil {
+			if v.re, err = c.glob(v.Text, right.tok); err != nil {
+				return nil, err
+			}
 		}
-		c.onSave(err)
-		l = l.gone()
+		return c.compareAsked(n, l, right, v, map[string]*Node{})
 	}
-	return &Node{Op: OpCompare, Text: n.Text, Kids: []*Node{l, right}, tok: n.tok, m: &matcher{}}, nil
-}
-
-// compared is compare with what stands on the left, worked out, and on the right; nil:
-// not yet.
-func (c *checker) compared(n, l, right *Node, in *scope, depth int) (*Node, error) {
-	left := n.Kids[0]
-	var err error
 	var words []string
 	if l.m.fact == nil && l.Op != OpRef {
 		return nil, errAt(left.tok, "only a fact or a variable can be compared, as in method == POST")
@@ -1665,10 +1644,9 @@ func (c *checker) compared(n, l, right *Node, in *scope, depth int) (*Node, erro
 	if l.m.fact != nil {
 		words = l.m.fact.Words
 	}
-	if right == nil {
-		if right, err = c.expandValue(n.Kids[1], in, depth); err != nil {
-			return nil, err
-		}
+	right, err := c.expandValue(n.Kids[1], in, depth)
+	if err != nil {
+		return nil, err
 	}
 	v, ok := c.lists[listed{right, left.Text}]
 	if !ok {
@@ -1679,6 +1657,47 @@ func (c *checker) compared(n, l, right *Node, in *scope, depth int) (*Node, erro
 			c.lists[listed{right, left.Text}] = v
 		}
 	}
+	return c.comparedTo(n, l, right, v)
+}
+
+// compareAsked is compare for what an extension answers: of several questions each is
+// compared by itself. What does not go with its answer leaves the rule without one.
+// done: what came out for a function already, nil for what does not go with it.
+func (c *checker) compareAsked(n, l, right *Node, v Value, done map[string]*Node) (*Node, error) {
+	if l.Op == OpOr {
+		out := &Node{Op: OpOr, tok: n.tok, m: &matcher{}}
+		for _, k := range l.Kids {
+			k, err := c.compareAsked(n, k, right, v, done)
+			if err != nil {
+				return nil, err
+			}
+			out.Kids = append(out.Kids, k)
+		}
+		return out, nil
+	}
+	out := &Node{Op: OpCompare, Text: n.Text, Kids: []*Node{l, right}, tok: n.tok, m: &matcher{}}
+	if l.m.fact == nil {
+		return out, nil
+	}
+	one, had := done[l.Text]
+	if !had {
+		var err error
+		if one, err = c.comparedTo(n, l, right, v); err != nil {
+			c.onSave(err)
+		}
+		done[l.Text] = one
+	}
+	if one == nil {
+		out.Kids[0] = l.gone()
+	} else {
+		out.m.value = one.m.value
+	}
+	return out, nil
+}
+
+// comparedTo is the comparison of l with what stands on the right, v, if they go together.
+func (c *checker) comparedTo(n, l, right *Node, v Value) (*Node, error) {
+	left := n.Kids[0]
 	want := l.m.value.Kind
 	if l.m.fact != nil {
 		want = l.m.fact.Kind
@@ -1715,11 +1734,17 @@ func (c *checker) compared(n, l, right *Node, in *scope, depth int) (*Node, erro
 		}
 	}
 	if n.Text == "matches" && v.re == nil {
-		if v.re, err = c.regex("", "(?s)^"+strings.ReplaceAll(regexp.QuoteMeta(v.Text), `\*`, ".*")+"$", right.tok); err != nil {
+		var err error
+		if v.re, err = c.glob(v.Text, right.tok); err != nil {
 			return nil, err
 		}
 	}
 	return &Node{Op: OpCompare, Text: n.Text, Kids: []*Node{l, right}, tok: n.tok, m: &matcher{value: v}}, nil
+}
+
+// glob compiles a text in which * is anything.
+func (c *checker) glob(text string, t token) (*regexp.Regexp, error) {
+	return c.regex("", "(?s)^"+strings.ReplaceAll(regexp.QuoteMeta(text), `\*`, ".*")+"$", t)
 }
 
 // regex compiles one, as long as all of them together stay small.
