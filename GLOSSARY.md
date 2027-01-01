@@ -49,7 +49,10 @@ fact, an action or a type is missing here.
 | **Block** | The rules between `{` and `}` behind an `if` or an `else`. | `if network("Home") {`<br>`nas.example`<br>`}` |
 | **Comment** | Text for people, from `#` to the end of the line. | `a.example # my own site` |
 | **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2.1` |
-| **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. In another place the rules are refused. | `@place mitm` |
+| **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. | `@place mitm` |
+| **Place block** | Rules with a place of their own: those between `{` and `}` go there, and all others are policy rules. | `@place mitm {`<br>`a.example`<br>`}` |
+| **Global name** | A name that counts in the whole text. Every name is one, also without the word. | `global const nas = nas.example`<br>`$nas` |
+| **Local name** | A name that counts only in its place block. | `@place mitm {`<br>`local const ads = "/ads/"`<br>`a.example and request_url contains $ads -> drop`<br>`}` |
 
 In a comparison stands one of these:
 
@@ -149,7 +152,7 @@ trigger, so here the port counts for `b.example` only:
 | **Function** | A name with parameters. It works out a site, a condition or what to do, and does nothing by itself. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
 | **Parameter** | What a function is to be given: a name and its type. What it then gets is the argument. | `fn quiet(time: duration = 10m) = -> drop(for: $time)`<br>`a.example -> quiet(1h)` |
 | **Use of a name** | `$` and the name: what it stands for goes there. | `const shop = a.example`<br>`$shop -> drop` |
-| **Use line** | It brings functions and triggers of an extension into the text. It stands above the first rule. | `@rules 2.1`<br>`use over_limit from extension "Kids time"`<br>`a.example and over_limit(60) -> drop` |
+| **Use line** | It brings functions and triggers of an extension into the text. It stands above the first rule of the text, or of its place block. | `@rules 2.1`<br>`use over_limit from extension "Kids time"`<br>`a.example and over_limit(60) -> drop` |
 | **Function of an extension** | A name that a use line brings in. The extension works the answer out: yes or no, a number or a text. | `@rules 2.1`<br>`use risk from extension "Guard"`<br>`a.example and risk(5) > 7 -> drop` |
 | **Trigger of an extension** | The same for what starts a rule. The rule can only `set`. | `@rules 2.1`<br>`use lesson_done from extension "Kids time"`<br>`var bonus = false`<br>`on lesson_done("maths") -> set($bonus, true)` |
 

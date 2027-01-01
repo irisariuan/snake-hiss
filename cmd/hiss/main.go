@@ -31,8 +31,8 @@ hiss convert [-mitm] [-session 10m] FILE
 hiss lsp                      language server on standard input and output
 
 FILE is - for standard input. NAME.mitm.hiss has rules of the MITM tab, any
-other file those of a policy, if no line @place mitm is above them; -mitm says
-so for all.
+other file those of a policy; -mitm says so for all. That is for version 2:
+from @rules 2.1 on the text says itself where its rules go, with @place.
 
 try takes what is known as KEY=VALUE: port=443 time=22:30 path=/news on=lookup
 address=192.0.2.1 $guests=true network(Home)=true. What is left out counts as
@@ -95,7 +95,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			_, errs := hiss.Compile(src, place(name, src))
+			errs := hiss.Check(src, place(name, src))
 			at := where(src)
 			for _, e := range errs {
 				fmt.Fprintf(out, "%s:%s: %v\n", name, at(e), e)
@@ -236,7 +236,7 @@ func try(src string, place *hiss.Place, site string, known []string, out io.Writ
 		return x, err == nil
 	}
 	c.Var = func(name string) (hiss.Value, bool) {
-		v, ok := vars[name]
+		v, ok := vars[hiss.Shown(name)]
 		if !ok {
 			return hiss.Value{}, false
 		}

@@ -41,6 +41,11 @@ type Error struct {
 func (e *Error) Error() string { return e.Text }
 
 func errAt(t token, f string, a ...any) error {
+	for i, x := range a {
+		if s, ok := x.(string); ok {
+			a[i] = shown(s)
+		}
+	}
 	return &Error{t.pos, max(t.end, t.pos), fmt.Sprintf(f, a...)}
 }
 

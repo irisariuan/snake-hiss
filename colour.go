@@ -139,11 +139,31 @@ type words struct {
 	equal bool    // behind the = of a definition
 	use   bool    // it is a line that brings names of an extension in
 	calls []token // the name in front of each ( that is open
+	// In a place block: where the lines outside of it go, and how many { are open.
+	main   *Place
+	braces int
+	// block is its number, 0: outside of all. blocks is how many there were.
+	block, blocks int
+}
+
+// next begins a new line.
+func (w *words) next() {
+	*w = words{place: w.place, main: w.main, braces: w.braces, block: w.block, blocks: w.blocks}
 }
 
 func (w *words) pass(t token) {
 	if t.kind == tNewline || t.kind == tHead {
-		*w = words{place: w.place}
+		if t.kind == tHead && versionRe.FindString(t.text) != "2" {
+			w.place = Connections // the text says itself what goes where
+		}
+		if to := goesIn(w.prev); w.first.text == placeWord && to != nil {
+			w.place = to
+		}
+		w.next()
+		return
+	}
+	if !w.begun && t.kind == tWord && (t.text == "global" || t.text == "local") {
+		w.prev = t // what it stands in front of is what the line is
 		return
 	}
 	if !w.begun {
@@ -172,8 +192,23 @@ func (w *words) pass(t token) {
 			w.do = true
 		case "=":
 			w.equal = w.equal || w.depth == 0
-		case "{", "}":
-			*w = words{place: w.place}
+		case "{":
+			if to := goesIn(w.prev); w.first.text == placeWord && to != nil && w.braces == 0 {
+				w.main, w.place = w.place, to
+				w.braces, w.blocks = 1, w.blocks+1
+				w.block = w.blocks
+			} else if w.braces > 0 {
+				w.braces++
+			}
+			w.next()
+			return
+		case "}":
+			if w.braces > 0 {
+				if w.braces--; w.braces == 0 {
+					w.place, w.block = w.main, 0
+				}
+			}
+			w.next()
 			return
 		}
 	}
@@ -217,7 +252,7 @@ func (w *words) kind(toks []token, i int, text string) string {
 	name := nameRe.MatchString(text)
 	_, addr := isAddress(text)
 	switch {
-	case text == placeWord && !w.begun:
+	case text == placeWord && !w.begun, !w.begun && (text == "global" || text == "local") && next.kind == tWord:
 		return SpanKeyword
 	case text == useWord && !w.begun && next.kind == tWord && !reserved[next.text]:
 		return SpanKeyword

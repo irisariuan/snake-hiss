@@ -136,6 +136,12 @@ func (c *checker) wrong(n *Node, err error) {
 	}
 }
 
+// triggers: the language has a trigger with this name.
+func (c *checker) triggers(name string) bool {
+	is := func(t Trigger) bool { return t.Name == name }
+	return slices.ContainsFunc(c.place.Triggers, is) || c.whole && slices.ContainsFunc(c.other().place.Triggers, is)
+}
+
 func asksCall(n *Node) bool {
 	return n.first(func(n *Node) bool { return n.Op == OpCall }) != nil
 }
@@ -148,7 +154,7 @@ func (c *checker) bring(st *stmt) {
 			continue
 		}
 		// Hiss can get a word later that the text has here: then it stays what the line says.
-		if c.fact(u.Name) != nil || c.action(u.Name) != nil || u.Name == "site" || slices.Contains(parts, u.Name) || slices.ContainsFunc(c.place.Triggers, func(t Trigger) bool { return t.Name == u.Name }) {
+		if c.taken(u.Name) || u.Name == "site" || slices.Contains(parts, u.Name) || c.triggers(u.Name) {
 			c.onSave(errAt(u.tok, "%s means something already: give this one another name, as in use %s as my_%s from extension %s", u.Name, u.Of, u.Of, quote(u.Extension, false)))
 		}
 		c.uses[u.Name] = u
@@ -474,13 +480,16 @@ func (n *Node) gone() *Node {
 	return &out
 }
 
-// above tells of use lines below a rule: who reads the rules from the top has to
-// know by then what the names are.
+// above tells of use lines below a rule of the text, or of their place block: who reads
+// the rules from the top has to know by then what the names are.
 func (c *checker) above(list []*stmt) {
 	ruled := false
 	for _, st := range list {
 		switch {
 		case st.what == "rule" || st.what == "if":
+			ruled = true
+		case st.what == "place":
+			c.above(st.body)
 			ruled = true
 		case st.what == useWord && ruled:
 			c.fail(errAt(token{pos: st.pos, end: st.end}, "use stands above the first rule"))
@@ -491,7 +500,7 @@ func (c *checker) above(list []*stmt) {
 // usesIn are the names of extensions that a text has, also of one with mistakes.
 func usesIn(toks []token) (out []*used) {
 	for i := range toks {
-		if p := (&parser{toks: toks, i: i}); p.uses() && (i == 0 || toks[i-1].kind == tNewline) {
+		if p := (&parser{toks: toks, i: i}); p.uses() && (i == 0 || toks[i-1].kind == tNewline || toks[i-1].text == "{") {
 			if st, err := p.use(); err == nil {
 				out = append(out, st.uses...)
 			}

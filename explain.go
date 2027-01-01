@@ -132,9 +132,9 @@ func (n *Node) String() string {
 	case OpList:
 		return "[" + kids(", ") + "]"
 	case OpRef:
-		return "$" + n.Text
+		return "$" + shown(n.Text)
 	case OpText:
-		return quote(n.Text, n.Fills)
+		return shown(quote(n.Text, n.Fills))
 	case OpRegex:
 		if n.Fold {
 			return "/" + n.Text + "/i"

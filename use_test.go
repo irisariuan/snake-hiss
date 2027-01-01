@@ -215,7 +215,7 @@ func TestUseMistakes(t *testing.T) {
 			}
 		}
 	}
-	if _, errs := CompileWith(usesAll+"on lesson_done -> set($bonus, true)", Interception, kids(t)); !strings.Contains(texts(errs), "rules of a policy") {
+	if _, errs := CompileWith(strings.Replace(usesAll, "\n", "\n@place mitm\n", 1)+"on lesson_done -> set($bonus, true)", Interception, kids(t)); !strings.Contains(texts(errs), "rules of a policy") {
 		t.Error("a trigger in the MITM tab:", errs)
 	}
 	for _, s := range []string{"fn use(x: site) = $x\nuse(a.example) -> drop", "const use = a.example\n$use -> drop", "fn use() = a.example\nuse and port == 443 -> drop", "fn use(x: site) = $x\n(\nuse(a.example)\nor b.example) -> drop", "fn use() = a.example\n(\nuse or b.example) -> drop"} {
@@ -469,5 +469,41 @@ func TestUseSame(t *testing.T) {
 		if texts(errs) != texts(errs2) || len(known.Rules) != len(without.Rules) {
 			t.Errorf("%.60s: %d rules and %d without the extension: %.300s ... %.300s", text[len(usesAll):], len(known.Rules), len(without.Rules), texts(errs), texts(errs2))
 		}
+	}
+}
+
+// In a text with the rules of both places a use line stands above the first rule of
+// the text, or of its block, and its names count in all of it.
+func TestUseBlocks(t *testing.T) {
+	p, m, errs := CompileBothWith("@rules 2.1\nuse lucky from extension \"Kids time\"\na.example and lucky() and risk(5) > 3 -> drop\n@place mitm {\nuse risk, nope from extension \"Kids time\"\nb.example and lucky() and risk(5) > 3 -> drop\n}", kids(t))
+	if len(errs) > 0 || len(p.Rules) != 1 || len(m.Rules) != 1 || len(p.Uses) != 3 || len(m.Uses) != 3 {
+		t.Error(errs, p.Uses, m.Uses)
+	}
+	if len(p.OnSave) != 1 || len(m.OnSave) != 0 {
+		t.Error("what is wrong is not told once:", p.OnSave, m.OnSave)
+	}
+	for _, s := range []*Set{p, m} {
+		c := &Case{Names: []string{"a.example"}}
+		if s == m {
+			c.Names[0] = "b.example"
+		}
+		if q := s.Waits(s.Rules[0], c); len(q) != 2 {
+			t.Error(q)
+		}
+	}
+	for src, want := range map[string]string{
+		"@place mitm {\na.example/x -> drop\nuse lucky from extension \"Kids time\"\n}":                                        "above the first rule",
+		"@place mitm {\na.example/x -> drop\n}\nuse lucky from extension \"Kids time\"":                                        "above the first rule",
+		"use lucky from extension \"Kids time\"\n@place mitm {\nlocal const lucky = a.example\n$lucky/x -> drop\n}":            "already something called lucky",
+		"@place mitm {\nuse lucky from extension \"Kids time\"\n}\n@place policy {\nuse lucky from extension \"Kids time\"\n}": "already something called lucky",
+		"@place mitm {\nuse bell from extension \"Kids time\"\non bell -> log\n}":                                              "rules of a policy",
+	} {
+		if errs := Check("@rules 2.1\n"+src, Connections); len(errs) != 1 || !strings.Contains(errs[0].Error(), want) {
+			t.Errorf("%s: %v", src, errs)
+		}
+	}
+	names := asksExtensions("@rules 2.1\n@place mitm {\nuse lucky from extension \"Kids time\"\na.example/x and lucky() -> drop\n}")
+	if !slices.Contains(names, "Kids time") {
+		t.Error(names)
 	}
 }

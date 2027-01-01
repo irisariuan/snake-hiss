@@ -20,7 +20,13 @@ func TestLanguageDoc(t *testing.T) {
 	}
 	doc, n := string(b), 0
 	for _, m := range regexp.MustCompile("(?s)<!-- check: (\\w+) -->\n\n```\n(.*?)```").FindAllStringSubmatch(doc, -1) {
-		must(t, m[2], placeOf[m[1]])
+		if m[1] == "both" {
+			if _, _, errs := CompileBoth(m[2]); len(errs) > 0 {
+				t.Errorf("%s%v", m[2], errs)
+			}
+		} else {
+			must(t, m[2], placeOf[m[1]])
+		}
 		n++
 	}
 	for _, m := range regexp.MustCompile(`(?s)<!-- pairs: (\w+) -->\n\n(.*?)\n\n`).FindAllStringSubmatch(doc, -1) {
@@ -79,6 +85,9 @@ func TestGlossary(t *testing.T) {
 			}
 			for _, place := range strings.Fields(m[2]) {
 				p := placeOf[place]
+				if strings.Contains(rule, "{") && strings.HasPrefix(rule, "@place") {
+					rule = "@rules 2.1\n" + rule
+				}
 				if said := Placed(rule); said != nil {
 					p = said
 				}

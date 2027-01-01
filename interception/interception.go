@@ -43,13 +43,28 @@ type Rules struct {
 // rules for connections: * has the sites that they take. Lines with a mistake are
 // left out and told of; if one says what is to be left out, no site is opened.
 func Compile(text string, policy *hiss.Set) (*Rules, []error) {
-	s, errs := hiss.Compile(text, hiss.Interception)
+	return CompileAll([]string{text}, policy)
+}
+
+// CompileAll is Compile for a policy that uses rule lists: the texts are its own one and
+// those of the lists, and decide together (hiss.Join).
+func CompileAll(texts []string, policy *hiss.Set) (*Rules, []error) {
+	var sets []*hiss.Set
+	var errs []error
+	for _, text := range texts {
+		s, bad := hiss.Compile(text, hiss.Interception)
+		sets, errs = append(sets, s), append(errs, bad...)
+	}
+	s, err := hiss.Join(sets...)
+	if err != nil {
+		errs = append(errs, err)
+	}
 	if policy != nil {
 		s.Also = []*hiss.Set{policy.Naming()}
 	}
 	d := &Rules{set: s, asks: map[*hiss.Rule]bool{}, shut: s.Lost}
 	for _, r := range s.Rules {
-		x, err := make1(s, r, text)
+		x, err := make1(s, r, texts[r.Part])
 		if err != nil { // the check has told of it
 			d.shut = d.shut || r.Out
 			continue
