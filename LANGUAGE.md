@@ -238,6 +238,7 @@ example.com                  # the name and everything below it
 example.(com|org)
 =(www|api).(a|b).example     # also exactly these, and several groups
 ~(ads|track)
+(10.0.0.0/8|AS13335|a.example)    # addresses too, if nothing stands around the group
 ```
 
 How to tell what a word is:

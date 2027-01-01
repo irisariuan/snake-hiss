@@ -679,3 +679,32 @@ func TestRenameExtensions(t *testing.T) {
 		}
 	}
 }
+
+// An address in a group is one, as it is by itself.
+func TestAddressInGroup(t *testing.T) {
+	for _, x := range [][2]string{
+		{"(10.0.0.1|10.0.0.2) -> drop", "(10.0.0.1 or 10.0.0.2) -> drop"},
+		{"10.0.0.(1|2) -> drop", "(10.0.0.1 or 10.0.0.2) -> drop"},
+		{"(10.0.0.2/31|a.example) -> drop", "(10.0.0.2/31 or a.example) -> drop"},
+		{"(as1|2001:db8::1|a.example) -> drop", "(AS1 or 2001:db8::1 or a.example) -> drop"},
+		{"** -> drop\n!(10.0.0.1|a.example)", "** -> drop\n!(10.0.0.1 or a.example)"},
+	} {
+		a, b := must(t, x[0], Connections), must(t, x[1], Connections)
+		did := map[string]bool{}
+		for _, site := range []string{"a.example", "b.example", "10.0.0.1"} {
+			for _, addr := range []string{"10.0.0.1", "10.0.0.2", "10.0.0.3", "2001:db8::1"} {
+				for _, in := range []bool{true, false} {
+					c := &Case{Names: []string{site}, Addr: netip.MustParseAddr(addr), Network: func(string, netip.Addr) (bool, bool) { return in, true }}
+					got, want := says(a.Decide(c)), says(b.Decide(c))
+					if got != want {
+						t.Errorf("%s: %s at %s: %s and not %s", x[0], site, addr, got, want)
+					}
+					did[got] = true
+				}
+			}
+		}
+		if len(did) < 2 {
+			t.Errorf("%s: always %v", x[0], did)
+		}
+	}
+}
