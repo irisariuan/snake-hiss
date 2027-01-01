@@ -3,6 +3,7 @@ package content
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -15,10 +16,10 @@ var ErrBlocked = errors.New("blocked by a content rule")
 // maxWindow bounds how long a stage waits for a match to end.
 const maxWindow = 64 << 10
 
-// stage applies one rule to a stream. Write feeds it; what it lets
-// through goes to out.
+// stage applies one rule to a stream, or several that look at the same text
+// (Rule.Together). Write feeds it; what it lets through goes to out.
 type stage struct {
-	rule  *Rule
+	rules []*Rule
 	out   func([]byte) error
 	hit   func(*Rule) // called once per match
 	buf   []byte
@@ -42,44 +43,46 @@ func (s *stage) write(p []byte, eof bool) error {
 	s.buf = append(s.buf, p...)
 	s.seen += len(p)
 	over := s.seen >= ScanLimit
-	if s.rule.plain != nil {
-		s.low = lowerASCII(s.low[:0], s.buf)
+	regex := false
+	s.low = s.low[:0]
+	for _, r := range s.rules {
+		if regex = regex || r.Regex; r.plain != nil && len(s.low) == 0 {
+			s.low = lowerASCII(s.low, s.buf)
+		}
 	}
-	limit := len(s.buf) - s.held()
-	if eof || over {
-		limit = len(s.buf)
+	limit := len(s.buf)
+	if !eof && !over {
+		for _, r := range s.rules {
+			limit = min(limit, len(s.buf)-r.held(s.buf, s.low))
+		}
 	}
 	if limit <= 0 {
 		return nil
 	}
 	pos := 0
 	var outb []byte
-	final := eof || over || !s.rule.Regex // a match of a plain text cannot become longer
+	final := eof || over || !regex // a match of a plain text cannot become longer
+	f := finder{rules: s.rules, b: s.buf, low: s.low}
 	for pos < limit {
-		loc := s.find(pos)
-		if loc == nil || pos+loc[0] >= limit {
+		r, loc := f.next(pos)
+		if r == nil || loc[0] >= limit {
 			break
 		}
-		if !final && pos+loc[1] > limit && len(s.buf)-(pos+loc[0]) < maxWindow {
+		if !final && loc[1] > limit && len(s.buf)-loc[0] < maxWindow {
 			// The match reaches into the held end: more data may make
 			// it longer ("id-12" before "345" arrives). Wait for it.
-			limit = pos + loc[0]
+			limit = loc[0]
 			break
 		}
-		for i := range loc {
-			if loc[i] >= 0 {
-				loc[i] += pos
-			}
-		}
-		s.hit(s.rule)
-		switch s.rule.Action {
+		s.hit(r)
+		switch r.Action {
 		case Block:
 			s.block = true
 			s.buf = nil
 			return ErrBlocked
 		case Replace:
 			outb = append(outb, s.buf[pos:loc[0]]...)
-			outb = s.rule.expand(outb, s.buf, loc)
+			outb = r.expand(outb, s.buf, loc)
 		default:
 			outb = append(outb, s.buf[pos:loc[1]]...)
 		}
@@ -101,6 +104,100 @@ func (s *stage) write(p []byte, eof bool) error {
 	return s.out(outb)
 }
 
+// finder looks for the texts of several rules in b: none sees what another one makes of
+// it. low is b in lower case, for those with a plain pattern.
+type finder struct {
+	rules  []*Rule
+	b, low []byte
+	found  [][]int // of each rule, the next match that is known; nil: look
+	live   []int   // those of which there can be more
+}
+
+// skip goes on for one of the rules from a place behind the match that next gave.
+func (f *finder) skip(r *Rule, from int) { f.look(slices.Index(f.rules, r), from) }
+
+// look finds the next match of the rule i.
+func (f *finder) look(i, pos int) {
+	at := f.rules[i].find(f.b, f.low, pos)
+	for k := range at {
+		if at[k] >= 0 {
+			at[k] += pos
+		}
+	}
+	f.found[i] = at
+}
+
+// next is the match at or after pos that begins first, and of those the longest one. Its
+// places are those in b. nil: there is none.
+func (f *finder) next(pos int) (r *Rule, loc []int) {
+	if f.found == nil {
+		f.found = make([][]int, len(f.rules))
+		for i := range f.rules {
+			f.look(i, pos)
+			f.live = append(f.live, i)
+		}
+	}
+	live := f.live[:0]
+	for _, i := range f.live {
+		if at := f.found[i]; at != nil && at[0] < pos {
+			f.look(i, pos)
+		}
+		x, at := f.rules[i], f.found[i]
+		if at == nil {
+			continue
+		}
+		live = append(live, i)
+		if loc == nil || at[0] < loc[0] || at[0] == loc[0] && at[1] > loc[1] {
+			r, loc = x, at
+		}
+	}
+	f.live = live
+	return r, loc
+}
+
+// together is b with the matches of several rules replaced at once, and the rule of each.
+// A match that ok refuses is none, so it does not keep another one from being made. It is
+// told where the match is and what is put there.
+func together(rules []*Rule, b []byte, ok func(from, to int, put []byte) bool) (out string, hits []*Rule) {
+	f := finder{rules: rules, b: b, low: lowerASCII(nil, b)}
+	var to []byte
+	pos := 0
+	if r := rules[0]; r.Regex { // it is alone, and looks at all of it, as for ^
+		for _, loc := range r.all(b) {
+			if put := r.expand(nil, b, loc); ok(loc[0], loc[1], put) {
+				hits = append(hits, r)
+				to = append(append(to, b[pos:loc[0]]...), put...)
+				pos = loc[1]
+			}
+		}
+		return string(append(to, b[pos:]...)), hits
+	}
+	for pos < len(b) {
+		r, loc := f.next(pos)
+		if r == nil {
+			break
+		}
+		put := r.expand(nil, b, loc)
+		if !ok(loc[0], loc[1], put) {
+			f.skip(r, loc[0]+1)
+			continue
+		}
+		hits = append(hits, r)
+		to = append(append(to, b[pos:loc[0]]...), put...)
+		pos = loc[1]
+	}
+	return string(append(to, b[pos:]...)), hits
+}
+
+// group is how many of the first rules look at the same text.
+func group(rules []*Rule) int {
+	n := 1
+	for n < len(rules) && rules[0].Together > 0 && rules[n].Together == rules[0].Together {
+		n++
+	}
+	return n
+}
+
 // chain runs a stream through the stages of several rules, in order.
 type chain struct {
 	first func(p []byte, eof bool) error
@@ -119,12 +216,17 @@ func chainOf(rules []*Rule, format protobuf.Format, encoding string, hit func(*R
 	// Built from the last stage to the first: each one's output is the
 	// next one's input.
 	c := &chain{}
-	stages := make([]func(p []byte, eof bool) error, len(rules))
+	var groups [][]*Rule
+	for len(rules) > 0 {
+		n := group(rules)
+		groups, rules = append(groups, rules[:n]), rules[n:]
+	}
+	stages := make([]func(p []byte, eof bool) error, len(groups))
 	next := sink
-	for i := len(rules) - 1; i >= 0; i-- {
-		st := &stage{rule: rules[i], hit: hit, out: next}
+	for i := len(groups) - 1; i >= 0; i-- {
+		st := &stage{rules: groups[i], hit: hit, out: next}
 		stages[i] = st.write
-		if r := rules[i]; r.Field != nil {
+		if r := groups[i][0]; r.Field != nil {
 			d := &documents{r: r, hit: hit, cut: &c.cut, out: next, last: len(c.frees) == 0}
 			if stages[i] = d.write; format != protobuf.None {
 				m := &messages{documents: *d, format: format, unzip: protobuf.Unzipper{Encoding: encoding}}
@@ -183,21 +285,21 @@ func (c *chain) free() {
 	c.frees = nil
 }
 
-// held is how much of the end of buf may be the start of a match.
-func (s *stage) held() int {
+// held is how much of the end of b may be the start of a match. low is b in lower case.
+func (r *Rule) held(b, low []byte) int {
 	switch {
-	case s.rule.Regex:
-		return s.rule.hold
-	case s.rule.plain == nil:
-		for i := max(0, len(s.buf)-s.rule.hold); i < len(s.buf); i++ {
-			if startsFold(s.buf[i:], s.rule.Pattern) {
-				return len(s.buf) - i
+	case r.Regex:
+		return r.hold
+	case r.plain == nil:
+		for i := max(0, len(b)-r.hold); i < len(b); i++ {
+			if startsFold(b[i:], r.Pattern) {
+				return len(b) - i
 			}
 		}
 		return 0
 	}
-	n := min(len(s.rule.plain)-1, len(s.low))
-	for n > 0 && !bytes.HasSuffix(s.low, s.rule.plain[:n]) {
+	n := min(len(r.plain)-1, len(low))
+	for n > 0 && !bytes.HasSuffix(low, r.plain[:n]) {
 		n--
 	}
 	return n
@@ -225,15 +327,15 @@ func startsFold(b []byte, pattern string) bool {
 	return false
 }
 
-// find returns the next match at or after pos, relative to pos.
-func (s *stage) find(pos int) []int {
-	if s.rule.plain == nil {
-		if loc := s.rule.re.FindSubmatchIndex(s.buf[pos:]); loc == nil || loc[0] < loc[1] {
+// find returns the next match in b at or after pos, relative to pos.
+func (r *Rule) find(b, low []byte, pos int) []int {
+	if r.plain == nil {
+		if loc := r.re.FindSubmatchIndex(b[pos:]); loc == nil || loc[0] < loc[1] {
 			return loc
 		}
 		// An empty match is nothing to act on: the first one that is not.
 		for n := 2; ; n *= 2 {
-			all := s.rule.re.FindAllSubmatchIndex(s.buf[pos:], n)
+			all := r.re.FindAllSubmatchIndex(b[pos:], n)
 			for _, loc := range all[min(len(all), n/2):] {
 				if loc[0] < loc[1] {
 					return loc
@@ -244,11 +346,11 @@ func (s *stage) find(pos int) []int {
 			}
 		}
 	}
-	i := bytes.Index(s.low[pos:], s.rule.plain)
+	i := bytes.Index(low[pos:], r.plain)
 	if i < 0 {
 		return nil
 	}
-	return []int{i, i + len(s.rule.plain)}
+	return []int{i, i + len(r.plain)}
 }
 
 // lowerASCII appends src to dst with the letters A-Z in lower case.

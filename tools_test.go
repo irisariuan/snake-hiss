@@ -21,7 +21,8 @@ func TestFormat(t *testing.T) {
 		"!  bank.example":                "!bank.example\n",
 		"!=nas\nif $a {\n!=b.example\n}": "!=nas\nif $a {\n  !=b.example\n}\n",
 		"a.example -> 'it":               "a.example -> 'it", // a mistake: as it was
-		"":                               "",
+		"@rules 2.1\nsequence{\na.example->set($n,1)\nif $a{\nb.example\n}\n }": "@rules 2.1\nsequence {\n  a.example -> set($n, 1)\n  if $a {\n    b.example\n  }\n}\n",
+		"": "",
 	} {
 		in := strings.ReplaceAll(in, "#why", "# why")
 		got := Format(in)
@@ -40,7 +41,8 @@ fn f(name: site, w: text = "ads") = **.$name and ~$w
 on lookup(a.example), 192.0.2.0/24 and port == 443 -> drop(for: 10m, reply: pretend), quiet($a)
 if $g and time in [GET, POST] { /^x/ -> set($g, not $g) }
 x.example -> redirect('it) # no
-!bank.example`
+!bank.example
+sequence { a.example }`
 	var b strings.Builder
 	at := 0
 	for _, s := range Spans(src, Connections) {
@@ -56,7 +58,7 @@ x.example -> redirect('it) # no
 		`keyword:fn|function:f|argument:name:|type:site|argument:w:|type:text|text:"ads"|site:**.$name|keyword:and|site:~$w|` +
 		`keyword:on|trigger:lookup|site:a.example|address:192.0.2.0/24|keyword:and|fact:port|value:443|action:drop|argument:for:|value:10m|argument:reply:|value:pretend|function:quiet|name:$a|` +
 		`keyword:if|name:$g|keyword:and|fact:time|keyword:in|value:GET|value:POST|regex:/^x/|action:set|name:$g|keyword:not|name:$g|` +
-		`site:x.example|action:redirect|mistake:'it) # no|site:bank.example|`
+		`site:x.example|action:redirect|mistake:'it) # no|site:bank.example|keyword:sequence|site:a.example|`
 	if b.String() != want {
 		t.Errorf("\n got %s\nwant %s", b.String(), want)
 	}
@@ -72,6 +74,9 @@ func TestComplete(t *testing.T) {
 	}{
 		{"|", false, "on if const seen.example port app", "drop", ""},
 		{"see|", false, "seen.example", "port", "see"},
+		{"@rules 2.1\na.example\nsequ|", false, "sequence", "port", "sequ"},
+		{"|", false, "if", "sequence", ""},
+		{"@rules 2.1\nif port == 443 {\n|", false, "sequence", "", ""},
 		{"on |", false, "connect lookup join", "drop", ""},
 		{"a.example |", false, "-> and or", "drop ==", ""},
 		{"a.example and port |", false, "== in ->", "drop", ""},

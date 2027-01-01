@@ -649,7 +649,8 @@ for two lines whose sites overlap.
 | `run` twice, in the same part | never: an extension can change everything. Write `then`. |
 | `set` twice | the variables are different, or the values are the same (see also 10) |
 | `slow` twice | only if they say the same |
-| `drop`, `record`, `inspect`, and anything | always |
+| `rewrite`, and a change of `request_url` | never |
+| `drop`, `record`, `inspect`, and anything | always. A condition, `record` and `drop` see what came, not what was made of it. |
 | Changes of different parts | always: the parts have a fixed order of their own (11) |
 
 **A text to look for that is a variable.** `replace("$v", "b"), replace("$w", "b")` is always
@@ -701,7 +702,7 @@ and a comma does not. It was never a short form.
 | **Conditions** | of all its lines are asked before the first one does anything, as everywhere. So a `set` in one line does not change whether the next one matches. |
 | **`set` twice** | of one variable: the last one that matches stays. |
 | **What it does not change** | which of `drop`, `redirect`, `fake`, `rewrite` and `route` wins: that is a matter of priority (20). |
-| **Towards other lines** | The block as a whole is unordered towards all lines outside, and the same proofs are asked for (17). |
+| **Towards other lines** | The block as a whole is unordered towards all lines outside, and the same proofs are asked for (17). If more than one of its lines changes the same text, no line outside can change that text for the same requests: it would have to stand before, behind and between them at once. |
 | **Where** | in policy rules and in MITM rules, in a place block, in an `if`, and in a rule list. An `if` can stand in it. |
 | **Refused** | a `sequence` in a `sequence`, as it says nothing more; `const`, `var`, `fn`, `use` or a place block in it; a line that changes what an earlier line of the block lets go already, as headers behind a body (the parts are in 11). |
 | **Cost** | as the changes of one line behind the other today |

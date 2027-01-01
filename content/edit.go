@@ -49,6 +49,9 @@ type Request struct {
 	// Done has what was done for the request, so that nothing is done twice at
 	// different places. nil: that is not kept. Only rules with Make need it.
 	Done *Done
+	// Asked is the same for one Pick, which makes it: what is so for all of its rules is
+	// then found once.
+	Asked *Done
 	// Query and Header are those that the app sent, whatever became of them.
 	Query  Query
 	Header http.Header
@@ -156,6 +159,16 @@ const (
 type HeaderEdit struct {
 	Do          string // SetHeader (in place of all with this name), AddHeader or DeleteHeader
 	Name, Value string
+}
+
+// Same: both do the same.
+func (e *HeaderEdit) Same(o *HeaderEdit) bool {
+	return e.Do == o.Do && e.Value == o.Value && e.Of(o.Name)
+}
+
+// Of: it changes the header with this name.
+func (e *HeaderEdit) Of(name string) bool {
+	return http.CanonicalHeaderKey(e.Name) == http.CanonicalHeaderKey(name)
 }
 
 // Check checks what a rule is to do with a header.

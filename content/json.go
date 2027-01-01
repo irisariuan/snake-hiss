@@ -94,6 +94,22 @@ func ParseField(s string) (Field, error) {
 	return f, nil
 }
 
+// Apart reports whether no change of the one field changes the other: none is the other
+// or is in it, and none is of a list that the other one is of too, where taking out one
+// gives the next ones another number.
+func (f Field) Apart(o Field) bool {
+	for i := range min(len(f), len(o)) {
+		a, b := f[i], o[i]
+		switch {
+		case a.any || b.any || a.index >= 0 && b.index >= 0:
+			return false
+		case a.name != b.name:
+			return true
+		}
+	}
+	return false
+}
+
 // JSONValue is a value as it is written in a rule: JSON (5, true, null,
 // {"a":1}), and anything else is a text. If it stood in quotation marks, only
 // an object or a list is JSON.

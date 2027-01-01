@@ -112,6 +112,10 @@ type Place struct {
 	// Check begins the check of a text by what carries its rules out, as how
 	// long a text to look for can be; what it refuses is left out. nil: none.
 	Check func() func(s *Set, r *Rule) error
+	// Changes finds the lines that change the same in ways that do not go together, as
+	// two texts for one that is replaced; outside: those of different texts. nil: there
+	// are none.
+	Changes func(s *Set, outside bool) []Clash
 }
 
 // KindOf is what a fact is; "": there is no such fact.
@@ -167,6 +171,8 @@ type Rule struct {
 	// texts that is (Join).
 	Pos, End int
 	Part     int
+	// Seq is the sequence { } of its text that it stands in; 0: in none.
+	Seq      int
 	does     string // the action of it that excludes others, "": none
 	number   int    // and its number
 	priority int    // what prioritize says
@@ -223,36 +229,37 @@ func (s *scope) get(name string) (*Node, *scope, bool) {
 }
 
 type checker struct {
-	place  *Place
-	consts *scope
-	fns    map[string]*stmt
-	set    *Set
-	errs   []error
-	nodes  int
-	paths  int
-	globs  int
-	stars  int
-	src    string
-	seen   map[string]*Rule
-	texts  int
-	steps  int
-	asked  int
-	made   map[made]*Node
-	lists  map[listed]Value
-	free   map[*Node]bool
-	outIf  bool                        // a line with ! is in an if
-	more   func(s *Set, r *Rule) error // Place.Check
-	old    bool                        // the text is in version 2
-	uses   map[string]*used
-	have   Extensions
-	saved  map[Error]bool  // is in Set.OnSave
-	lone   map[*Node]*Node // what alone made
-	calls  map[*Node]bool  // an extension is asked in it
-	rights map[*Node]*Node // the values that answers are compared with
-	whole  bool            // it has the rules of both places
-	placed bool            // it has place blocks
-	outs   int             // lines with ! for another place
-	late   bool            // the arguments of an action: a text can wait for the request
+	place     *Place
+	consts    *scope
+	fns       map[string]*stmt
+	set       *Set
+	errs      []error
+	nodes     int
+	paths     int
+	globs     int
+	stars     int
+	src       string
+	seen      map[string]*Rule
+	texts     int
+	steps     int
+	asked     int
+	made      map[made]*Node
+	lists     map[listed]Value
+	free      map[*Node]bool
+	outIf     bool                        // a line with ! is in an if
+	more      func(s *Set, r *Rule) error // Place.Check
+	old       bool                        // the text is in version 2
+	uses      map[string]*used
+	have      Extensions
+	saved     map[Error]bool  // is in Set.OnSave
+	lone      map[*Node]*Node // what alone made
+	calls     map[*Node]bool  // an extension is asked in it
+	rights    map[*Node]*Node // the values that answers are compared with
+	whole     bool            // it has the rules of both places
+	placed    bool            // it has place blocks
+	outs      int             // lines with ! for another place
+	seq, seqs int             // the sequence that is read, 0: none, and how many there were
+	late      bool            // the arguments of an action: a text can wait for the request
 }
 
 // Compile reads a text. A line that cannot be right is left out, with what
@@ -363,11 +370,11 @@ func (c *checker) taken(name string) bool {
 
 func (c *checker) names(list []*stmt, outside bool) {
 	for _, st := range list {
-		if st.what == "if" {
+		if st.what == "if" || st.what == sequence {
 			c.names(st.body, false)
 			c.names(st.other, false)
 		}
-		if st.what == "if" || st.what == "rule" {
+		if st.what == "if" || st.what == "rule" || st.what == sequence {
 			continue
 		}
 		at := token{pos: st.pos, end: st.end}
@@ -634,6 +641,11 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 				}
 				c.rules(list, both(cond, k), in)
 			}
+		case sequence:
+			c.seqs++
+			c.seq = c.seqs
+			c.rules(st.body, cond, so_)
+			c.seq = 0
 		case "rule":
 			var made []*Rule
 			for _, q := range st.parts {
@@ -663,7 +675,7 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 
 // rule makes the rule for one of the triggers of a line.
 func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) {
-	r := &Rule{Out: st.out, Pos: st.pos, End: st.end, Trigger: c.place.Triggers[0].Name}
+	r := &Rule{Seq: c.seq, Out: st.out, Pos: st.pos, End: st.end, Trigger: c.place.Triggers[0].Name}
 	n := &Node{Op: OpAnd, m: &matcher{}} // always
 	var err error
 	if q.cond != nil {

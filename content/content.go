@@ -16,6 +16,7 @@
 package content
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"net/url"
@@ -97,6 +98,11 @@ type Rule struct {
 	Header *HeaderEdit // of the action Header
 	Slow   *Pace       // of the action Slow
 	Run    *Run        // of the action Extension
+	// Together, above 0: the rules with the same number that stand one after the other
+	// look at the same text and change it at once, so none sees what another one put
+	// there. Of two matches the one that begins first counts, then the longer one. They
+	// have the action Replace, and only one of several could have Regex or a Field.
+	Together int
 	// Spare, if set, is how many bytes the rule may still write in place of
 	// texts it found; those after that stay as they are, and it is below 0.
 	Spare *atomic.Int64
@@ -290,6 +296,7 @@ func pathUnder(pat, path string) bool {
 // of FakeFor are not among them.
 func Pick(rules []*Rule, q Request, direction, where string) []*Rule {
 	var out []*Rule
+	q.Asked = &Done{}
 	for _, r := range rules {
 		if r.Direction == direction && r.Where == where && r.Action != Fake {
 			if r = r.of(q); r != nil {
@@ -305,7 +312,10 @@ func Pick(rules []*Rule, q Request, direction, where string) []*Rule {
 // leads the request to another site (Rule.Site), if one does.
 func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule, blocked bool) {
 	moved := false
-	for _, r := range rules {
+	for len(rules) > 0 {
+		r, n := rules[0], group(rules)
+		at := rules[:n]
+		rules = rules[n:]
 		if r.Into != nil { // the first one that fits counts
 			if !moved && r.rewrite(u, host) {
 				moved = true
@@ -316,6 +326,25 @@ func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule
 			continue
 		}
 		full := []byte(begins(u) + host + u.RequestURI())
+		put := func(to string) bool {
+			// The request stays with this site: only the path and
+			// query of the result are used.
+			n, err := url.Parse(to)
+			if err != nil || !strings.HasPrefix(n.Path, "/") {
+				return false
+			}
+			u.Path, u.RawPath, u.RawQuery = n.Path, n.RawPath, n.RawQuery
+			return true
+		}
+		if r.Together > 0 {
+			to, hits := togetherURL(at, full, len(begins(u))+len(host))
+			if len(hits) > 0 && put(to) {
+				for _, r := range hits {
+					hit(r)
+				}
+			}
+			continue
+		}
 		locs := r.all(full)
 		if len(locs) == 0 {
 			continue
@@ -327,20 +356,51 @@ func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule
 		case Block:
 			return led, true
 		case Replace:
-			// The request stays with this site: only the path and
-			// query of the result are used.
-			if n, err := url.Parse(r.replaced(full, locs)); err == nil && strings.HasPrefix(n.Path, "/") {
-				u.Path, u.RawPath, u.RawQuery = n.Path, n.RawPath, n.RawQuery
-			}
+			put(r.replaced(full, locs))
 		}
 	}
 	return led, false
 }
 
+// togetherURL is together for an address, of which the first bytes are the site: that one
+// stays, so a match that changes it is none.
+func togetherURL(rules []*Rule, full []byte, site int) (string, []*Rule) {
+	with := func(from, to int, put []byte) string { return string(full[:from]) + string(put) + string(full[to:]) }
+	stays := func(from, to int, put []byte) bool {
+		return from >= site || strings.HasPrefix(with(from, to, put), string(full[:site]))
+	}
+	to, hits := together(rules, full, stays)
+	good := func(to string) bool {
+		n, err := url.Parse(to)
+		return err == nil && strings.HasPrefix(n.Path, "/") && strings.HasPrefix(to[min(site, len(to)):], "/")
+	}
+	if good(to) || len(hits)*len(full) > maxURLs {
+		return to, hits
+	}
+	// Something that was put there is no address, beside what was put before it: only that
+	// is left out.
+	var made []byte
+	pos := 0
+	return together(rules, full, func(from, to int, put []byte) bool {
+		now := append(append(slices.Clone(made), full[pos:from]...), put...)
+		if all := string(now) + string(full[to:]); !strings.HasPrefix(all, string(full[:site])) || !good(all) {
+			return false
+		}
+		made, pos = now, to
+		return true
+	})
+}
+
+// maxURLs is how many bytes are read to find out which change makes no address.
+const maxURLs = 1 << 24
+
 // EditHeaders applies the picked rules to h in place and reports a block.
 // hit is called once per match.
 func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
-	for _, r := range rules {
+	for len(rules) > 0 {
+		r, n := rules[0], group(rules)
+		at := rules[:n]
+		rules = rules[n:]
 		if r.Action == Header {
 			if r.Header.apply(h) {
 				hit(r)
@@ -351,6 +411,28 @@ func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
 			name := strings.ToLower(k)
 			for i, v := range vs {
 				line := []byte(name + ": " + v)
+				// Only the value may change; a result that is no
+				// longer this header's line is not applied.
+				value := func(to string) (string, bool) {
+					nv, ok := strings.CutPrefix(to, name+": ")
+					return nv, ok && !strings.ContainsAny(nv, "\r\n\x00")
+				}
+				if r.Together > 0 {
+					to, hits := together(at, line, func(from, to int, put []byte) bool {
+						if from >= len(name)+2 {
+							return !bytes.ContainsAny(put, "\r\n\x00")
+						}
+						_, ok := value(string(line[:from]) + string(put) + string(line[to:]))
+						return ok
+					})
+					if nv, ok := value(to); ok && len(hits) > 0 {
+						h[k][i] = nv
+						for _, r := range hits {
+							hit(r)
+						}
+					}
+					continue
+				}
 				locs := r.all(line)
 				if len(locs) == 0 {
 					continue
@@ -362,9 +444,7 @@ func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
 				case Block:
 					return true
 				case Replace:
-					// Only the value may change; a result that is no
-					// longer this header's line is not applied.
-					if nv, ok := strings.CutPrefix(r.replaced(line, locs), name+": "); ok && !strings.ContainsAny(nv, "\r\n\x00") {
+					if nv, ok := value(r.replaced(line, locs)); ok {
 						h[k][i] = nv
 					}
 				}

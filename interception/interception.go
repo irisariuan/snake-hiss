@@ -45,6 +45,11 @@ type Rules struct {
 	compared []*hiss.Rule
 	counts   map[*hiss.Rule]bool
 	torn     []*content.Rule
+	// changes are all that change something, and changed has their numbers, by their rule.
+	changes *changes
+	changed map[*content.Rule]int
+	// fakes has the place of each part that answers by itself, see faked.
+	fakes map[*part]int
 }
 
 // Compile reads the text of a MITM tab. policy, if not nil, are the policy's
@@ -110,12 +115,73 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 	for _, x := range d.rules {
 		x.rivals = x.Excludes() && slices.ContainsFunc(d.compared, func(o *hiss.Rule) bool { return o != x.Rule && o.Excludes() && !hiss.Apart(o, x.Rule) })
 	}
+	d.changes, d.changed = compare(s, d.rules), map[*content.Rule]int{}
+	for i, c := range d.changes.all {
+		d.changed[c.w] = i
+	}
+	if !s.OldPolicy() {
+		d.fakes = faked(s, d.rules)
+	}
 	// In one text such lines are refused, but for those that ask an extension: that is
 	// so on saving alone.
-	if len(texts) > 1 || slices.ContainsFunc(d.compared, (*hiss.Rule).Calls) {
-		d.torn, _, _ = (&part{do: &hiss.Do{Name: "drop"}}).make(s, nil)
+	if len(texts) > 1 || slices.ContainsFunc(d.compared, (*hiss.Rule).Calls) || slices.ContainsFunc(d.changes.all, func(c *change) bool { return c.rule.Calls() }) {
+		at := []part{{}}
+		if d.changes.tangled { // what goes together can differ once the answer or a message comes
+			at = append(at, part{after: true, in: content.Download})
+			if slices.ContainsFunc(d.changes.all, func(c *change) bool { return c.w.Where == content.InMessage && c.against != nil }) {
+				at = append(at, part{atom: &atom{node: anyText, at: content.InMessage}})
+			}
+		}
+		for _, p := range at {
+			p.do = &hiss.Do{Name: "drop"}
+			made, _, _ := p.make(s, nil)
+			d.torn = append(d.torn, made...)
+		}
 	}
 	return d, errs
+}
+
+// faked is the order in which those that answer by themselves are asked, as the first one
+// of which the text is found does. So one that waits for a text stands before those that are
+// certain: whether it comes before them is known once the text is found.
+func faked(s *hiss.Set, rules []*rule) map[*part]int {
+	type fake struct {
+		r *hiss.Rule
+		p *part
+	}
+	var list []fake
+	for _, x := range rules {
+		for i := range x.parts {
+			if p := &x.parts[i]; p.do.Name == "fake" {
+				list = append(list, fake{x.Rule, p})
+			}
+		}
+	}
+	order := func(a, b fake) int {
+		x, _ := s.Weight(a.r)
+		y, _ := s.Weight(b.r)
+		waits := 0
+		if (a.p.atom == nil) != (b.p.atom == nil) {
+			if waits = 1; a.p.atom != nil {
+				waits = -1
+			}
+		}
+		return cmp.Or(y-x, waits, a.r.Part-b.r.Part, b.r.Priority()-a.r.Priority())
+	}
+	slices.SortStableFunc(list, order)
+	out := map[*part]int{}
+	for len(list) > 0 {
+		// Of the same number the smaller site comes first.
+		k := 0
+		for i := 1; i < len(list) && list[0].p.atom != nil && order(list[0], list[i]) == 0; i++ {
+			if hiss.Smaller(list[i].r, list[k].r) {
+				k = i
+			}
+		}
+		out[list[k].p] = len(out)
+		list = slices.Delete(list, k, k+1)
+	}
+	return out
 }
 
 // Set are the rules as the language has them, for * in the policy's own rules
@@ -424,6 +490,7 @@ func (d *Rules) For(c Conn) []*content.Rule {
 	}
 	x := d.of(c)
 	var set, out []*content.Rule
+	where := map[*content.Rule]spot{}
 	// Whose connection it is does not change, as other facts do.
 	who := &hiss.Case{Names: []string{c.Site}, NoVars: true, Ask: func(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bool) {
 		if c.Facts == nil || fact != "app" && fact != "device" && fact != "group" {
@@ -440,8 +507,23 @@ func (d *Rules) For(c Conn) []*content.Rule {
 			for j, w := range p.rules {
 				w := *w
 				w.Host, w.Index, w.Name = func(site string) bool { return site == c.Site || d.near(r, site) }, r.index, r.label
-				w.Some, w.Late = r.some || len(d.outs) > 0 || r.rivals, r.heads
-				w.Make = func(q content.Request) *content.Rule { return x.make(r, p, j, &w, q) }
+				var ch *change
+				if d.changes != nil {
+					if n, had := d.changed[p.rules[j]]; had {
+						ch = d.changes.all[n]
+					}
+					at := d.place(r, p, &w, ch)
+					w.Together, where[&w] = at.together, at
+				}
+				w.Some, w.Late = r.some || len(d.outs) > 0 || r.rivals || ch != nil && d.changes.tangled, r.heads
+				w.Make = func(q content.Request) *content.Rule { return x.make(r, p, j, &w, q, false) }
+				if ch != nil && ch.before != nil {
+					// It sees what its own text made, and nothing of what another one did.
+					w := w
+					w.Make = func(q content.Request) *content.Rule { return x.make(r, p, j, &w, q, true) }
+					where[&w] = spot{rank: 2}
+					out = append(out, &w)
+				}
 				if w.Action == Set {
 					set = append(set, &w)
 				} else {
@@ -455,6 +537,9 @@ func (d *Rules) For(c Conn) []*content.Rule {
 		w.Host, w.Some = func(site string) bool { return true }, true
 		w.Make = func(q content.Request) *content.Rule { return x.blocksTorn(&w, q) }
 		out = append(out, &w)
+	}
+	if d.changes != nil {
+		slices.SortStableFunc(out, func(a, b *content.Rule) int { return where[a].order(where[b]) })
 	}
 	// What blocks ends it: a variable that is set as well comes before.
 	return append(set, out...)
@@ -474,29 +559,59 @@ func (c *conn) answersOn(w *content.Rule, q content.Request) *answers {
 	return q.Done.First(answersOf{c}, func() any { return &answers{} }).(*answers)
 }
 
+// fits: the rule certainly fits now. An extension is asked where make would.
+func (c *conn) fits(r *hiss.Rule, x *hiss.Case, a *answers, q content.Request) bool {
+	if q.Status > 0 || c.set.CouldBeSure(r, x) {
+		c.settle(r, x, a)
+	}
+	return c.set.Fits(r, x) == hiss.YesSure
+}
+
 // fitting are the rules to compare that certainly fit a request now, by what extensions
 // answer, too.
 func (c *conn) fitting(x *hiss.Case, a *answers, w *content.Rule, q content.Request) []*hiss.Rule {
 	get := func() any {
 		var out []*hiss.Rule
 		for _, r := range c.compared {
-			if q.Status > 0 || c.set.CouldBeSure(r, x) { // as in make
-				c.settle(r, x, a)
-			}
-			if c.set.Fits(r, x) == hiss.YesSure {
+			if c.fits(r, x, a, q) {
 				out = append(out, r)
 			}
 		}
 		return out
 	}
-	if w.Where == content.InMessage { // variables and the time change between two of them
-		return get().([]*hiss.Rule)
-	}
 	type at struct {
 		c      *conn
 		status int
 	}
-	return q.Done.First(at{c, q.Status}, get).([]*hiss.Rule)
+	return now(w, q).First(at{c, q.Status}, get).([]*hiss.Rule)
+}
+
+// now keeps what is the same for all rules that are asked: variables and the time change
+// between two messages.
+func now(w *content.Rule, q content.Request) *content.Done {
+	if w.Where == content.InMessage {
+		return q.Asked
+	}
+	return q.Done
+}
+
+// keeping are the changes that are made, see kept.
+type keeping struct {
+	is           bits
+	one, against *hiss.Rule
+}
+
+func (c *conn) keeps(x *hiss.Case, a *answers, w *content.Rule, q content.Request) keeping {
+	get := func() any {
+		is, one, against := c.changes.kept(w.Where == content.InMessage, func(r *hiss.Rule) bool { return c.fits(r, x, a, q) })
+		return keeping{is, one, against}
+	}
+	type at struct {
+		c      *conn
+		status int
+		keeps  bool
+	}
+	return now(w, q).First(at{c, q.Status, true}, get).(keeping)
 }
 
 // blocksTorn blocks a request for which a list and the policy, or two lists, say
@@ -505,7 +620,7 @@ func (c *conn) fitting(x *hiss.Case, a *answers, w *content.Rule, q content.Requ
 // what is sent the first counts.)
 func (c *conn) blocksTorn(w *content.Rule, q content.Request) *content.Rule {
 	x := c.ask(&q, q.Host)
-	if c.vars != nil {
+	if c.vars != nil && w.Where != content.InMessage { // as in make
 		x.Var = q.Done.First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
 	}
 	a := c.answersOn(w, q)
@@ -515,7 +630,14 @@ func (c *conn) blocksTorn(w *content.Rule, q content.Request) *content.Rule {
 			return nil
 		}
 	}
-	_, one, against := c.set.Counts(c.fitting(x, a, w, q), x)
+	var one, against *hiss.Rule
+	if w.Where != content.InMessage {
+		_, one, against = c.set.Counts(c.fitting(x, a, w, q), x)
+	}
+	if against == nil && c.changes.tangled {
+		k := c.keeps(x, a, w, q)
+		one, against = k.one, k.against
+	}
 	if against == nil {
 		return nil
 	}
@@ -529,13 +651,15 @@ func (c *conn) blocksTorn(w *content.Rule, q content.Request) *content.Rule {
 	return &out
 }
 
-// make is Rule.Make: w is the rule as it is written, the one at j of the part.
-func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request) *content.Rule {
+// make is Rule.Make: w is the rule as it is written, the one at j of the part. What looks
+// for a text stands at two places if its own text can have changed that one: behind is the
+// one behind these changes, and only one of the two is for a request.
+func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request, behind bool) *content.Rule {
 	x := c.ask(&q, q.Host)
 	// Whether a rule is for a request goes by the variables as they were when it
 	// began, so what it sets itself never blocks it halfway. What is written has
 	// them as they are now, and each message goes by them anew.
-	now := *x
+	current := *x
 	if c.vars != nil && w.Where != content.InMessage {
 		x.Var = q.Done.First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
 	}
@@ -567,7 +691,8 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 		c.hear(x, a, func(_ *hiss.Call, t ruleset.Told) bool { return t.Watches || t.Failed })
 		drops = drops && blocks
 	}
-	switch c.set.Fits(this, x) {
+	is := c.set.Fits(this, x)
+	switch is {
 	case hiss.YesSure:
 		if p.failed {
 			return nil
@@ -582,25 +707,45 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 			return nil
 		}
 	}
-	if c.counts[r.Rule] && (p.do.Name == "set" || p.do.Name == "drop" || p.do.Name == "fake" || p.do.Name == "rewrite") {
+	// does finds what counts of those that fit and those of which a text was found.
+	var does func(found []*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool
+	one := r.Rule
+	// An extension that fails with on_fail: drop blocks whatever other lines say.
+	if c.counts[r.Rule] && !p.failed && (p.do.Name == "set" || p.do.Name == "drop" || p.do.Name == "fake" || p.do.Name == "rewrite") {
 		list := c.fitting(x, a, w, q)
 		own := !slices.Contains(list, r.Rule)
-		if own { // with the text that was found
-			list = append(slices.Clone(list), r.Rule)
-			slices.SortStableFunc(list, func(a, b *hiss.Rule) int { return cmp.Or(a.Part-b.Part, a.Pos-b.Pos) })
+		if own { // with the text that was found, so that is asked no more
+			found := *one
+			found.Target, one = p.target, &found
 		}
-		get := func() any { does, _, _ := c.set.Counts(list, x); return does }
-		var does any
-		if own || w.Where == content.InMessage {
-			does = get()
+		does = func(found []*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool {
+			list := append(slices.Clone(list), found...)
+			slices.SortStableFunc(list, func(a, b *hiss.Rule) int { return cmp.Or(a.Part-b.Part, a.Pos-b.Pos) })
+			does, _, _ := c.set.Counts(list, x)
+			return does
+		}
+		var is func(*hiss.Rule, *hiss.Do) bool
+		if own {
+			is = does([]*hiss.Rule{one})
 		} else {
 			type at struct {
 				c      *conn
 				counts int
 			}
-			does = q.Done.First(at{c, q.Status}, get)
+			is = now(w, q).First(at{c, q.Status}, func() any { return does(nil) }).(func(*hiss.Rule, *hiss.Do) bool)
 		}
-		if !does.(func(*hiss.Rule, *hiss.Do) bool)(r.Rule, p.do) {
+		if !is(one, p.do) {
+			return nil
+		}
+	}
+	if n, had := c.changed[p.rules[j]]; had && c.changes.tangled && q.Status != content.AnyStatus {
+		switch ch := c.changes.all[n]; {
+		case ch.looks:
+			if ch.before != nil && behind != ch.before.meets(c.keeps(x, a, w, q).is) {
+				return nil
+			}
+		case is != hiss.YesSure: // it blocks, so nothing else takes its place
+		case !c.keeps(x, a, w, q).is.has(n):
 			return nil
 		}
 	}
@@ -610,7 +755,7 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 	if once && w.Where != content.InMessage && q.Done.Has(p.do) {
 		return nil
 	}
-	text := func(n *hiss.Node) (string, bool) { return c.text(n, &now, w, &q) }
+	text := func(n *hiss.Node) (string, bool) { return c.text(n, &current, w, &q) }
 	out := *w
 	if fills(p.do) {
 		now := c.filled(p, text)
@@ -627,13 +772,71 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 		if done == nil || w.Where == content.InMessage {
 			done = &content.Done{}
 		}
+		sets := now(w, q).First(setsOf{c}, func() any { return &setting{} }).(*setting)
+		if c.set.InOrder(r.Part) { // the last one stays
+			does = nil
+		}
 		out.Did = func() {
-			if done.Add(p.do) && out.Action == Set && c.vars != nil {
-				c.vars.Do(p.do, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, &now, text) })
+			if !done.Add(p.do) || out.Action != Set || c.vars == nil {
+				return
 			}
+			sets.add(given{one, one != r.Rule, p.do, func() {
+				c.vars.Do(p.do, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, &current, text) })
+			}}, does)
 		}
 	}
 	return &out
+}
+
+// setsOf is the key of those of a connection.
+type setsOf struct{ c *conn }
+
+// setting are the rules that give variables a value, for one request or message.
+type setting struct {
+	mu   sync.Mutex
+	all  []given
+	last map[string]*hiss.Do // what gave each variable its value
+}
+
+// given is one of them. found: it waited for a text.
+type given struct {
+	rule  *hiss.Rule
+	found bool
+	do    *hiss.Do
+	set   func()
+}
+
+// add gives the variable the value of the one that counts, of those that were added. One
+// that was found earlier can count again, if the new one only takes another one away.
+func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool) {
+	if does == nil {
+		g.set()
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.all = append(s.all, g)
+	var found []*hiss.Rule
+	for _, x := range s.all {
+		if x.found {
+			found = append(found, x.rule)
+		}
+	}
+	name := g.do.Args[0].Value.Text
+	is := does(found)
+	for _, x := range s.all {
+		if x.do.Args[0].Value.Text != name || !is(x.rule, x.do) {
+			continue
+		}
+		if s.last[name] != x.do {
+			if s.last == nil {
+				s.last = map[string]*hiss.Do{}
+			}
+			s.last[name] = x.do
+			x.set()
+		}
+		return
+	}
 }
 
 // value is what a variable becomes. What is from the request or the answer is

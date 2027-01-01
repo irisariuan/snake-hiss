@@ -52,8 +52,23 @@ func claims(r *Rule) (out []claim) {
 					out = append(out, claim{a.Name, key(a.Value), a.Value})
 				}
 			}
-		case "redirect", "fake", "rewrite":
+		case "redirect", "fake":
 			out = append(out, claim{value: d.key()})
+		case "rewrite": // it takes the place of the path that its line names
+			out = append(out, claim{value: d.key() + "\x00" + strings.Join(slices.Compact(slices.Sorted(slices.Values(pathsOf(r.Target)))), "\x00")})
+		}
+	}
+	return out
+}
+
+// pathsOf are the paths of the sites in a condition.
+func pathsOf(n *Node) (out []string) {
+	if n.Op == OpSite && n.m.path != "" {
+		out = append(out, n.m.path)
+	}
+	for _, k := range n.Kids {
+		if n.Op != OpNot {
+			out = append(out, pathsOf(k)...)
 		}
 	}
 	return out
@@ -219,6 +234,13 @@ type here struct {
 	unsure  bool // one of them could still fit
 }
 
+// Smaller reports whether the site that r names is in the one that o names, whatever is
+// asked for. false also if that is not known.
+func Smaller(r, o *Rule) bool {
+	a, b := alternatives(r.Target), alternatives(o.Target)
+	return a != nil && b != nil && here{sites: a}.smaller(here{sites: b})
+}
+
 // smaller: what h names is in what o names. Of several names, the one that was asked for
 // comes before those that it is an alias of.
 func (h here) smaller(o here) bool {
@@ -286,6 +308,21 @@ func (s *Set) beaten(list []*Rule, ask *asking) (out map[*Do]bool) {
 		}
 	}
 	for on, list := range by {
+		// Of those in one sequence the last one stays.
+		var last []one
+		for _, x := range list {
+			if on[0] == '$' && slices.ContainsFunc(list, func(y one) bool {
+				return inOrder(x.r, y.r) && y.r.Pos > x.r.Pos
+			}) {
+				if out == nil {
+					out = map[*Do]bool{}
+				}
+				out[x.do] = true
+			} else {
+				last = append(last, x)
+			}
+		}
+		list = last
 		if !slices.ContainsFunc(list, func(x one) bool { return x.do.key() != list[0].do.key() }) {
 			continue
 		}
@@ -400,6 +437,37 @@ func (s *Set) Counts(fitting []*Rule, c *Case) (does func(r *Rule, do *Do) bool,
 		}
 		return !not[do]
 	}, v.one, v.against
+}
+
+// inOrder: both are in the same sequence, in two lines of it.
+func inOrder(r, o *Rule) bool {
+	return r.Seq > 0 && r.Seq == o.Seq && r.Part == o.Part && r.Pos != o.Pos
+}
+
+// Priority is what prioritize says of the rule inside of its text.
+func (r *Rule) Priority() int { return r.priority }
+
+// InOrder reports whether the lines of one of the texts have an order.
+func (s *Set) InOrder(part int) bool { return s.ordered(part) }
+
+// Meet reports whether both rules can fit the same; true also if that is not known.
+func Meet(r, o *Rule) bool {
+	if r.Trigger != o.Trigger {
+		return false
+	}
+	x := &so{deep: true}
+	return !x.add(r.Target) && !x.add(o.Target)
+}
+
+// DoKey is the same for two actions that are the same one, with the same arguments.
+func DoKey(d *Do) string { return d.key() }
+
+// NodeKey is the same for two that are written the same. nil: "".
+func NodeKey(n *Node) string {
+	if n == nil {
+		return ""
+	}
+	return key(n)
 }
 
 // Excludes: no other action that excludes others can be done with what r does.
@@ -868,7 +936,12 @@ func (v values) size() int { return len(v.spans) + len(v.texts) }
 
 // Clash are two rules that can fit at the same time and say different things, and nothing
 // tells which one counts.
-type Clash struct{ One, Other *Rule }
+type Clash struct {
+	One, Other *Rule
+	// Change: they change the same, and it depends on the order what comes of it. Back:
+	// both are in a sequence, and the later one changes what was passed on already.
+	Change, Back bool
+}
 
 // maxCompared is how many pairs of sites are compared.
 const maxCompared = 1 << 24
@@ -1151,17 +1224,24 @@ func (s *Set) clashes(outside bool) (out []Clash, much *Rule) {
 					return out, x.r
 				}
 				if c.meet(x.r, y.r) {
-					if isVar := strings.HasPrefix(g.what, "set "); !isVar && c.lost(x.r) {
+					isVar := strings.HasPrefix(g.what, "set ")
+					if isVar && inOrder(x.r, y.r) {
+						continue // the last one that fits stays
+					}
+					if !isVar && c.lost(x.r) {
 						break
 					} else if !isVar && c.lost(y.r) {
 						continue
 					}
 					had[x.r] = true
-					out = append(out, Clash{x.r, y.r})
+					out = append(out, Clash{One: x.r, Other: y.r})
 					break
 				}
 			}
 		}
+	}
+	if s.place.Changes != nil {
+		out = append(out, s.place.Changes(s, outside)...)
 	}
 	slices.SortStableFunc(out, func(a, b Clash) int { return a.One.order(b.One) })
 	return out, nil
@@ -1182,11 +1262,25 @@ func (c *checker) collide() {
 		if c.asksCall(at.Target) || c.asksCall(line.Target) { // see wrong
 			tell = c.onSave
 		}
-		if at.order(line) == 0 {
+		n := 1 + strings.Count(c.src[:line.Pos], "\n")
+		switch {
+		case x.Back && (at.Does("slow") != nil || line.Does("slow") != nil):
+			tell(&Error{at.Pos, at.End, "slow has a place of its own: behind the body of a request, and between the headers and the body of an answer. Write it in that order, or outside of the sequence"})
+			continue
+		case x.Back:
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("a request goes before its answer, and in both an extension is asked first, then come the headers and then the body. So line %d of this sequence comes behind this line in any case: swap the two", n)})
+			continue
+		case x.Change && at.order(line) == 0:
+			tell(&Error{at.Pos, at.End, "two changes of this line do not go together, as nothing says which one is made first. Write a sequence { } with a line for each"})
+			continue
+		case x.Change:
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d can both change the same text, and nothing says which one is made first. Write both in one sequence { }, a condition that only one of them has, or prioritize(10) behind the one that counts", n)})
+			continue
+		case at.order(line) == 0:
 			tell(&Error{at.Pos, at.End, "this line says two different things for the same"})
 			continue
 		}
-		tell(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d can both fit, and they say different things. Write a condition that only one of them has, or prioritize(10) behind the one that counts", 1+strings.Count(c.src[:line.Pos], "\n"))})
+		tell(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d can both fit, and they say different things. Write a condition that only one of them has, or prioritize(10) behind the one that counts", n)})
 	}
 }
 

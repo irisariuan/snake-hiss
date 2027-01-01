@@ -37,6 +37,7 @@ func init() {
 			return err
 		}
 	}
+	hiss.Interception.Changes = clashes
 }
 
 // inside are the facts that only the contents tell, while they pass by. late

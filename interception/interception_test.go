@@ -197,7 +197,7 @@ func TestDoes(t *testing.T) {
 		{"if method == GET { a.example -> drop } else { a.example -> record }", post, "record"},
 		{"!(a.example/shop and app('bank'))\na.example -> record", get, "!record"}, // nor is this
 		{"!(a.example/shop and app('bank'))\na.example -> drop", get, "drop request"},
-		{"a.example and app('curl') -> run('guard', on_fail: drop), run('other')", get, "run up guard true;/shop"},
+		{"@rules 2\na.example and app('curl') -> run('guard', on_fail: drop), run('other')", get, "run up guard true;/shop"},
 		{"(method == POST and app('x')) or a.example -> drop", get, "drop request"},
 	} {
 		d := compiled(t, x.rules)
