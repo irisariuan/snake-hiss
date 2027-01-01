@@ -969,8 +969,14 @@ func (v *Vars) Now() func(name string) (hiss.Value, bool) {
 }
 
 // Do carries out a set(...). value works the new value out.
-func (v *Vars) Do(do *hiss.Do, value func(n *hiss.Node) (hiss.Value, bool)) {
+//
+// was: "not $n" goes by value too, not by what $n is now.
+func (v *Vars) Do(do *hiss.Do, was bool, value func(n *hiss.Node) (hiss.Value, bool)) {
 	if x, ok := newVar(v.set, do, value); ok {
+		if was && x.turn != nil {
+			x.v, _ = value(x.turn)
+			x.turn = nil
+		}
 		v.s.setVars(v.key, []varSet{x}, v.set, v.s.Now())
 	}
 }

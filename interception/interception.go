@@ -789,9 +789,9 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 		return nil
 	}
 	text := func(n *hiss.Node) (string, bool) {
-		if n == finder(p.do) && !c.set.InOrder(r.Part) {
+		if (n == finder(p.do) || p.do.Name == "set") && !c.set.InOrder(r.Part) {
 			// As conditions do: that lines do not change the same is proven for what the
-			// variables are at one moment.
+			// variables are at one moment, and no set sees what another one has set.
 			return c.text(n, x, w, &q)
 		}
 		return c.text(n, &current, w, &q)
@@ -853,15 +853,16 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 			done = &content.Done{}
 		}
 		sets := now(w, q).First(setsOf{c}, func() any { return &setting{} }).(*setting)
-		if c.set.InOrder(r.Part) { // the last one stays
-			does = nil
+		by := x
+		if c.set.InOrder(r.Part) { // the last one stays, and it goes by what is now
+			does, by = nil, &current
 		}
 		out.Did = func() {
 			if !done.Add(p.do) || out.Action != Set || c.vars == nil {
 				return
 			}
-			sets.add(given{one, own, p.do, func() {
-				c.vars.Do(p.do, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, &current, text) })
+			sets.add(given{one, own, p.do, func(was bool) {
+				c.vars.Do(p.do, was, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, by, text) })
 			}}, does)
 		}
 	}
@@ -890,14 +891,14 @@ type given struct {
 	rule  *hiss.Rule
 	found bool
 	do    *hiss.Do
-	set   func()
+	set   func(was bool) // see Vars.Do
 }
 
 // add gives the variable the value of the one that counts, of those that were added. One
 // that was found earlier can count again, if the new one only takes another one away.
 func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool) {
 	if does == nil {
-		g.set()
+		g.set(false)
 		return
 	}
 	s.mu.Lock()
@@ -916,11 +917,16 @@ func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do
 			continue
 		}
 		if s.last[name] != x.do {
+			n := x.do.Arg("to")
+			for n.Op == hiss.OpNot {
+				n = n.Kids[0]
+			}
+			// Only what turns itself goes by what is now, so two requests at once turn it twice.
+			x.set(n.Text != name || s.last[name] != nil)
 			if s.last == nil {
 				s.last = map[string]*hiss.Do{}
 			}
 			s.last[name] = x.do
-			x.set()
 		}
 		return
 	}

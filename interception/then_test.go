@@ -1,7 +1,10 @@
 package interception_test
 
 import (
+	"fmt"
 	"math/rand/v2"
+	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"time"
 
 	hiss "github.com/irisariuan/snake-hiss"
+	"github.com/irisariuan/snake-hiss/content"
 	. "github.com/irisariuan/snake-hiss/interception"
 	"github.com/irisariuan/snake-hiss/ruleset"
 )
@@ -222,5 +226,55 @@ func TestThenFast(t *testing.T) {
 		t.Error(took)
 	} else {
 		t.Log(took)
+	}
+}
+
+// A set goes by what the variables were before, in whichever order the lines stand.
+func TestSetSeesNoOther(t *testing.T) {
+	const body = "a.example/%s -> replace('q', 'z', in: response_body) then set(%s)\n"
+	see := "b.example -> set_header('X-See', \"$m$n\", in: request)\n"
+	for _, x := range []struct{ one, two, path, want string }{
+		{fmt.Sprintf(body, "2", "$m, not $m"), fmt.Sprintf(body, "*", "$m, true"), "/2", "truex"},
+		{fmt.Sprintf(body, "2", "$m, not $m"), fmt.Sprintf(body, "*", "$m, false"), "/2", "truex"},
+		{"a.example/2 -> set($n, \"<$n>\")\n", "a.example -> set($n, 'y')\n", "/2", "false<x>"},
+		{"a.example/2 -> set($n, \"<$m>\")\n", "a.example -> set($m, true)\n", "/2", "true<false>"},
+		{"sequence {\na.example/2 -> set($n, 'y')\na.example -> set($n, \"<$n>\")\n}\n", "", "/2", "false<x>"},
+	} {
+		for _, rules := range []string{x.one + x.two, x.two + x.one} {
+			c := Conn{Site: "a.example", Sessions: ruleset.NewSessions()}
+			r := compiled(t, "var m = false\nvar n = 'x'\n"+rules+see)
+			(exchange{method: "GET", url: "https://a.example" + x.path, status: 200, got: "a q"}).run(t, r.For(c))
+			c.Site = "b.example"
+			got := (exchange{method: "GET", url: "https://b.example/", status: 200}).run(t, r.For(c))
+			if !strings.Contains(got, "x-see: "+x.want+";") {
+				t.Errorf("%s\n%s\nwant %s", rules, got, x.want)
+			}
+		}
+	}
+}
+
+// What another request sets in between makes no difference for the order of the lines.
+func TestSetWithAnotherBetween(t *testing.T) {
+	for _, x := range []struct{ one, two, want string }{
+		{"a.example/1 -> set($m, false)\n", "a.example/1 -> set($k, not $m)\n", "falsetrue"},
+		{"a.example/1 -> set($m, not $m)\n", "a.example/1 -> set($k, true)\n", "falsetrue"}, // turned twice
+	} {
+		for _, rules := range []string{x.one + x.two, x.two + x.one} {
+			c := Conn{Site: "a.example", Sessions: ruleset.NewSessions()}
+			r := compiled(t, "var m = false\nvar k = false\n"+rules+"a.example/other -> set($m, true)\nb.example -> set_header('X-See', \"$m$k\", in: request)")
+			q := content.Request{Host: "a.example", Path: "/1", Method: "GET", URL: &url.URL{Path: "/1"}, Header: http.Header{}, Done: &content.Done{}}
+			made := content.Pick(r.For(c), q, content.Upload, content.URL)
+			if len(made) != 2 {
+				t.Fatal(len(made))
+			}
+			(exchange{method: "GET", url: "https://a.example/other", status: 200}).run(t, r.For(c))
+			for _, w := range made {
+				w.Did()
+			}
+			c.Site = "b.example"
+			if got := (exchange{method: "GET", url: "https://b.example/", status: 200}).run(t, r.For(c)); !strings.Contains(got, "x-see: "+x.want+";") {
+				t.Errorf("%s\n%s\nwant %s", rules, got, x.want)
+			}
+		}
 	}
 }
