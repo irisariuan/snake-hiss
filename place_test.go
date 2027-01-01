@@ -11,13 +11,13 @@ import (
 func TestPlace(t *testing.T) {
 	both := map[*Place]string{Connections: "policy", Interception: "mitm"}
 	for src, want := range map[string]string{ // "": fits everywhere
-		"@rules 2\na.example":                                  "",
-		"@rules 2\n@place mitm\na.example":                     "mitm",
-		"@rules 2\n@place policy\na.example":                   "policy",
-		"@place mitm\na.example":                               "mitm",
-		"\n@rules 2\n\n# mine\n\t@place  mitm  # x\na.example": "mitm",
-		"\ufeff@rules 2\r\n@place mitm\r\na.example\r\n":       "mitm",
-		"@rules 2\n@place mitm":                                "mitm",
+		"@rules 2.1\na.example":                                  "",
+		"@rules 2.1\n@place mitm\na.example":                     "mitm",
+		"@rules 2.1\n@place policy\na.example":                   "policy",
+		"@place mitm\na.example":                                 "mitm",
+		"\n@rules 2.1\n\n# mine\n\t@place  mitm  # x\na.example": "mitm",
+		"\ufeff@rules 2.1\r\n@place mitm\r\na.example\r\n":       "mitm",
+		"@rules 2.1\n@place mitm":                                "mitm",
 	} {
 		said := ""
 		if p := Placed(src); p != nil {
@@ -37,16 +37,16 @@ func TestPlace(t *testing.T) {
 		}
 	}
 	for src, want := range map[string]string{
-		"@rules 2\n@place MITM\na.example":                  "write @place policy",
-		"@place\na.example":                                 "write @place policy",
-		"@place mitm a.example":                             "write @place policy",
-		"@place mitm {\na.example\n}":                       "write @place policy",
-		"a.example\n@place mitm":                            "stands once",
-		"@place policy\n@place policy":                      "stands once",
-		"if port == 1 {\n@place policy\na.example\n}":       "stands once",
-		"(a.example or\n@place policy\nb.example":           "is missing",
-		"@place mitm\n!a.example":                           "for the MITM tab",
-		"# a\n\n@rules 2\n@place mitm\na.example/x -> drop": "unexpected",
+		"@rules 2.1\n@place MITM\na.example":                  "write @place policy",
+		"@place\na.example":                                   "write @place policy",
+		"@place mitm a.example":                               "write @place policy",
+		"@place mitm {\na.example\n}":                         "write @place policy",
+		"a.example\n@place mitm":                              "stands once",
+		"@place policy\n@place policy":                        "stands once",
+		"if port == 1 {\n@place policy\na.example\n}":         "stands once",
+		"(a.example or\n@place policy\nb.example":             "is missing",
+		"@place mitm\n!a.example":                             "for the MITM tab",
+		"# a\n\n@rules 2.1\n@place mitm\na.example/x -> drop": "unexpected",
 	} {
 		_, errs := Compile(src, Connections)
 		if !slices.ContainsFunc(errs, func(err error) bool { return strings.Contains(err.Error(), want) }) {
@@ -56,7 +56,7 @@ func TestPlace(t *testing.T) {
 	if s, _ := Compile("@place mitm\n!a.example", Connections); !s.Lost {
 		t.Error("a ! of a refused text is not told of")
 	}
-	if got := Format("@rules 2\n@place   mitm   # x\na.example->drop"); got != "@rules 2\n@place mitm  # x\na.example -> drop\n" {
+	if got := Format("@rules 2.1\n@place   mitm   # x\na.example->drop"); got != "@rules 2.1\n@place mitm  # x\na.example -> drop\n" {
 		t.Errorf("%q", got)
 	}
 	items := func(src string) (out []string) {
@@ -65,10 +65,10 @@ func TestPlace(t *testing.T) {
 		}
 		return
 	}
-	if got := items("@rules 2\n@place "); !slices.Equal(got, []string{"policy", "mitm"}) {
+	if got := items("@rules 2.1\n@place "); !slices.Equal(got, []string{"policy", "mitm"}) {
 		t.Error(got)
 	}
-	if !slices.Contains(items("@rules 2\n@pl"), "@place") || slices.Contains(items("a.example\n"), "@place") || len(items("@place mitm ")) > 0 {
+	if !slices.Contains(items("@rules 2.1\n@pl"), "@place") || slices.Contains(items("a.example\n"), "@place") || len(items("@place mitm ")) > 0 {
 		t.Error("@place is suggested in the wrong lines")
 	}
 	if got := Spans("@place mitm", Connections); len(got) != 2 || got[0].Kind != SpanKeyword || got[1].Kind != SpanValue {

@@ -160,7 +160,7 @@ func TestHeader(t *testing.T) {
 
 func TestAt(t *testing.T) {
 	src := "const a = b.example\nfn f(x: site) = $x\n$a and port == 1 -> drop(for: 1m)\nf(c.example)\n** -> route"
-	for word, want := range map[string]string{"$a and": "const a = b.example", "port": "port: number", "drop": "drop(", "for:": "for: length of time", "f(c": "fn f(x: site) = $x", "**": "**"} {
+	for word, want := range map[string]string{"$a and": "const a = b.example", "port": "port: number", "drop": "drop(", "for:": "for: duration?", "f(c": "fn f(x: site) = $x", "**": "**"} {
 		i := At(src, strings.Index(src, word), Connections)
 		if i == nil || !strings.HasPrefix(i.Text, want) {
 			t.Errorf("%s: %+v", word, i)

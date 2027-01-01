@@ -6,21 +6,21 @@ package hiss
 var directions = []string{"request_url", "request_headers", "request_body", "response_headers", "response_body", "messages", "messages_sent", "messages_received"}
 
 var appParams = []Param{
-	{Name: "name", Doc: "its name", Kind: Text}, {Name: "id", Doc: "its id, as com.apple.Safari", Kind: Text, Named: true}, {Name: "folder", Doc: "every app in this folder", Kind: Text, Named: true},
-	{Name: "exact", Doc: "only this name or path, capital letters count", Kind: Text, Named: true}, {Name: "where", Doc: "the folder it stands in", Kind: Text, Named: true}, {Name: "pid", Doc: "the number of the process", Kind: Number, Named: true},
+	{Name: "name", Doc: "its name", Kind: Text, Several: true}, {Name: "id", Doc: "its id, as com.apple.Safari", Kind: Text, Several: true, Named: true}, {Name: "folder", Doc: "every app in this folder", Kind: Text, Several: true, Named: true},
+	{Name: "exact", Doc: "only this name or path, capital letters count", Kind: Text, Several: true, Named: true}, {Name: "where", Doc: "the folder it stands in", Kind: Text, Several: true, Named: true}, {Name: "pid", Doc: "the number of the process", Kind: Number, Named: true},
 	{Name: "children", Doc: "also what the app starts", Kind: Any, Named: true},
 }
 
 var connectionFacts = []Fact{
 	{Name: "app", Doc: "the app that connects", Kind: Bool, Params: appParams},
-	{Name: "device", Doc: "the device that connects", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
-	{Name: "group", Doc: "the group of devices, on a router, that the device is in", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
-	{Name: "network", Doc: "the Wi-Fi or other network the device is on", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}}},
+	{Name: "device", Doc: "the device that connects", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Several: true, Must: true}}},
+	{Name: "group", Doc: "the group of devices, on a router, that the device is in", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Several: true, Must: true}}},
+	{Name: "network", Doc: "the Wi-Fi or other network the device is on", Kind: Bool, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Several: true, Must: true}}},
 	{Name: "port", Doc: "the port of the connection", Kind: Number, Max: 65535},
 	{Name: "protocol", Doc: "how it connects", Kind: Word, Words: []string{"tcp", "udp", "quic"}},
 	{Name: "time", Doc: "the time of day on the device", Kind: Time},
 	{Name: "weekday", Doc: "the day of the week on the device", Kind: Word, Words: []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}},
-	{Name: "connected", Doc: "the device has a connection to that site now", Kind: Bool, Params: []Param{{Name: "to", Doc: "the site", Kind: Site, Must: true}}},
+	{Name: "connected", Doc: "the device has a connection to that site now", Kind: Bool, Params: []Param{{Name: "to", Doc: "the site", Kind: Site, Several: true, Must: true}}},
 }
 
 // parts of the request that "..." can have in it. No text gives these names to

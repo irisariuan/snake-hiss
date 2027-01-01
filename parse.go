@@ -72,7 +72,7 @@ type stmt struct {
 
 type param struct {
 	name string
-	typ  string
+	typ  Type
 	def  *Node
 	tok  token
 }
@@ -82,7 +82,16 @@ type parser struct {
 	i      int
 	src    string
 	deep   int
-	unsure int // where a block around ends is not certain: so many { may be lost in it
+	unsure int  // where a block around ends is not certain: so many { may be lost in it
+	old    bool // the text is in version 2, without what 2.1 brought
+}
+
+// newer refuses what the version of the text does not have yet.
+func newer(old bool, t token) error {
+	if !old {
+		return nil
+	}
+	return errAt(t, "this came with version 2.1: write @rules 2.1 as the first line")
 }
 
 var (
@@ -176,7 +185,7 @@ func (p *parser) nested(t token) error {
 // parse reads the lines. outs is how many ! it saw, each of which is to be a
 // line that leaves something out. Of a text for another place it only says so: most
 // of its rules would be a mistake here.
-func parse(src string, place *Place) (out []*stmt, outs int, errs []error) {
+func parse(src string, place *Place) (out []*stmt, outs int, old bool, errs []error) {
 	toks, errs := lex(src)
 	for _, t := range toks {
 		if t.kind == tPunct && t.text == "!" || t.kind == tBad && strings.Contains(src[t.pos:t.end], "!") {
@@ -185,11 +194,20 @@ func parse(src string, place *Place) (out []*stmt, outs int, errs []error) {
 	}
 	p := &parser{toks: toks, src: src}
 	if t := p.cur(); t.kind == tHead {
-		if p.next(); strings.Fields(t.text)[1] != "2" {
-			return nil, outs, append(errs, errAt(t, "these rules are not in version 2 of the language"))
+		switch p.next(); strings.Fields(t.text)[1] {
+		case "2":
+			p.old = true
+		case "2.1":
+		case "1":
+			return nil, outs, false, append(errs, errAt(t, "rules in version 1 begin without this line: take it out, or write @rules 2.1"))
+		default:
+			return nil, outs, false, append(errs, errAt(t, "these rules are for a newer version of Snake"))
 		}
 	}
 	if at, value, end := placeLine(toks); end > 0 {
+		if err := newer(p.old, at); err != nil {
+			return nil, outs, p.old, append(errs, err)
+		}
 		to := goesIn(value)
 		if place == nil {
 			to = nil
@@ -198,15 +216,15 @@ func parse(src string, place *Place) (out []*stmt, outs int, errs []error) {
 		case place:
 			p.i = end
 		case Interception:
-			return nil, outs, append(errs, errAt(at, "these rules are for the MITM tab, as @place mitm says: put them there"))
+			return nil, outs, p.old, append(errs, errAt(at, "these rules are for the MITM tab, as @place mitm says: put them there"))
 		case Connections:
-			return nil, outs, append(errs, errAt(at, "these rules are for a policy, as @place policy says: put them in its rules, not in the MITM tab"))
+			return nil, outs, p.old, append(errs, errAt(at, "these rules are for a policy, as @place policy says: put them in its rules, not in the MITM tab"))
 		default:
-			return nil, outs, append(errs, errAt(at, "write @place policy or @place mitm, with nothing else in that line"))
+			return nil, outs, p.old, append(errs, errAt(at, "write @place policy or @place mitm, with nothing else in that line"))
 		}
 	}
 	out = p.lines(false, &errs)
-	return out, outs, errs
+	return out, outs, p.old, errs
 }
 
 func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
@@ -288,7 +306,7 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 			p.next()
 			return p.define(t.text)
 		case placeWord:
-			return nil, errAt(t, "@place stands once, below @rules 2 and above all rules: it says where all of them go")
+			return nil, errAt(t, "@place stands once, below @rules 2.1 and above all rules: it says where all of them go")
 		}
 	}
 	st := &stmt{what: "rule"}
@@ -347,7 +365,7 @@ func (p *parser) trigger() (part, error) {
 	}
 	q.on = &trigger{name: t.text, tok: t}
 	if p.is("(") && p.cur().glued {
-		if q.on.of, err = p.group(p.next(), ""); err != nil {
+		if q.on.of, err = p.starts(p.next()); err != nil {
 			return q, err
 		}
 	}
@@ -360,6 +378,24 @@ func (p *parser) trigger() (part, error) {
 		return q, errAt(p.cur(), "behind what starts the rule goes and with a condition, or -> with what to do")
 	}
 	return q, nil
+}
+
+// starts reads what stands in the parentheses of a trigger.
+func (p *parser) starts(t token) (*Node, error) {
+	if p.names(false) && !timeRe.MatchString(p.cur().text) {
+		return p.group(t, "")
+	}
+	n, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	if n, err = p.some(n); err != nil {
+		return nil, err
+	}
+	if !p.eat(")") {
+		return nil, errAt(p.cur(), "a ) is missing")
+	}
+	return n, nil
 }
 
 func (p *parser) ifs(errs *[]error) (*stmt, error) {
@@ -398,6 +434,7 @@ func (p *parser) define(what string) (*stmt, error) {
 		return nil, errAt(t, "a name has small letters, digits and _, as in %s my_sites", what)
 	}
 	st.name = t.text
+	many := token{kind: tEOF} // the first parameter that takes several
 	if what == "fn" {
 		if !p.eat("(") {
 			return nil, errAt(p.cur(), "a function has parentheses, as in fn below(name: site) = **.$name")
@@ -411,9 +448,21 @@ func (p *parser) define(what string) (*stmt, error) {
 			if ok && typ == "" {
 				typ = p.next().text
 			}
-			q := param{name: name, typ: typ, tok: t}
-			if samples[typ] == nil {
+			if samples[strings.TrimRight(typ, "?|.")] == nil {
 				return nil, errAt(t, "say what %s is, as in %s: site (%s)", name, name, typeNames)
+			}
+			for p.is("[") || p.is("]") || p.is("<") || p.is(">") || p.cur().kind == tWord && strings.Trim(p.cur().text, "?") == "" {
+				typ += p.next().text
+			}
+			if strings.ContainsAny(typ, "?[<") {
+				if err := newer(p.old, t); err != nil {
+					return nil, err
+				}
+			}
+			q := param{name: name, tok: t}
+			var err error
+			if q.typ, err = ParseType(typ); err != nil {
+				return nil, errAt(t, "%v", err)
 			}
 			if p.eat("=") {
 				v, err := p.value()
@@ -421,8 +470,12 @@ func (p *parser) define(what string) (*stmt, error) {
 					return nil, err
 				}
 				q.def = v
+			} else if q.typ.Left {
+				return nil, errAt(t, "say what %s is when it is left out, as in %s: %s = none", name, name, q.typ)
 			}
-			st.params = append(st.params, q)
+			if st.params = append(st.params, q); q.typ.Many && many.kind == tEOF {
+				many = t
+			}
 			if !p.eat(",") && !p.is(")") {
 				return nil, errAt(p.cur(), "expected , or )")
 			}
@@ -435,6 +488,9 @@ func (p *parser) define(what string) (*stmt, error) {
 	if p.eat("->") { // a function that is an action
 		if what != "fn" {
 			return nil, errAt(p.cur(), "actions go in a fn, as in fn quiet() = -> drop(reply: pretend)")
+		}
+		if many.kind != tEOF {
+			return nil, errAt(many, "a function that says what to do takes one value, not several: a type with [ ] goes in one that is a condition")
 		}
 		st.do, err = p.actions()
 		return st, err
@@ -485,6 +541,9 @@ func (p *parser) args() (out []Arg, err error) {
 			}
 		}
 		if a.Value, err = p.expr(); err != nil {
+			return nil, err
+		}
+		if a.Value, err = p.some(a.Value); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

@@ -18,7 +18,7 @@ const (
 	tString       // "..." with \ and $name, or '...' as it stands
 	tRegex        // /.../ or /.../i
 	tPunct        // -> ( ) { } , | ! = and the comparisons
-	tHead         // @rules 2
+	tHead         // @rules 2.1
 	tBad          // the rest of a line that is no text or regex, though it began as one
 )
 
@@ -176,7 +176,7 @@ func begun(out []token) bool {
 var begins = map[string]bool{"if": true, "const": true, "var": true, "fn": true, "on": true, placeWord: true}
 
 // Headed says whether a text begins with the line that says the version of the
-// language: @rules 2. One without it is in version 1. It is true of a version that
+// language: @rules 2.1. One without it is in version 1. It is true of a version that
 // is not known here too, so that Compile refuses it. Empty lines before it and the
 // mark that some editors put at the start of a file count for nothing.
 func Headed(text string) bool {
@@ -184,7 +184,7 @@ func Headed(text string) bool {
 }
 
 // headRe is the line that says the version of the language, in a file.
-var headRe = regexp.MustCompile(`^\x{FEFF}?\s*@rules[ \t]+[0-9]+[ \t\r]*(?:\n|$)`)
+var headRe = regexp.MustCompile(`^\x{FEFF}?\s*@rules[ \t]+[0-9]+(?:\.[0-9]+)?[ \t\r]*(?:\n|$)`)
 
 // dollarRe is $name or ${name} where a text begins.
 var dollarRe = regexp.MustCompile(`^\$(?:\{[a-z][a-z0-9_]*\}|[a-z][a-z0-9_]*)`)

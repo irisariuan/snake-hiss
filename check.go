@@ -41,6 +41,8 @@ type Param struct {
 	Words []string
 	// Must: it cannot be left out. Named: only as NAME: VALUE.
 	Must, Named bool
+	// Several: one or more, with | between them; the fact is so if it is for one.
+	Several bool
 }
 
 // Fact is something that a rule can ask for.
@@ -224,6 +226,7 @@ type checker struct {
 	free   map[*Node]bool
 	outIf  bool                        // a line with ! is in an if
 	more   func(s *Set, r *Rule) error // Place.Check
+	old    bool                        // the text is in version 2
 	late   bool                        // the arguments of an action: a text can wait for the request
 }
 
@@ -234,8 +237,8 @@ func Compile(src string, place *Place) (*Set, []error) { return compile(src, pla
 
 // compile is Compile. for_ is what @place has to say; nil: it does not matter.
 func compile(src string, place, for_ *Place) (*Set, []error) {
-	stmts, outs, errs := parse(src, for_)
-	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
+	stmts, outs, old, errs := parse(src, for_)
+	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, old: old, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
@@ -352,8 +355,33 @@ var valueKinds = map[string]Kind{"text": Text, "number": Number, "duration": Lon
 
 // typed checks an argument of a function.
 func (c *checker) typed(n *Node, p param) error {
-	ok := false
-	switch p.typ {
+	if isNone(n, Text) {
+		if p.typ.Left || p.typ.Many && p.typ.None {
+			return nil
+		}
+		return errAt(n.tok, "%s: none goes here only if the type says so with a ?, as in %s?", p.name, p.typ.Name)
+	}
+	many, ok := []*Node(nil), false
+	if p.typ.Name != "condition" { // that can be a long one
+		many, ok = items(n)
+	}
+	if ok {
+		if !p.typ.Many {
+			return errAt(n.tok, "%s: one %s goes here; for several the type is %s[]", p.name, p.typ.Name, p.typ.Name)
+		}
+		if n.Op == opSome && n.late && !p.typ.None {
+			return errAt(n.tok, "%s: none goes here only if the type says so with a ?, as in %s?", p.name, p.typ.Name)
+		}
+		one := p
+		one.typ = Type{Name: p.typ.Name}
+		for _, k := range many {
+			if err := c.typed(k, one); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	switch p.typ.Name {
 	case "site":
 		ok = n.Op == OpSite
 	case "address":
@@ -362,14 +390,14 @@ func (c *checker) typed(n *Node, p param) error {
 		ok = n.m != nil && n.Op != OpText && n.Op != OpWord
 	default:
 		if n.Fills {
-			ok = p.typ == "text"
+			ok = p.typ.Name == "text"
 			break
 		}
 		v, err := c.value(n, nil)
-		ok = err == nil && v.Kind == valueKinds[p.typ] && v.List == nil && !v.Range && v.re == nil
+		ok = err == nil && v.Kind == valueKinds[p.typ.Name] && v.List == nil && !v.Range && v.re == nil
 	}
 	if !ok {
-		return errAt(n.tok, "%s: a %s goes here", p.name, p.typ)
+		return errAt(n.tok, "%s: a %s goes here", p.name, p.typ.Name)
 	}
 	return nil
 }
@@ -384,7 +412,10 @@ func (c *checker) defined(list []*stmt) {
 		case st.what == "fn" && c.fns[st.name] == st:
 			var args []Arg
 			for _, p := range st.params {
-				n := *samples[p.typ]
+				if !c.old && c.known(p.name) && err == nil { // else a default could mean either
+					err = errAt(p.tok, "there is already something called %s", p.name)
+				}
+				n := *samples[p.typ.Name]
 				n.tok = p.tok
 				args = append(args, Arg{Name: p.name, Value: &n})
 				if p.def != nil {
@@ -485,6 +516,10 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 				c.fail(err)
 				continue // neither branch: which one it would be is not known
 			}
+			if size(n) > maxAsked {
+				c.fail(tooMuch(n.tok))
+				continue
+			}
 			for i, list := range [][]*stmt{st.body, st.other} {
 				k := n
 				if i == 1 {
@@ -537,6 +572,9 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 		if n, err = c.expand(q.cond, c.consts, 0); err != nil {
 			return nil, err
 		}
+		if size(n) > maxAsked {
+			return nil, tooMuch(q.tok)
+		}
 	}
 	switch {
 	case len(st.do) == 0 && !st.out && (q.on != nil || asks(n)):
@@ -547,13 +585,13 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 		}
 	}
 	r.Target = both(cond, n)
-	if x := bare(n, c.set.Vars); x != nil {
-		return nil, isBare(x)
-	}
 	if k := size(r.Target); c.asked+k <= maxAsked {
 		c.asked += k
 	} else {
-		return nil, errAt(q.tok, "the rules ask too much, with the conditions of the ifs around them")
+		return nil, tooMuch(q.tok)
+	}
+	if x := bare(n, c.set.Vars); x != nil {
+		return nil, isBare(x)
 	}
 	if x := c.noSite(r); x != nil {
 		return nil, errAt(x.tok, "on %s there is no connection, so nothing goes to %s", r.Trigger, x)
@@ -567,6 +605,11 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 	}
 	if err := c.actions(r, st.do); err != nil {
 		return nil, err
+	}
+	for _, d := range r.Do { // now that one that is none is gone
+		if t := find(c.place.Triggers, r.Trigger, func(t Trigger) string { return t.Name }); slices.Contains(t.Lasting, d.Name) && d.Arg("for") == nil {
+			return nil, errAt(d.tok, "on %s there is no connection yet: say how long, as in %s(for: 10m)", t.Name, d.Name)
+		}
 	}
 	if (&so{up: around}).add(n) {
 		return nil, errAt(q.tok, "this can never be: no site fits all of it")
@@ -629,12 +672,16 @@ func (c *checker) text(do []*Do) string {
 	return b.String()
 }
 
+func tooMuch(t token) error {
+	return errAt(t, "the rules ask too much, with the conditions of the ifs around them")
+}
+
 // size is how many nodes there are to ask.
 func size(n *Node) int {
 	if n.m == nil || n.m.size == 0 {
 		k := 1
 		for _, x := range n.Kids {
-			k += size(x)
+			k = min(k+size(x), maxAsked+1)
 		}
 		if n.m == nil {
 			return k
@@ -799,9 +846,6 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 		if t.Actions != nil && !slices.Contains(t.Actions, d.Name) && c.action(d.Name) != nil {
 			return nil, errAt(d.tok, "on %s there is nothing to %s (%s)", t.Name, d.Name, strings.Join(t.Actions, ", "))
 		}
-		if slices.Contains(t.Lasting, d.Name) && !slices.ContainsFunc(d.Args, func(a Arg) bool { return a.Name == "for" }) {
-			return nil, errAt(d.tok, "on %s there is no connection yet: say how long, as in %s(for: 10m)", t.Name, d.Name)
-		}
 	}
 	if t.Of == Time {
 		at, err := c.minute(t, on)
@@ -819,6 +863,9 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 		return n, nil
 	}
 	if t.Of == Text {
+		if isNone(on.of, Text) {
+			return nil, errAt(on.of.tok, "%s: none is nothing to ask for: leave it out, or write what it is", t.Name)
+		}
 		of, err := c.expand(&Node{Op: OpFact, Text: t.Fact, Args: []Arg{{Value: on.of}}, tok: on.of.tok}, c.consts, 0)
 		if err != nil {
 			return nil, err
@@ -828,6 +875,9 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 	of, err := c.expand(on.of, c.consts, 0)
 	if err != nil {
 		return nil, err
+	}
+	if size(of) > maxAsked {
+		return nil, tooMuch(on.of.tok)
 	}
 	if !only(of, t.Of == Target) {
 		return nil, errAt(on.of.tok, "in the parentheses of %s go only sites: conditions go behind it with and", t.Name)
@@ -937,7 +987,7 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 			return errAt(d.tok, "%q is nothing that can be done here (%s)", d.Name, join(c.place.Actions, func(a Action) string { return a.Name }))
 		}
 		c.late = true
-		args, err := c.args(d.Name, a.Params, d.Args, d.tok)
+		args, err := c.args(d.Name, a.Params, d.Args, d.tok, false)
 		c.late = false
 		if err != nil {
 			return err
@@ -1000,9 +1050,61 @@ func join[T any](list []T, name func(T) string) string {
 }
 
 // args puts the arguments in the order of the parameters and checks them.
-func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg, error) {
+func (c *checker) args(name string, params []Param, args []Arg, t token, fact bool) ([]Arg, error) {
+	to, err := pair(name, params, args)
+	if err != nil {
+		return nil, err
+	}
 	slots := make([]*Arg, len(params))
+	seen := map[string]bool{}
+	for i, a := range args {
+		q, n := to[i], a.Value
+		seen[q.Name] = true
+		if q.Kind == Word && n.Op == OpFact && len(n.Args) == 0 && slices.Contains(q.Words, n.Text) { // in: response_body
+			n = &Node{Op: OpWord, Text: n.Text, tok: n.tok}
+		}
+		if q.Kind != Var && n.m == nil {
+			if n, err = c.expandValue(n, c.consts, 0); err != nil {
+				return nil, err
+			}
+		}
+		if isNone(n, q.Kind) {
+			if err := newer(c.old, n.tok); err != nil {
+				return nil, err
+			}
+			if q.Must || fact { // app(none) would be any app
+				return nil, errAt(n.tok, "%s: none is nothing to ask for: leave it out, or write what it is", q.Name)
+			}
+			continue
+		}
+		if n.Op == opSome && len(n.Kids) == 1 {
+			n = n.Kids[0]
+		}
+		if _, many := items(n); many && q.Kind != Any {
+			return nil, errAt(n.tok, "%s: one value goes here, not several with |", q.Name)
+		}
+		if n, err = c.fits(n, *q); err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(params, func(p Param) bool { return p.Name == q.Name })
+		slots[i] = &Arg{q.Name, n, !q.Named}
+	}
+	out := make([]Arg, 0, len(args))
+	for i, q := range params {
+		if slots[i] != nil {
+			out = append(out, *slots[i])
+		}
+		if q.Must && !seen[q.Name] {
+			return nil, errAt(t, "%s lacks its %s", name, q.Name)
+		}
+	}
+	return out, nil
+}
+
+// pair finds the parameter that each argument is for.
+func pair(name string, params []Param, args []Arg) ([]*Param, error) {
 	seen, at := map[string]bool{}, 0
+	var out []*Param
 	for _, a := range args {
 		var q *Param
 		if a.Name == "" {
@@ -1022,30 +1124,7 @@ func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg,
 			return nil, errAt(a.Value.tok, "%s: stands there twice", q.Name)
 		}
 		seen[q.Name] = true
-		n := a.Value
-		if q.Kind == Word && n.Op == OpFact && len(n.Args) == 0 && slices.Contains(q.Words, n.Text) { // in: response_body
-			n = &Node{Op: OpWord, Text: n.Text, tok: n.tok}
-		}
-		var err error
-		if q.Kind != Var && n.m == nil {
-			if n, err = c.expandValue(n, c.consts, 0); err != nil {
-				return nil, err
-			}
-		}
-		if n, err = c.fits(n, *q); err != nil {
-			return nil, err
-		}
-		i := slices.IndexFunc(params, func(p Param) bool { return p.Name == q.Name })
-		slots[i] = &Arg{q.Name, n, !q.Named}
-	}
-	out := make([]Arg, 0, len(args))
-	for i, q := range params {
-		if slots[i] != nil {
-			out = append(out, *slots[i])
-		}
-		if q.Must && !seen[q.Name] {
-			return nil, errAt(t, "%s lacks its %s", name, q.Name)
-		}
+		out = append(out, q)
 	}
 	return out, nil
 }
@@ -1141,6 +1220,9 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 		if err := c.typed(v, fn.params[slices.IndexFunc(fn.params, func(p param) bool { return p.name == name })]); err != nil {
 			return nil, err
 		}
+		if isNone(v, Text) {
+			v = &Node{Op: opNone, Text: "none", tok: v.tok, m: &matcher{}}
+		}
 		in.vals[name] = v
 	}
 	for _, p := range fn.params {
@@ -1148,7 +1230,16 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 			if p.def == nil {
 				return nil, errAt(t, "%s lacks its %s", fn.name, p.name)
 			}
-			in.vals[p.name] = p.def
+			v := p.def
+			if !c.old { // what it stands for can be several, or none
+				var err error
+				if v, err = c.expandValue(v, in, depth+1); err != nil {
+					return nil, err
+				}
+			}
+			if in.vals[p.name] = v; isNone(v, Text) {
+				in.vals[p.name] = &Node{Op: opNone, Text: "none", tok: t, m: &matcher{}}
+			}
 		}
 	}
 	return in, nil
@@ -1241,6 +1332,8 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 	switch {
 	case n.Op == OpText && n.Fills && !n.late:
 		return c.filled(n, at, depth+1)
+	case n.Op == opNone:
+		return nil, errAt(t, "$%s is none here, so it cannot stand inside a text or a name", name)
 	case n.Op == OpRef:
 		return c.named(n.Text, at, t, depth+1)
 	case n.Op == OpText || n.Op == OpWord || n.Op == OpSite || n.Op == OpAddr || n.Op == OpFact && len(n.Args) == 0:
@@ -1254,6 +1347,8 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 	switch {
 	case n.m != nil: // done before, where its names mean something else
 		return n, nil
+	case n.Op == opSome:
+		return c.collect(n, in, depth)
 	case n.Op == OpText && n.Fills && !n.late:
 		return c.filled(n, in, depth)
 	case n.Op == OpText || n.Op == OpWord || n.Op == OpRegex:
@@ -1346,6 +1441,15 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	if depth > maxDepth {
 		return nil, errAt(n.tok, "%s stands for itself, or goes too deep", n.Text)
 	}
+	if n.Op == opSome && n.m == nil {
+		var err error
+		if n, err = c.collect(n, in, depth); err != nil {
+			return nil, err
+		}
+	}
+	if n.Op == opSome || n.Op == opNone {
+		return asOr(n)
+	}
 	if n.m != nil {
 		return n, nil
 	}
@@ -1403,7 +1507,7 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 		if err != nil {
 			return nil, err
 		}
-		return c.expand(fn.target, s, depth+1)
+		return c.share(n, fn, s, depth)
 	}
 	if n.Text == "site" { // for a path with signs of the language in it
 		if len(n.Args) == 1 && n.Args[0].Value.Op == OpText {
@@ -1425,7 +1529,6 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 		}
 		return nil, errAt(n.tok, "there is no %s( )", n.Text)
 	}
-	out := &Node{Op: OpFact, Text: n.Text, tok: n.tok, m: &matcher{fact: f}}
 	given := make([]Arg, 0, len(n.Args))
 	for _, a := range n.Args {
 		v, err := c.expandValue(a.Value, in, depth)
@@ -1434,9 +1537,7 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 		}
 		given = append(given, Arg{Name: a.Name, Value: v})
 	}
-	var err error
-	out.Args, err = c.args(n.Text, f.Params, given, n.tok)
-	return out, err
+	return c.distribute(n, f, given)
 }
 
 func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {

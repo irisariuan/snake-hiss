@@ -48,7 +48,7 @@ fact, an action or a type is missing here.
 | **Exclusion** | A rule with `!` in front. What fits it is left out, whatever the other rules say: a site, an app, or in the MITM tab with a path only those requests. | `!bank.example` |
 | **Block** | The rules between `{` and `}` behind an `if` or an `else`. | `if network("Home") {`<br>`nas.example`<br>`}` |
 | **Comment** | Text for people, from `#` to the end of the line. | `a.example # my own site` |
-| **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2` |
+| **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2.1` |
 | **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. In another place the rules are refused. | `@place mitm` |
 
 In a comparison stands one of these:
@@ -93,9 +93,10 @@ A **collection** is several things written as one. What it holds are its
 Of sites alone, a group and a choice mean the same: `(a.example|b.example)` and
 `(a.example or b.example)`. Only a group
 can have a path or more of a name behind it, and it has to stand there itself:
-`(a.example|b.example)/news`, not `$shops/news`. What takes one site, as
-`connected(SITE)`, takes no group and no
-choice.
+`(a.example|b.example)/news`, not `$shops/news`.
+
+In the parentheses of a fact `|` stands between any values that it takes, also texts:
+`network("Home"|"Office")`. That is a **one-of value**.
 
 A comma in `( )` makes no collection of sites: `(a.example, b.example)` is refused.
 Commas stand between whole triggers, actions, arguments, and the values in `[ ]`.
@@ -115,6 +116,8 @@ itself. Both sides of each line decide the same:
 | a fact, over a list | `a.example and port in [80, 443] -> drop` | `a.example and port == 80 -> drop`<br>`a.example and port == 443 -> drop` |
 | an action, over several triggers | `a.example, b.example -> drop` | `a.example -> drop`<br>`b.example -> drop` |
 | the condition of an `if`, over its block | `if port == 443 {`<br>`a.example -> drop`<br>`b.example`<br>`}` | `a.example and port == 443 -> drop`<br>`b.example and port == 443` |
+| a fact, over a one-of value | `a.example and network("Home"\|"Office") -> drop` | `a.example and network("Home") -> drop`<br>`a.example and network("Office") -> drop` |
+| a fact, over a group | `a.example and connected(b.example\|c.example) -> drop` | `a.example and connected(b.example) -> drop`<br>`a.example and connected(c.example) -> drop` |
 | `!`, over a group | `**`<br>`!(a.example\|b.example)` | `**`<br>`!a.example`<br>`!b.example` |
 | `not`, over a choice: each has to be untrue | `** and not (a.example or b.example) -> drop` | `** and not a.example and not b.example -> drop` |
 
@@ -167,6 +170,21 @@ Every value has one type, and it is never turned into another one by itself. In 
 | **condition** | something that is so or not | `port == 443` | `condition` |
 | **variable** | for `set` only | `$guests` | |
 | **value** | any of these, as the place allows | | |
+
+What stands behind the name of a type says how many it takes. `?` is "or nothing" for
+what stands in front of it:
+
+| Type | Name | It takes |
+|---|---|---|
+| `text` | **one** | one text |
+| `text?` | **optional** | one text, or nothing |
+| `text[]` | **one or more** | `"A"`, or `"A"\|"B"` |
+| `text[]?` | **optional, one or more** | the same, or nothing at all |
+| `text?[]` | **one or more optional ones** | `"A"\|none`: each can be nothing |
+| `text?[]?` | **optional, one or more optional ones** | the same, and it can be left out |
+
+**`none`** is the written value for nothing. Where any value can go, as in a `var`, it is
+a word like others.
 
 The forms of a site:
 
@@ -331,7 +349,7 @@ In MITM rules:
 | **`*`** | alone: every site that this policy takes | in a name: any text up to the next dot |
 | **`drop`** | in a policy: no connection at all | in the MITM tab: this request only |
 | **`redirect` and `rewrite`** | policy: connects to another site or address | MITM tab: asks for another path or address |
-| **version line and header** | `@rules 2`, above all rules | a header of a request or an answer, as `User-Agent` |
+| **version line and header** | `@rules 2.1`, above all rules | a header of a request or an answer, as `User-Agent` |
 
 ## What it was called in version 1
 

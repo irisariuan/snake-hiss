@@ -670,11 +670,11 @@ func TestRenameExtensions(t *testing.T) {
 		"extension('Guard')":                                                                        `extension("Guard's")`,
 		"a.example\nextension(":                                                                     "a.example\nextension(",
 	} {
-		got := RenameExtensions("@rules 2\n"+in, keep)
-		if got != "@rules 2\n"+want {
+		got := RenameExtensions("@rules 2.1\n"+in, keep)
+		if got != "@rules 2.1\n"+want {
 			t.Errorf("%s\n got %s\nwant %s", in, got, want)
 		}
-		a, bad := Compile("@rules 2\n"+in, Connections)
+		a, bad := Compile("@rules 2.1\n"+in, Connections)
 		b, now := Compile(got, Connections)
 		if len(bad) != len(now) || len(a.Rules) != len(b.Rules) {
 			t.Errorf("%s: %v, %v", got, bad, now)

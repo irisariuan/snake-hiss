@@ -21,8 +21,9 @@ it does not, names the form that would.
 | 13 | **Never changes under a saved rule.** | what is saved means the same after an update | it does not: then it goes in the next version of the language |
 | 14 | **In the table.** Triggers, facts and actions are lines in `places.go`. | suggestions, colours, help and checks come from there, for every app | an app has its own list or its own parser |
 | 15 | **Passive.** What a rule does is triggered by the person, their traffic, or a time of day that they wrote down. A function only works out an answer. | it acts when traffic matches; memory that starts so (`var`, `for: 10m`) fits too. By the clock: something simple that the person could do with one tap and take back, as turning a policy on | it repeats in short steps, fetches or stores something: that is for an extension, which a rule can ask. By the clock: anything that blocks, sends or deletes by itself |
+| 16 | **Lawful.** A site or a condition is a set of connections, and the laws of sets hold for it: all ten rules of replacement, and that what stands over several is shared out to each. | its law stands in the tests, and holds for every answer, also "not known" | a short form means something else than the same written out |
 
-A request that breaks 2, 5, 6, 8, 9, 13 or 15 is not built in that form. For the
+A request that breaks 2, 5, 6, 8, 9, 13, 15 or 16 is not built in that form. For the
 others the person can decide on an exception, which is written down here.
 
 New things are called by the names in the [glossary](GLOSSARY.md), and a new trigger,
@@ -35,10 +36,27 @@ fact, action or type gets its line there.
 - `@place policy` and `@place mitm` say where the rules of a text go (2027-01-01). The
   line can be left out, and never changes what a rule means: it only refuses rules in
   the wrong place (2, 6).
+- `|` stands between several values of a fact too, and is shared out: `FUNC("A"|"B")` is
+  `FUNC("A") or FUNC("B")` (2027-01-01). A type says whether it takes several, or none
+  (5), and `none` never makes a rule count for more (6, 8).
 
 ## Exceptions
 
-None yet.
+- 1: `[]` and `?` in types are signs of their own (2027-01-01). They say at a glance
+  how many values go there.
+
+## The laws
+
+`laws_test.go` tries them: the ten rules of replacement with every combination of yes, no
+and not known, and the short forms with random rules and connections. A new form gets its
+law there before it is built. An exception is written down here, and one that could lower
+protection is not built.
+
+- While something is not known, `x or not x` is not known either, instead of always so, and
+  the connection waits (8).
+- Contents of a body or a message go with no `not`: that a text is not in there is known only
+  at the end.
+- A policy and its rule lists are a sequence: the policy's own lines come first.
 
 ## Memory
 

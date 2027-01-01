@@ -317,6 +317,57 @@ if $guests {
 }
 ```
 
+### One of several values
+
+From version 2.1 on `FUNC("A"|"B")` is `FUNC("A") or FUNC("B")`, so `not FUNC("A"|"B")` is neither of them.
+`app`, `device`, `group`, `network`, `connected`, `on join` and `on leave` take several:
+
+<!-- check: connections -->
+
+```
+const shops = (a.example|b.example)
+var safe = false
+
+on join("Home"|"Office") -> set($safe, true)
+bank.example and not network("Home"|"Office") -> drop
+games.example and app("Steam"|"Epic Games") and connected($shops) -> drop
+```
+
+With several arguments each goes with each: `app("A"|"B", folder: "/x"|"/y")` are four.
+One fact stands for 100 at most. What gives a value to compare (`param`,
+`request_header`, `response_header`, `extension`), an action and `on time` take one.
+
+A parameter of a `fn` takes what its type says. The function is called once for each of
+several values, so `f("A"|"B")` is `f("A") or f("B")` for it too:
+
+| Type | It takes | |
+|---|---|---|
+| `text` | one | `f("A")` |
+| `text?` | one, or nothing | `f("A")`, `f(none)`, `f()` |
+| `text[]` | one or more | `f("A"\|"B")` |
+| `text[]?` | one or more, or nothing | `f("A"\|"B")`, `f(none)`, `f()` |
+| `text?[]` | one or more, each of which can be nothing | `f("A"\|none)` |
+| `text?[]?` | the same, and it can be left out | `f("A"\|none)`, `f()` |
+
+<!-- check: connections -->
+
+```
+fn busy(sites: site[]) = connected($sites)
+fn either(a: text, b: text? = none) = app($a|$b)
+
+x.example and busy(a.example|b.example) -> drop
+y.example and either("Steam") -> drop
+```
+
+- This goes for every type but `condition`: several of them are one, joined with `or`. A
+  function that says what to do takes one value each.
+- What can be left out says what it then is: `b: text? = none`. A parameter has no name
+  that a `const`, `var` or `fn` has.
+- Of several values, those that are `none` are left out. A fact that has none left is
+  refused: `app(none)` is never any app, and `not network(none)` is never always so.
+- An argument of an action that is `none` counts as left out: `drop(for: none)`.
+- `none` is refused in a comparison, inside a text or a name, and as a site.
+
 ## Texts
 
 | Text | What it is |
@@ -501,12 +552,15 @@ one of them fits; for `redirect` it is the name that was asked for.
   the apps too, as in version 1.
 - What is saved today stays in version 1 and is never rewritten by itself.
 - Both versions are read into the same rules, which one engine decides.
-- A text file says it in its first line: `@rules 2`. Without it, it is version 1.
+- A text says it in its first line: `@rules 2` or `@rules 2.1`. Without it, it is version 1.
+- `@rules 2.1` means all that `@rules 2` does, and has more: what came with it is listed in
+  [VERSION-2.1.md](VERSION-2.1.md). A text with `@rules 2` stays as it is, and what it does not
+  have yet is refused there with a hint.
 
 ## Where the rules go
 
 The same line can mean two things: `a.example` is routed in a policy and opened in the
-MITM tab. Below `@rules 2` a text can say what it is for, so that rules that are copied
+MITM tab. Below `@rules 2.1` a text can say what it is for, so that rules that are copied
 or shared do not end up in the wrong place:
 
 <!-- check: interception -->

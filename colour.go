@@ -57,7 +57,11 @@ func Spans(src string, place *Place) []Span {
 		case tBad:
 			add(t.pos, t.end, SpanMistake)
 		case tPunct:
-			add(t.pos, t.end, SpanSign)
+			kind := SpanSign
+			if w.header() && strings.Contains("[]<>", t.text) { // text[]
+				kind = SpanType
+			}
+			add(t.pos, t.end, kind)
 		case tWord:
 			if w.defines(t) {
 				add(t.pos, t.end, SpanSign)
@@ -212,8 +216,10 @@ func (w *words) kind(toks []token, i int, text string) string {
 		return SpanValue
 	case w.inName():
 		return SpanSite
-	case w.header() && samples[text] != nil && w.prev.kind == tWord || w.header() && samples[text] != nil && text != toks[i].text:
+	case w.header() && samples[strings.TrimSuffix(text, "?")] != nil && (w.prev.kind == tWord || text != toks[i].text), w.header() && text == "?" && w.prev.text == "]":
 		return SpanType
+	case text == "none" && w.depth > 0:
+		return SpanValue
 	case text == "true" || text == "false":
 		return SpanValue
 	case reserved[text]:

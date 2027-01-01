@@ -170,6 +170,8 @@ func between(a, b token) bool {
 	switch {
 	case sign(a, " ( [ ! | "), sign(b, " , ) ] | "):
 		return false
+	case a.text == "]" && b.kind == tWord && b.text == "?": // text[]?
+		return false
 	case b.kind == tString || a.kind == tString:
 		return true
 	case b.glued && !sign(a, " , -> == != <= >= < > = { } ") && !sign(b, " -> == != <= >= < > = { } "):
