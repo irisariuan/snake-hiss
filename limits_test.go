@@ -158,8 +158,8 @@ func TestDecideWhatIsMeant(t *testing.T) {
 		is        any // nil: not known
 		src, want string
 	}{
-		{Connections, "", nil, "a.example and port == 443 -> redirect(x.example)\na.example -> redirect(y.example)", "?"},
-		{Connections, "", nil, "a.example -> redirect(y.example)\na.example and port == 443 -> redirect(x.example)", "redirect(y.example)"},
+		{Connections, "", nil, "@rules 2\na.example and port == 443 -> redirect(x.example)\na.example -> redirect(y.example)", "?"},
+		{Connections, "", nil, "@rules 2\na.example -> redirect(y.example)\na.example and port == 443 -> redirect(x.example)", "redirect(y.example)"},
 		{Connections, "", nil, "var s = false\na.example and port == 443 -> set($s, true)", ""},
 		{Interception, "status", num(404), "a.example and status in [400..499, 503] -> drop", "drop"},
 		{Interception, "status", num(503), "a.example and status in [400..499, 503] -> drop", "drop"},
@@ -237,7 +237,7 @@ func TestSettled(t *testing.T) {
 		}
 		return *port, true
 	}}
-	s := must(t, "var n = false\na.example -> set($n, not $n)\na.example and port == 443 -> set($n, true)", Connections)
+	s := must(t, "@rules 2\nvar n = false\na.example -> set($n, not $n)\na.example and port == 443 -> set($n, true)", Connections)
 	d := s.Decide(c)
 	if !d.Sure() || d.Settled() {
 		t.Errorf("sure %v, settled %v", d.Sure(), d.Settled())

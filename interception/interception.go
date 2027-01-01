@@ -79,6 +79,16 @@ func CompileAll(texts []string, policy *hiss.Set) (*Rules, []error) {
 			d.rules = append(d.rules, x)
 		}
 	}
+	for _, x := range d.rules {
+		for i := range x.parts {
+			if p := &x.parts[i]; slices.Contains([]string{"drop", "fake", "rewrite", "set"}, p.do.Name) {
+				p.rivals = s.Rivals(x.Rule, p.do)
+				if p.do.Name != "set" && i == 0 && slices.ContainsFunc(p.rivals, func(o *hiss.Rule) bool { return o.Part != x.Part }) {
+					x.torn, _, _ = (&part{do: &hiss.Do{Name: "drop"}}).make(s, nil)
+				}
+			}
+		}
+	}
 	return d, errs
 }
 
@@ -253,12 +263,18 @@ func (d *Rules) For(c Conn) []*content.Rule {
 		if !d.set.CouldFit(r.Rule, who) {
 			continue
 		}
+		for _, w := range r.torn {
+			w := *w
+			w.Host, w.Index, w.Name, w.Some = func(site string) bool { return site == c.Site || d.near(r, site) }, r.index, r.label, true
+			w.Make = func(q content.Request) *content.Rule { return x.torn(r, &w, q) }
+			out = append(out, &w)
+		}
 		for i := range r.parts {
 			p := &r.parts[i]
 			for j, w := range p.rules {
 				w := *w
 				w.Host, w.Index, w.Name = func(site string) bool { return site == c.Site || d.near(r, site) }, r.index, r.label
-				w.Some, w.Late = r.some || len(d.outs) > 0, r.heads
+				w.Some, w.Late = r.some || len(d.outs) > 0 || len(p.rivals) > 0, r.heads
 				w.Make = func(q content.Request) *content.Rule { return x.make(r, p, j, &w, q) }
 				if w.Action == Set {
 					set = append(set, &w)
@@ -276,6 +292,32 @@ func (d *Rules) For(c Conn) []*content.Rule {
 // none is for all that are opened.
 func (d *Rules) near(r *rule, site string) bool {
 	return d.set.CouldFit(r.Rule, &hiss.Case{Names: []string{site}, NoVars: true})
+}
+
+// torn blocks a request for which a list and the policy, or two lists, say different
+// things and nothing tells which counts. It is refused when rules are saved, so only a
+// list that changed by itself can bring it. (Of two that both wait for a text in what is
+// sent the first counts.)
+func (c *conn) torn(r *rule, w *content.Rule, q content.Request) *content.Rule {
+	x := c.ask(&q, q.Host)
+	if c.set.Fits(r.Rule, x) != hiss.YesSure || slices.ContainsFunc(c.outs, func(o *hiss.Rule) bool { return c.set.Fits(o, x) == hiss.YesSure }) {
+		return nil
+	}
+	p := &r.parts[0]
+	torn := false
+	for _, o := range p.rivals {
+		before, against := c.set.Beats(o, r.Rule, p.do, x)
+		if before {
+			return nil
+		}
+		torn = torn || against && o.Part != r.Part
+	}
+	if !torn {
+		return nil
+	}
+	out := *w
+	out.Make, out.Some = nil, false
+	return &out
 }
 
 // make is Rule.Make: w is the rule as it is written, the one at j of the part.
@@ -301,6 +343,11 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 	case hiss.Maybe:
 		// It waits for the answer, or a fact is missing.
 		if q.Status != content.AnyStatus && (!blocks || r.late && q.Status == 0) {
+			return nil
+		}
+	}
+	for _, o := range p.rivals {
+		if before, _ := c.set.Beats(o, r.Rule, p.do, x); before {
 			return nil
 		}
 	}

@@ -188,9 +188,9 @@ func TestLawsWithIndex(t *testing.T) {
 			var one *Rule
 			for _, x := range s.Rules {
 				switch f := s.Fits(x, c); {
-				case f == YesSure && (one == nil || x.rank < one.rank || x.rank == one.rank && x.order(one) < 0):
+				case f == YesSure && (one == nil || s.over(x, one) > 0):
 					one = x
-				case f != No && f != YesSure && (d.One == nil || x.rank < d.One.rank) && d.Sure() && d.One != nil:
+				case f != No && f != YesSure && (d.One == nil || s.over(x, d.One) > 0) && d.Sure() && d.One != nil:
 					t.Fatalf("%v: sure, but %s is open", c.Names, x.Target)
 				}
 			}

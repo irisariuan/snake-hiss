@@ -538,3 +538,39 @@ func TestVarsOfLists(t *testing.T) {
 		t.Error(blocked("c.example"), blocked("d.example"))
 	}
 }
+
+// Of fake and rewrite the higher number counts, then the smaller site, whatever the order
+// of the lines, and so for what a variable becomes. Where a list and the policy say
+// different things, the request is blocked.
+func TestPriority(t *testing.T) {
+	get := func(path string, texts ...string) string {
+		t.Helper()
+		var d *Rules
+		var errs []error
+		if d, errs = CompileAll(texts, nil); len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		s := ruleset.NewSessions()
+		return exchange{method: "GET", url: "https://www.a.example" + path, status: 200, got: "e"}.run(t, d.For(Conn{Site: "www.a.example", Device: "d", Policy: 1, Sessions: s}))
+	}
+	for _, x := range []struct {
+		path, want, not string
+		texts           []string
+	}{
+		{"/x", "small", "large", []string{"a.example -> fake('large')\nwww.a.example -> fake('small')"}},
+		{"/x", "small", "large", []string{"www.a.example -> fake('small')\na.example -> fake('large')"}},
+		{"/x", "large", "small", []string{"www.a.example -> fake('small')\na.example -> fake('large'), prioritize(1)"}},
+		{"/x", "fake", "drop", []string{"a.example -> drop\nwww.a.example -> fake('fake'), prioritize(1)"}},
+		{"/x", "drop", "fake", []string{"a.example -> drop\nwww.a.example -> fake('fake')"}},
+		{"/x", "/new", "fake", []string{"a.example -> fake('fake')\nwww.a.example/x -> rewrite('/new'), prioritize(1)"}},
+		{"/x", "small", "large", []string{"var v = 'none'\na.example -> set($v, 'large')\nwww.a.example -> set($v, 'small')\na.example -> set_header('X-V', \"$v\", in: response)\n"}},
+		{"/x", "drop", "one", []string{"a.example -> fake('one')", "a.example -> fake('two')"}},
+		{"/x", "one", "two", []string{"a.example -> fake('one'), prioritize(1)", "a.example -> fake('two')"}},
+		{"/x", "two", "one", []string{"a.example -> fake('one')", "www.a.example -> fake('two')"}},
+		{"/x", "one", "two", []string{"@rules 2\na.example -> fake('one')", "a.example -> fake('two')"}},
+	} {
+		if got := get(x.path, x.texts...); !strings.Contains(got, x.want) || strings.Contains(got, x.not) {
+			t.Errorf("%q: %q, not %s", x.texts, got, x.want)
+		}
+	}
+}

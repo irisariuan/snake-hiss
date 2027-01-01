@@ -317,6 +317,9 @@ func hover(src string, at position, place *hiss.Place) any {
 	if i.Doc != "" {
 		text += "\n\n" + i.Doc
 	}
+	if i.Number > 0 {
+		text += fmt.Sprintf("\n\nBuilt-in number: %d", i.Number)
+	}
 	return map[string]any{"contents": map[string]any{"kind": "markdown", "value": text}, "range": l.area(i.Start, i.End)}
 }
 

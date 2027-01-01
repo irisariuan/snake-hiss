@@ -310,7 +310,7 @@ func (p *program) match(policy int, f Flow) Answer {
 	}
 	v := p.look(a, f)
 	if f.NoSteps {
-		return p.answer(v.d.One)
+		return p.decided(&v.d)
 	}
 	open := append(outs, v.open...)
 	if a.failed {
@@ -329,7 +329,7 @@ func (p *program) match(policy int, f Flow) Answer {
 	out := p.unsure(a, &v, open)
 	if out.What == None {
 		unsure := out.Unsure
-		if out = p.answer(d.One); out.What == None {
+		if out = p.decided(d); out.What == None {
 			out.Unsure = unsure
 		}
 	}
@@ -360,6 +360,19 @@ func what(r *hiss.Rule) string {
 	return ""
 }
 
+// decided is what a decision says. Where a list and the policy say different things and
+// nothing tells which counts, the connection is blocked.
+func (p *program) decided(d *hiss.Decision) Answer {
+	if d.Against != nil {
+		return Answer{What: Drop, Rule: p.text(d.One), Against: p.text(d.Against)}
+	}
+	out := p.answer(d.One)
+	if out.What == Drop {
+		out.DropType = typeOf(d.Arg("reply"))
+	}
+	return out
+}
+
 func (p *program) answer(r *hiss.Rule) Answer {
 	switch what(r) {
 	case "drop":
@@ -372,8 +385,10 @@ func (p *program) answer(r *hiss.Rule) Answer {
 	return Answer{}
 }
 
-func dropType(r *hiss.Rule) string {
-	if n := r.Does("drop").Arg("reply"); n != nil {
+func dropType(r *hiss.Rule) string { return typeOf(r.Does("drop").Arg("reply")) }
+
+func typeOf(n *hiss.Node) string {
+	if n != nil {
 		if n.Value().Text == "pretend" {
 			return match.TypePretend
 		}
@@ -387,7 +402,7 @@ func blocks(d *hiss.Decision) *hiss.Rule {
 	if what(d.One) == "drop" {
 		return d.One
 	}
-	for _, r := range d.Open {
+	for _, r := range d.Waiting() {
 		if what(r) == "drop" {
 			return r
 		}
@@ -539,7 +554,7 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k, id, x, had := s.before(a.policy, f, fits)
+	k, id, x, had := s.before(a.policy, f, fits, p.weigh)
 	before := Answer{}
 	if had {
 		before = Answer{What: Route, Rule: ShownRule(x.rule)}
@@ -547,11 +562,24 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 			before.What, before.DropType = Drop, x.dropType
 		}
 	}
-	if had && f.Opening && !x.onLookup && (strength(before) < strength(now) || before.What == now.What) {
+	stronger := strength(before) < strength(now)
+	if had && now.What != None {
+		n := 0
+		if now.What == Drop { // as it is not known whether it is to be blocked
+			n = hiss.MaxPriority + 1
+		}
+		if d.One != nil && now.Rule == p.text(d.One) {
+			n, _ = p.set.Weight(d.One)
+		}
+		if was := p.weigh(x); was != n {
+			stronger = was > n
+		}
+	}
+	if had && f.Opening && !x.onLookup && (stronger || before.What == now.What) {
 		x.used = s.Now()
 		s.m[k][id] = x
 	}
-	if strength(before) < strength(now) {
+	if stronger {
 		return before
 	}
 	if lasts {
@@ -560,9 +588,23 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 	return now
 }
 
+// weigh is what prioritize says of the rule of a session.
+func (p *program) weigh(x session) int {
+	rules := p.lasts[x.rule]
+	if len(rules) == 0 {
+		return 0
+	}
+	n := -hiss.MaxPriority
+	for _, r := range rules {
+		was, _ := p.set.Weight(r)
+		n = max(n, was)
+	}
+	return n
+}
+
 // before is the strongest thing that a rule in Hiss said before of the flow and
-// that still counts: a drop, then the latest. s.mu is held.
-func (s *Sessions) before(policy int, f Flow, fits func(x session) bool) (at devAddr, by site, best session, ok bool) {
+// that still counts: by prioritize, then a drop, then the latest. s.mu is held.
+func (s *Sessions) before(policy int, f Flow, fits func(x session) bool, weigh func(x session) int) (at devAddr, by site, best session, ok bool) {
 	addr := f.Dst.Unmap()
 	look := func(k devAddr, id site, x session) {
 		switch {
@@ -570,6 +612,10 @@ func (s *Sessions) before(policy int, f Flow, fits func(x session) bool) (at dev
 		case len(f.Names) > 0 && !s.ByAddress && x.name != f.Names[0]:
 		// Which site is not known: what other devices found out does not say it.
 		case len(f.Names) == 0 && !s.ByAddress && x.by != "" && x.by != f.Device:
+		case ok && weigh(x) != weigh(best):
+			if weigh(x) > weigh(best) {
+				at, by, best = k, id, x
+			}
 		case ok && (best.drop && !x.drop || best.drop == x.drop && !x.at.After(best.at)):
 		default:
 			at, by, best, ok = k, id, x, true
@@ -861,7 +907,7 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 	s.mu.Lock()
 	for _, x := range all {
 		// With ByAddress a route does not take the place of a drop.
-		if _, _, was, had := s.before(policy, x.f, x.fits); !had || !s.ByAddress || !was.drop || x.act.drop {
+		if _, _, was, had := s.before(policy, x.f, x.fits, p.weigh); !had || !s.ByAddress || !was.drop || x.act.drop {
 			s.keep(p, policy, x.f, x.act, x.fits)
 		}
 	}
@@ -1016,6 +1062,9 @@ func (p *program) refusesLookup(policy int, f Flow) (string, bool) {
 	a := p.ask(policy, f)
 	if left, _ := a.leaves(f.Names); left {
 		return "", false
+	}
+	if x := p.set.Decide(&a.c); x.One != nil && what(x.One) != "drop" {
+		return "", false // it comes before all that block
 	}
 	for _, r := range p.set.Fitting(&a.c, "drop") {
 		if yes(r.Does("drop").Arg("dns")) {

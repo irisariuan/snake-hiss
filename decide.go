@@ -115,7 +115,7 @@ func ParseValue(s string, k Kind) (Value, error) {
 	if s == "" {
 		return Value{}, fmt.Errorf("a %s goes here", k)
 	}
-	v, err := (&checker{}).wordValue(&Node{Text: s}, nil)
+	v, err := (&checker{old: k != Number}).wordValue(&Node{Text: s}, nil)
 	if err == nil && (v.Range || k != "" && v.Kind != k) {
 		err = fmt.Errorf("%q does not read as %s", s, k)
 	}
@@ -483,24 +483,64 @@ func (s *Set) fits(r *Rule, c *asking) Sure {
 type Decision struct {
 	Left *Rule   // this line leaves it out: nothing else counts
 	One  *Rule   // the rule that decides, of the actions that exclude each other
+	// With are the rules that say the same as One or go together with it, One too.
+	// Against is one that says something else, where nothing tells which of the two
+	// counts: what they are about is then blocked. It can be only where a list has
+	// changed by itself, as it is refused when rules are saved.
+	With    []*Rule
+	Against *Rule
 	All  []*Rule // those that are all done, from top to bottom
 	// Open are rules that could still fit once more is known: ask again then.
 	// While one of them would come before One, One is not certain.
 	Open []*Rule
+	// waiting are those of them that could come before One.
+	waiting []*Rule
+	args    map[string]*Node
+	not     map[*Do]bool // of All: another line gives the variable its value
 }
+
+// Arg is an argument of what One does, also if another line of With says it.
+func (d *Decision) Arg(name string) *Node {
+	if n := d.args[name]; n != nil || d.One == nil {
+		return n
+	}
+	for _, do := range d.One.Do {
+		if n := do.Arg(name); n != nil && do.Name == d.One.kind() {
+			return n
+		}
+	}
+	return nil
+}
+
+// Waiting are the rules of Open that could change what One says.
+func (d *Decision) Waiting() []*Rule { return d.waiting }
 
 // order says which rule stands first; 0: they are of the same line.
 func (r *Rule) order(o *Rule) int { return cmp.Or(r.Part-o.Part, r.Pos-o.Pos) }
 
 // Sure: nothing that is still open can change what One says. Until then a
 // place waits or stops the traffic; it never goes on as if the answer were no.
-func (d *Decision) Sure() bool {
-	return !slices.ContainsFunc(d.Open, func(r *Rule) bool {
-		if r.Out || d.One == nil {
-			return r.Out || r.rank < 1<<30
+func (d *Decision) Sure() bool { return len(d.waiting) == 0 }
+
+// waits: r is not known yet, and could come before what was found.
+func (s *Set) waits(r *Rule, d *Decision, ask *asking) bool {
+	if r.Out || d.One == nil {
+		return r.Out || r.number > 0
+	}
+	if r.number == 0 {
+		return false
+	}
+	return slices.ContainsFunc(d.With, func(o *Rule) bool {
+		n := s.over(r, o)
+		if n != 0 || r.order(o) == 0 {
+			return n > 0
 		}
-		// Of several with the same action the first counts.
-		return r.rank < d.One.rank || r.rank == d.One.rank && r.order(d.One) < 0
+		// Both count, so it matters only if it says something else, and not for a
+		// larger site.
+		return slices.ContainsFunc(claims(r), func(c claim) bool {
+			x := claimOf(o, c.name)
+			return x.value != c.value && (x.value == "" || !s.smaller(o, r, ask))
+		})
 	})
 }
 
@@ -538,7 +578,7 @@ func (s *Set) Steps(d *Decision, before ...Step) (out []Step) {
 	slices.SortStableFunc(rules, (*Rule).order)
 	for _, r := range rules {
 		for _, a := range r.Do {
-			if x := find(s.place.Actions, a.Name, func(x Action) string { return x.Name }); (r == d.One || x != nil && x.All) && !slices.ContainsFunc(before, Step{r, a}.same) {
+			if x := find(s.place.Actions, a.Name, func(x Action) string { return x.Name }); (r == d.One || x != nil && x.All) && !d.not[a] && !slices.ContainsFunc(before, Step{r, a}.same) {
 				out = append(out, Step{r, a})
 			}
 		}
@@ -561,6 +601,7 @@ func (s *Set) starts(r *Rule, c *Case) bool {
 // Decide asks the rules.
 func (s *Set) Decide(c *Case) (d Decision) {
 	ask := &asking{Case: c}
+	var list []*Rule
 	for _, i := range s.index.near(c.Names) {
 		r := s.Rules[i]
 		if !s.starts(r, c) || r.Out && c.NoOuts || c.Without != "" && r.Does(c.Without) != nil {
@@ -578,9 +619,17 @@ func (s *Set) Decide(c *Case) (d Decision) {
 			if k := len(d.All); r.all && (k == 0 || d.All[k-1].order(r) != 0) {
 				d.All = append(d.All, r)
 			}
-			if r.rank < 1<<30 && (d.One == nil || r.rank < d.One.rank) {
-				d.One = r
+			if r.number > 0 {
+				list = append(list, r)
 			}
+		}
+	}
+	d.not = s.beaten(d.All, ask)
+	v := s.choose(list, ask)
+	d.One, d.With, d.Against, d.args = v.one, v.with, v.against, v.args
+	for _, r := range d.Open {
+		if s.waits(r, &d, ask) {
+			d.waiting = append(d.waiting, r)
 		}
 	}
 	return d
@@ -760,6 +809,9 @@ func (r *Rule) Key() string {
 	b.WriteString(r.Trigger + key(r.Target))
 	for _, d := range r.Do {
 		b.WriteString(" " + d.String())
+	}
+	if r.priority != 0 {
+		b.WriteString(" " + strconv.Itoa(r.priority))
 	}
 	return b.String()
 }
