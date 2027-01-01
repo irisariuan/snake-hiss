@@ -49,6 +49,9 @@ type Request struct {
 	// Done has what was done for the request, so that nothing is done twice at
 	// different places. nil: that is not kept. Only rules with Make need it.
 	Done *Done
+	// Asked is the same for one Pick, which makes it: what is so for all of its rules is
+	// then found once.
+	Asked *Done
 	// Query and Header are those that the app sent, whatever became of them.
 	Query  Query
 	Header http.Header

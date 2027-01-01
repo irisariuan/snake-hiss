@@ -219,6 +219,13 @@ type here struct {
 	unsure  bool // one of them could still fit
 }
 
+// Smaller reports whether the site that r names is in the one that o names, whatever is
+// asked for. false also if that is not known.
+func Smaller(r, o *Rule) bool {
+	a, b := alternatives(r.Target), alternatives(o.Target)
+	return a != nil && b != nil && here{sites: a}.smaller(here{sites: b})
+}
+
 // smaller: what h names is in what o names. Of several names, the one that was asked for
 // comes before those that it is an alias of.
 func (h here) smaller(o here) bool {
@@ -290,7 +297,7 @@ func (s *Set) beaten(list []*Rule, ask *asking) (out map[*Do]bool) {
 		var last []one
 		for _, x := range list {
 			if on[0] == '$' && slices.ContainsFunc(list, func(y one) bool {
-				return inOrder(x.r, y.r) && (y.r.Pos > x.r.Pos || y.r.Pos == x.r.Pos && y.at > x.at)
+				return inOrder(x.r, y.r) && y.r.Pos > x.r.Pos
 			}) {
 				if out == nil {
 					out = map[*Do]bool{}
@@ -417,8 +424,10 @@ func (s *Set) Counts(fitting []*Rule, c *Case) (does func(r *Rule, do *Do) bool,
 	}, v.one, v.against
 }
 
-// inOrder: both are in the same sequence.
-func inOrder(r, o *Rule) bool { return r.Seq > 0 && r.Seq == o.Seq && r.Part == o.Part }
+// inOrder: both are in the same sequence, in two lines of it.
+func inOrder(r, o *Rule) bool {
+	return r.Seq > 0 && r.Seq == o.Seq && r.Part == o.Part && r.Pos != o.Pos
+}
 
 // Priority is what prioritize says of the rule inside of its text.
 func (r *Rule) Priority() int { return r.priority }
@@ -435,15 +444,15 @@ func Meet(r, o *Rule) bool {
 	return !x.add(r.Target) && !x.add(o.Target)
 }
 
-// SameDo: both actions are the same one, with the same arguments.
-func SameDo(a, b *Do) bool { return a.key() == b.key() }
+// DoKey is the same for two actions that are the same one, with the same arguments.
+func DoKey(d *Do) string { return d.key() }
 
-// SameNode: both are written the same, or both are left out.
-func SameNode(a, b *Node) bool {
-	if a == nil || b == nil {
-		return a == b
+// NodeKey is the same for two that are written the same. nil: "".
+func NodeKey(n *Node) string {
+	if n == nil {
+		return ""
 	}
-	return key(a) == key(b)
+	return key(n)
 }
 
 // Excludes: no other action that excludes others can be done with what r does.
@@ -1241,7 +1250,7 @@ func (c *checker) collide() {
 		n := 1 + strings.Count(c.src[:line.Pos], "\n")
 		switch {
 		case x.Back:
-			tell(&Error{at.Pos, at.End, fmt.Sprintf("line %d of this sequence lets go already what this line changes: headers go before the body, and the request before the answer", n)})
+			tell(&Error{at.Pos, at.End, fmt.Sprintf("a request goes before its answer, and in both an extension is asked first, then come the headers and then the body. So line %d of this sequence comes behind this line in any case: swap the two", n)})
 			continue
 		case x.Change && at.order(line) == 0:
 			tell(&Error{at.Pos, at.End, "two changes of this line do not go together, as nothing says which one is made first. Write a sequence { } with a line for each"})

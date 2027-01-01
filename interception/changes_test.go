@@ -1,9 +1,11 @@
 package interception_test
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	hiss "github.com/irisariuan/snake-hiss"
 	. "github.com/irisariuan/snake-hiss/interception"
@@ -59,6 +61,19 @@ func TestChanges(t *testing.T) {
 		{"sequence {\na.example -> set_header('X', '1', in: response)\na.example -> replace('a', 'x', in: response_body)\n}", "a", "x"},
 		{"sequence {\na.example -> replace('a', 'x', in: response_body)\na.example -> replace('a', 'x', in: request_body)\n}", "", ""},
 		{"var v = 'a'\na.example -> replace(\"$v\", 'x', in: response_body), replace('b', 'y', in: response_body)", "", ""},
+		// What one line of a sequence says has no order, and doubles are one.
+		{"sequence {\na.example, ~exam -> append('x', in: response_body)\n}", "a", "ax"},
+		{"sequence {\na.example -> replace('a', 'b', in: response_body), replace('b', 'c', in: response_body)\na.example -> replace('c', 'd', in: response_body)\n}", "a b", "b d"},
+		{"sequence {\na.example -> replace('b', 'c', in: response_body), replace('a', 'b', in: response_body), append('c', in: response_body)\na.example -> replace('c', 'd', in: response_body)\n}", "a b", "b dd"},
+		{"sequence {\na.example, ~exam -> replace('a', 'b', in: response_body)\n}\na.example -> replace('z', 'q', in: response_body)", "az", "bq"},
+		{"sequence {\na.example -> replace('a', 'x', in: response_body), replace('a', 'y', in: response_body)\n}", "", ""},
+		{"a.example -> set_field('x', 1)\na.example -> set_field('x', 1, in: response)", `{"x":0}`, `{"x":1}`},
+		// A sequence keeps its order, or it is refused.
+		{"sequence {\na.example -> set_header('X', '1', in: request)\na.example -> run('x')\n}", "", ""},
+		{"sequence {\na.example -> run('x')\na.example -> set_header('X', '1', in: request)\n}", "a", "a"},
+		{"sequence {\na.example -> slow(delay: 1s)\na.example -> replace('a', 'x', in: request_body)\n}", "", ""},
+		{"sequence {\na.example -> replace('a', 'x', in: messages_received)\na.example -> replace('a', 'x', in: messages_sent)\n}", "a", "a"},
+		{"sequence {\na.example -> replace('a', 'x', in: messages_sent)\na.example -> replace('a', 'x', in: messages_received)\n}", "a", "a"},
 		{"var v = 'a'\na.example -> replace(\"$v\", 'x', in: response_body), replace('b', 'x', in: response_body)", "ab", "xx"},
 	} {
 		d, errs := Compile(x.rules, nil)
@@ -138,6 +153,93 @@ func TestChangesOfLists(t *testing.T) {
 		got := get.run(t, d.For(Conn{Site: "a.example"}))
 		if got = got[strings.LastIndex(got, ";")+1:]; got != x.want {
 			t.Errorf("%q: %q, not %q", x.texts, got, x.want)
+		}
+	}
+}
+
+// What a review found.
+func TestChangesFound(t *testing.T) {
+	get := exchange{method: "GET", url: "https://a.example/shop?q=secret", head: map[string][]string{"X-Foo": {"secret foo"}}, status: 200, got: "a b ads"}
+	for _, x := range []struct {
+		texts     []string
+		has, not_ string
+	}{
+		// A block counts also if it is not known whether it is for this one.
+		{[]string{"a.example and app('curl') -> run('guard', on_fail: drop)\na.example, ~exam -> append('x', in: response_body)"}, "guard", ""},
+		// A drop of a list never sees what another text made.
+		{[]string{"a.example/shop -> replace('ads', 'x', in: response_body)", "@rules 2\na.example/other -> replace('q', 'r', in: response_body)\na.example and response_body contains 'ads' -> drop"}, "drop got", ""},
+		{[]string{"a.example/shop -> replace('ads', 'x', in: response_body), prioritize(1)", "@rules 2\na.example -> replace('q', 'r', in: response_body)\na.example and response_body contains 'ads' -> drop"}, "drop got", ""},
+		{[]string{"b.example", "@rules 2\na.example -> replace('ads', 'r', in: response_body)", "@rules 2\na.example/other -> replace('q', 'r', in: response_body)\na.example and response_body contains 'ads' -> drop"}, "drop got", ""},
+		{[]string{"b.example", "@rules 2\na.example -> replace('ads', 'r', in: response_body)\na.example and response_body contains 'ads' -> drop"}, ";a b r", "drop"},
+		// Of two that rewrite one counts.
+		{[]string{"a.example -> rewrite('/n')\na.example/shop -> rewrite('/m')"}, "/m", ""},
+		{[]string{"a.example/shop -> rewrite('/m')\na.example -> rewrite('/n')"}, "/m", ""},
+		{[]string{"a.example -> rewrite('/x')\n~exam -> rewrite('/x'), prioritize(1)"}, "/x", ""},
+		{[]string{"~exam -> rewrite('/x'), prioritize(1)\na.example -> rewrite('/x')"}, "/x", ""},
+		// What cannot be made takes nothing else away.
+		{[]string{"a.example -> replace('secret', '***', in: request_headers)\na.example -> replace('foo', 'bar', in: request_headers)"}, "x-foo: *** bar", ""},
+		{[]string{"a.example -> replace('secret', 'zz', in: request_url)\na.example -> replace('a.example', 'b c', in: request_url)"}, "q=zz", ""},
+		{[]string{"a.example -> replace('secret', 'zz', in: request_url)\na.example -> replace('sho', '%z', in: request_url)"}, "/shop?q=zz", ""},
+		// A record is made also if the request is blocked.
+		{[]string{"a.example -> drop\na.example -> record"}, "record", ""},
+	} {
+		d, errs := CompileAll(x.texts, nil)
+		if len(errs) > 0 {
+			t.Errorf("%q: %v", x.texts, errs)
+			continue
+		}
+		if got := get.run(t, d.For(Conn{Site: "a.example"})); !strings.Contains(got, x.has) || x.not_ != "" && strings.Contains(got, x.not_) {
+			t.Errorf("%q: %s", x.texts, got)
+		}
+	}
+}
+
+// Of several that answer, the same one does in whichever order the lines stand.
+func TestFakesAnyOrder(t *testing.T) {
+	for _, x := range []struct{ a, b, want string }{
+		{"a.example -> fake('1'), prioritize(-1)", "a.example and anywhere contains 'b' -> fake('2')", "2"},
+		{"a.example -> fake('1')", "a.example and request_body contains 'b' -> fake('2'), prioritize(1)", "2"},
+		{"a.example -> fake('1'), prioritize(1)", "a.example and request_body contains 'b' -> fake('2')", "1"},
+		{"a.example -> fake('1')", "a.example and request_body contains 'z' -> fake('2'), prioritize(1)", "1"},
+		{"a.example and request_body contains 'b' -> fake('1')", "a.example/shop and request_body contains 'b' -> fake('2')", "2"},
+		{"a.example and request_body contains 'b' -> fake('1')", "~exam and request_body contains 'b' -> fake('2'), prioritize(1)", "2"},
+		{"a.example -> fake('1')", "a.example/shop and request_body contains 'b' -> fake('2')", "2"},
+		{"a.example/shop -> fake('1')", "a.example and request_body contains 'b' -> fake('2')", "1"},
+	} {
+		for _, text := range []string{x.a + "\n" + x.b, x.b + "\n" + x.a} {
+			e := exchange{method: "POST", url: "https://a.example/shop", sent: "b", head: map[string][]string{"Content-Type": {"text/plain"}}, status: 200}
+			if got := e.run(t, compiled(t, text).For(Conn{Site: "a.example"})); !strings.HasSuffix(got, "\n"+x.want) {
+				t.Errorf("%s\n%s", text, got)
+			}
+		}
+	}
+}
+
+// Many changes stay cheap, when they are saved and for each message.
+func TestChangesFast(t *testing.T) {
+	long := strings.Repeat("a", 1000)
+	for _, line := range []string{
+		"a.example and param('x') == '%d' -> replace('" + long + "%[1]d', 'x', in: messages), prioritize(%[1]d)",
+		"a.example -> " + strings.Repeat("replace('a%[1]d', 'x', in: messages), ", 7) + "replace('a', 'y', in: messages), prioritize(%[1]d)",
+	} {
+		var b strings.Builder
+		for i := range 255 {
+			fmt.Fprintf(&b, line+"\n", i)
+		}
+		b.WriteString("a.example, ~exam -> append('x', in: messages)\n")
+		at := time.Now()
+		d, errs := Compile(b.String(), nil)
+		if len(errs) > 0 {
+			t.Log(errs[0])
+		}
+		saved := time.Since(at)
+		at = time.Now()
+		e := exchange{method: "GET", url: "https://a.example/?x=1", status: 101, msgSent: "aa", msgGot: "bb"}
+		e.run(t, d.For(Conn{Site: "a.example"}))
+		if ran := time.Since(at); saved > 10*time.Second || ran > time.Second {
+			t.Error(saved, ran)
+		} else {
+			t.Log(saved, ran)
 		}
 	}
 }

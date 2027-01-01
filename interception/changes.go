@@ -2,6 +2,8 @@ package interception
 
 import (
 	"cmp"
+	"iter"
+	mathbits "math/bits"
 	"slices"
 	"unicode"
 
@@ -21,17 +23,75 @@ type change struct {
 	rule *hiss.Rule
 	part *part
 	w    *content.Rule
-	// at is its place in the line.
-	at int
+	// at is its place in the line, and line the number of that among all lines.
+	at, line int
 	// looks: it changes nothing and only looks for a text. That matters where the lines
 	// have an order.
 	looks bool
-	// chained: another change of its sequence, or of its text in version 2, can come
-	// before or behind it.
-	chained bool
-	// against are the changes that do not go together with it. like are those above that
-	// do the same, so it is done once.
-	against, like []*change
+	// chained: the change of another line of its sequence, or of its text in version 2,
+	// can come before or behind it. looked: something looks at what it made.
+	chained, looked bool
+	// does, to and text are numbers for what it does in all, puts there and looks for:
+	// the same number is the same thing. fold is the text to look for, see folded, and
+	// next has where the search for it goes on.
+	does, to, text int
+	fold           []rune
+	next           []int
+	// weight is what prioritize says inside of the text, and among texts.
+	weight [2]int
+	// against are the changes that do not go together with it, and like those above that do
+	// the same, so it is done once. before are those that what looks sees.
+	against, like, before bits
+}
+
+// bits is a set of changes, by their number.
+type bits []uint64
+
+func (b bits) has(i int) bool { return b != nil && b[i/64]>>(i%64)&1 == 1 }
+
+func (b *bits) put(i, n int) {
+	if *b == nil {
+		*b = make(bits, (n+63)/64)
+	}
+	(*b)[i/64] |= 1 << (i % 64)
+}
+
+func (b bits) drop(i int) { b[i/64] &^= 1 << (i % 64) }
+
+// meets: some are in both.
+func (b bits) meets(o bits) bool {
+	for i := range min(len(b), len(o)) {
+		if b[i]&o[i] != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// both gives the numbers of those that are in both, from the lowest on.
+func (b bits) both(o bits) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		for i := range min(len(b), len(o)) {
+			for x := b[i] & o[i]; x != 0; x &= x - 1 {
+				if !yield(i*64 + mathbits.TrailingZeros64(x)) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// changes are those of all texts that decide together.
+type changes struct {
+	set   *hiss.Set
+	all   []*change
+	texts []bits // of each text
+	// strong are the numbers of all, those that prioritize lifts first: in their text, and
+	// among texts.
+	strong [2][]int
+	// tangled: what is made of them differs by what fits.
+	tangled bool
+	lines   int
 }
 
 // stages are the places in the order in which a message goes through them.
@@ -74,74 +134,125 @@ func (c *change) order(o *change) int {
 	return cmp.Or(c.rule.Part-o.rule.Part, c.rule.Pos-o.rule.Pos, c.at-o.at)
 }
 
-// ordered: something says which of the two is made first.
+// ordered: something says which of the two is made first. What one line of a sequence
+// says has no order, as elsewhere.
 func ordered(s *hiss.Set, a, b *hiss.Rule) bool {
 	if a.Part != b.Part {
 		return s.OldPolicy()
 	}
-	return s.InOrder(a.Part) || a.Seq > 0 && a.Seq == b.Seq
+	return s.InOrder(a.Part) || a.Seq > 0 && a.Seq == b.Seq && a.Pos != b.Pos
 }
 
-// maxMet is how many pairs of rules are asked whether both can fit. Of more than that it is
-// taken that they can.
-const maxMet = 1 << 17
+// maxMet is how many pairs of rules are asked whether both can fit, and maxFolded how many
+// letters are compared to find out whether two texts overlap. Of more than that it is taken
+// that they do.
+const maxMet, maxFolded = 1 << 17, 1 << 28
 
-// compare finds which changes do not go together, and which are the same one. saving: of
-// those that can both fit. Else that is asked for each request.
-func compare(s *hiss.Set, rules []*rule, saving bool) (all []*change) {
-	by := map[[2]string][]*change{}
-	for _, x := range rules {
-		for _, c := range changesOf(x, s.InOrder(x.Part) && !s.OldPolicy()) {
-			all = append(all, c)
-			k := [2]string{c.w.Direction, c.w.Where}
-			by[k] = append(by[k], c)
+// compare finds which changes do not go together, and which are the same one.
+func compare(s *hiss.Set, rules []*rule) *changes {
+	d := &changes{set: s}
+	by := map[[2]string][]int{}
+	keys := map[string]int{"": 0}
+	number := func(k string) int {
+		n, had := keys[k]
+		if !had {
+			n = len(keys)
+			keys[k] = n
 		}
+		return n
+	}
+	var was *hiss.Rule
+	for _, x := range rules {
+		if was == nil || was.Part != x.Part || was.Pos != x.Pos {
+			d.lines++
+		}
+		was = x.Rule
+		for _, c := range changesOf(x, s.InOrder(x.Part) && !s.OldPolicy()) {
+			c.line = d.lines
+			c.does, c.to, c.text = number("do "+hiss.DoKey(c.part.do)), number(hiss.NodeKey(c.part.do.Arg("to"))), number("text "+c.w.Pattern)
+			if c.w.Action == content.Replace && c.w.Field == nil && !c.w.Regex && !c.looks {
+				c.fold = folded(c.w.Pattern)
+				c.next = nexts(c.fold)
+			}
+			c.weight[0] = c.rule.Priority()
+			c.weight[1], _ = s.Weight(c.rule)
+			k := [2]string{c.w.Direction, c.w.Where}
+			by[k] = append(by[k], len(d.all))
+			d.all = append(d.all, c)
+		}
+	}
+	n := len(d.all)
+	for i, c := range d.all {
+		for len(d.texts) <= c.rule.Part {
+			d.texts = append(d.texts, make(bits, (n+63)/64))
+		}
+		d.texts[c.rule.Part].put(i, n)
 	}
 	type two struct{ a, b *hiss.Rule }
 	met := map[two]bool{}
 	meet := func(a, b *change) bool {
 		k := two{a.rule, b.rule}
-		if !saving || len(met) >= maxMet {
-			return true
-		}
 		is, had := met[k]
 		if !had {
+			if len(met) >= maxMet {
+				return true
+			}
 			is = hiss.Meet(a.rule, b.rule)
 			met[k] = is
 		}
 		return is
 	}
 	for _, list := range by {
-		slices.SortStableFunc(list, (*change).order)
-		for i, a := range list {
-			for _, b := range list[:i] {
-				if a.rule.Part == b.rule.Part && !b.looks && ordered(s, a.rule, b.rule) && hiss.Meet(a.rule, b.rule) {
+		slices.SortStableFunc(list, func(i, j int) int { return d.all[i].order(d.all[j]) })
+		for k, i := range list {
+			for _, j := range list[:k] {
+				a, b := d.all[i], d.all[j]
+				if a.rule.Part == b.rule.Part && !b.looks && ordered(s, a.rule, b.rule) && meet(a, b) {
 					a.chained, b.chained = true, true
+					if a.looks {
+						a.before.put(j, n)
+						b.looked, d.tangled = true, true
+					}
 				}
 			}
 		}
-		for i, a := range list {
-			for _, b := range list[:i] {
+		left := maxFolded
+		for k, i := range list {
+			for _, j := range list[:k] {
+				a, b := d.all[i], d.all[j]
 				switch {
 				case a.looks || b.looks || ordered(s, a.rule, b.rule):
 				case same(a, b):
-					a.like = append(a.like, b)
-				case collide(a, b) && meet(a, b):
-					a.against, b.against = append(a.against, b), append(b.against, a)
+					a.like.put(j, n)
+					d.tangled = true
+				case collide(a, b, &left) && meet(a, b):
+					a.against.put(j, n)
+					b.against.put(i, n)
+					d.tangled = true
 				}
 			}
 		}
 	}
-	return all
+	for k := range d.strong {
+		for i := range d.all {
+			d.strong[k] = append(d.strong[k], i)
+		}
+		slices.SortStableFunc(d.strong[k], func(i, j int) int { return d.all[j].weight[k] - d.all[i].weight[k] })
+	}
+	return d
 }
 
-// same: both do the same, so to do it twice is a mistake.
+// oneLine: both are in the same line, where a comma gives no order.
+func oneLine(a, b *change) bool { return a.line == b.line }
+
+// same: both do the same, so to do it twice is a mistake. Of two that rewrite the address
+// one counts, as of two redirects.
 func same(a, b *change) bool {
 	x, y := a.w, b.w
-	if stage(x) != stage(y) || x.Action != y.Action || a.chained || b.chained {
+	if stage(x) != stage(y) || x.Action != y.Action || (a.chained || b.chained) && !oneLine(a, b) || x.Into != nil || y.Into != nil {
 		return false
 	}
-	if hiss.SameDo(a.part.do, b.part.do) {
+	if a.does == b.does {
 		return true
 	}
 	if fills(a.part.do) || fills(b.part.do) {
@@ -154,18 +265,24 @@ func same(a, b *change) bool {
 		return *x.Slow == *y.Slow
 	case x.Action == content.Extension:
 		return *x.Run == *y.Run
+	case x.Field != nil && y.Field != nil:
+		return x.Remove == y.Remove && x.Replace == y.Replace && slices.Equal(*x.Field, *y.Field)
 	case x.Field != nil || y.Field != nil:
 		return false
 	}
-	return x.Replace == y.Replace && x.Pattern == y.Pattern && x.Regex == y.Regex
+	return x.Replace == y.Replace && a.text == b.text && x.Regex == y.Regex
 }
 
-// collide: what comes of two changes of the same place depends on their order.
-func collide(a, b *change) bool {
+// collide: what comes of two changes of the same place depends on their order. left is how
+// many letters can still be compared.
+func collide(a, b *change, left *int) bool {
 	x, y := a.w, b.w
+	a_, b_ := a.chained && !oneLine(a, b), b.chained && !oneLine(a, b)
 	switch {
 	case stage(x) != stage(y):
 		return false
+	case a.looked && b_, b.looked && a_:
+		return true // of two texts: what looks sees only what its own one made
 	case x.Action == content.Extension, x.Action == content.Slow:
 		return true
 	case x.Action == content.Header && y.Action == content.Header:
@@ -180,36 +297,53 @@ func collide(a, b *change) bool {
 		return fillsField(a) || fillsField(b) || !x.Field.Apart(*y.Field)
 	case x.Action == content.Append && y.Action == content.Append:
 		return true
-	case x.Action == content.Append && !b.chained, y.Action == content.Append && !a.chained:
+	case x.Action == content.Append && !b_, y.Action == content.Append && !a_:
 		return false // what is added is not searched
-	case x.Field != nil || y.Field != nil, a.chained || b.chained, x.Regex || y.Regex:
+	case x.Field != nil || y.Field != nil, a_ || b_, x.Regex || y.Regex:
 		return true
-	case hiss.SameNode(a.part.do.Arg("to"), b.part.do.Arg("to")):
+	case a.to == b.to:
 		return false // the one that begins first counts, and what is put there is the same
 	case a.part.do.Arg("text").Fills || b.part.do.Arg("text").Fills:
 		return true // it could be any text
 	}
-	return overlap(x.Pattern, y.Pattern)
+	*left -= len(a.fold) + len(b.fold)
+	return *left < 0 || reaches(a, b) || reaches(b, a)
 }
 
 func fillsName(c *change) bool  { return c.part.do.Arg("name").Fills }
 func fillsField(c *change) bool { return c.part.do.Arg("field").Fills }
 
-// overlap: there is a text in which one of them is found where the other one is too.
-// Capital letters make no difference.
-func overlap(a, b string) bool {
-	x, y := folded(a), folded(b)
-	if len(x) < len(y) {
-		x, y = y, x
-	}
-	// y stands in x, or begins before it or ends behind it.
-	for i := 1 - len(y); i < len(x); i++ {
-		from, to := max(i, 0), min(i+len(y), len(x))
-		if slices.Equal(x[from:to], y[from-i:to-i]) {
+// reaches: the text of b stands in that of a, or begins as that one ends.
+func reaches(a, b *change) bool {
+	n := 0
+	for _, r := range a.fold {
+		for n > 0 && b.fold[n] != r {
+			n = b.next[n-1]
+		}
+		if b.fold[n] == r {
+			n++
+		}
+		if n == len(b.fold) {
 			return true
 		}
 	}
-	return false
+	return n > 0
+}
+
+// nexts is, for each place in s, how much of its beginning also ends there.
+func nexts(s []rune) []int {
+	out := make([]int, len(s))
+	n := 0
+	for i := 1; i < len(s); i++ {
+		for n > 0 && s[n] != s[i] {
+			n = out[n-1]
+		}
+		if s[n] == s[i] {
+			n++
+		}
+		out[i] = n
+	}
+	return out
 }
 
 // folded has one letter for all that differ only in being a capital one.
@@ -231,17 +365,28 @@ func clashes(s *hiss.Set, outside bool) (out []hiss.Clash) {
 			rules = append(rules, x)
 		}
 	}
-	all := compare(s, rules, true)
-	had := map[*hiss.Rule]bool{}
-	for _, a := range all {
-		for _, b := range a.against {
-			if (a.rule.Part == b.rule.Part) == outside || had[a.rule] || weight(s, a, outside) != weight(s, b, outside) || a.order(b) < 0 {
+	d, k := compare(s, rules), 0
+	if outside {
+		k = 1
+	}
+	for _, a := range d.all {
+		for o, text := range d.texts {
+			if (o == a.rule.Part) == outside {
 				continue
 			}
-			had[a.rule] = true
-			out = append(out, hiss.Clash{One: a.rule, Other: b.rule, Change: true})
+			for j := range a.against.both(text) {
+				if b := d.all[j]; a.weight[k] == b.weight[k] && a.order(b) >= 0 {
+					out = append(out, hiss.Clash{One: a.rule, Other: b.rule, Change: true})
+					break
+				}
+			}
+			if n := len(out); n > 0 && out[n-1].One == a.rule {
+				break
+			}
 		}
 	}
+	// One for each line is enough.
+	out = slices.CompactFunc(out, func(a, b hiss.Clash) bool { return a.One == b.One })
 	if !outside {
 		out = append(out, back(rules)...)
 	}
@@ -250,25 +395,24 @@ func clashes(s *hiss.Set, outside bool) (out []hiss.Clash) {
 
 // back finds the lines of a sequence that change what an earlier one has let go already.
 func back(rules []*rule) (out []hiss.Clash) {
-	type span struct {
-		r           *hiss.Rule
-		least, most int
+	type line struct {
+		r  *hiss.Rule
+		at []int
 	}
-	by := map[int][]span{}
+	by := map[int][]line{}
 	for _, x := range rules {
 		if x.Seq == 0 {
 			continue
 		}
-		now := span{r: x.Rule, least: len(stages), most: -1}
+		now := line{r: x.Rule}
 		for _, c := range changesOf(x, false) {
-			n := stage(c.w)
-			now.least, now.most = min(now.least, n), max(now.most, n)
+			now.at = append(now.at, stage(c.w))
 		}
-		if now.most < 0 {
+		if now.at == nil {
 			continue
 		}
 		for _, was := range by[x.Seq] {
-			if now.most < was.least && hiss.Meet(was.r, now.r) {
+			if was.r.Pos != now.r.Pos && tooLate(was.at, now.at) && hiss.Meet(was.r, now.r) {
 				out = append(out, hiss.Clash{One: now.r, Other: was.r, Change: true, Back: true})
 				break
 			}
@@ -278,69 +422,119 @@ func back(rules []*rule) (out []hiss.Clash) {
 	return out
 }
 
-// weight is what prioritize says of a change, in its text or outside of it.
-func weight(s *hiss.Set, c *change, outside bool) int {
-	if outside {
-		n, _ := s.Weight(c.rule)
-		return n
+// tooLate: some of what the later line changes goes before what the earlier one does. was and
+// now are numbers of stages. An extension that is asked about the request and the answer
+// goes around what is between. Messages go both ways at any time.
+func tooLate(was, now []int) bool {
+	upload := func(n int) bool { return stages[n][0] == content.Upload }
+	message := func(n int) bool { return stages[n][1] == content.InMessage }
+	for _, n := range now {
+		for _, m := range was {
+			if n < m && upload(n) == upload(m) {
+				return true
+			}
+		}
+		if upload(n) && !message(n) && !slices.ContainsFunc(was, func(m int) bool { return upload(m) || message(m) }) {
+			return true
+		}
 	}
-	return c.rule.Priority()
+	return false
 }
 
 // kept are those of the changes that are made, for the rules that fit. against: two of
 // different texts do not go together, and nothing tells which one counts.
-func kept(s *hiss.Set, all []*change, fits func(*hiss.Rule) bool) (out map[*content.Rule]bool, one, against *hiss.Rule) {
-	var list []*change
-	for _, c := range all {
-		if fits(c.rule) {
-			list = append(list, c)
+func (d *changes) kept(fits func(*hiss.Rule) bool) (out bits, one, against *hiss.Rule) {
+	n := len(d.all)
+	left := make(bits, (n+63)/64)
+	var was *hiss.Rule
+	yes := false
+	for i, c := range d.all {
+		if c.rule != was {
+			was, yes = c.rule, fits(c.rule)
+		}
+		if yes && !c.looks {
+			left.put(i, n)
 		}
 	}
-	for _, outside := range []bool{false, true} {
-		strong := slices.Clone(list)
-		slices.SortStableFunc(strong, func(a, b *change) int { return weight(s, b, outside) - weight(s, a, outside) })
-		gone := map[*change]bool{}
-		for i, a := range strong {
-			for _, b := range strong[:i] {
-				if gone[b] || (a.rule.Part == b.rule.Part) == outside || !slices.Contains(a.against, b) {
+	for k, strong := range d.strong {
+		stand := make(bits, len(left)) // of those that were looked at, what is not gone
+		for _, i := range strong {
+			if !left.has(i) {
+				continue
+			}
+			a, gone := d.all[i], false
+			for o, text := range d.texts {
+				if (o == a.rule.Part) == (k == 1) {
 					continue
 				}
-				if gone[a] = true; weight(s, a, outside) == weight(s, b, outside) {
-					if gone[b] = true; against == nil {
-						one, against = b.rule, a.rule
+				for j := range a.against.both(stand) {
+					if !text.has(j) {
+						continue
+					}
+					gone = true
+					if b := d.all[j]; a.weight[k] == b.weight[k] {
+						if stand.drop(j); against == nil {
+							one, against = b.rule, a.rule
+						}
 					}
 				}
 			}
+			if !gone {
+				stand.put(i, n)
+			}
 		}
-		list = slices.DeleteFunc(list, func(c *change) bool { return gone[c] })
+		left = stand
 	}
-	out = map[*content.Rule]bool{}
-	for _, c := range list {
-		if !slices.ContainsFunc(c.like, func(o *change) bool { return out[o.w] }) {
-			out[c.w] = true
+	out = make(bits, len(left))
+	for i, c := range d.all {
+		if left.has(i) && !c.like.meets(out) {
+			out.put(i, n)
 		}
 	}
 	return out, one, against
 }
 
-// place says where a change stands among those of its place, see content.Rule.Together:
-// what only looks comes first, then what has no order, and what is added at the end last.
-func (d *Rules) place(x *rule, w *content.Rule, c *change) (rank, together int) {
+// spot is where a change stands among those of its place. together: see
+// content.Rule.Together.
+type spot struct{ part, rank, line, end, together int }
+
+func (a spot) order(b spot) int {
+	return cmp.Or(a.part-b.part, a.rank-b.rank, a.line-b.line, a.end-b.end, a.together-b.together)
+}
+
+// place is that spot: what only looks comes first, as it sees what came. Then those that
+// have an order, then those that have none, and last what is added at the end.
+func (d *Rules) place(x *rule, p *part, w *content.Rule, c *change) (s spot) {
+	end := w.Action == content.Append && w.Field == nil
+	group := w.Action == content.Replace && w.Field == nil && w.Into == nil
 	old := d.set.OldPolicy()
-	switch {
-	case old && d.set.InOrder(x.Part), c != nil && c.chained:
-		rank = 2
-	case c == nil || c.looks:
-		return 0, 0
-	case w.Action == content.Append && w.Field == nil:
-		rank = 3
-	case w.Action == content.Replace && w.Field == nil && w.Into == nil:
-		if old { // the texts have an order
-			return 1, 1 + x.Part
-		}
-		return 1, 1
-	default:
-		rank = 1
+	if old { // the texts have an order
+		s.part = x.Part
 	}
-	return rank, 0
+	if n, had := d.fakes[p]; had {
+		return spot{line: n}
+	}
+	switch {
+	case old && d.set.InOrder(x.Part):
+	case c == nil || c.looks:
+		if s.rank = 1; p.do.Name == "record" && !d.set.InOrder(x.Part) {
+			s.rank = 0 // also if another one blocks it
+		}
+	case c.chained:
+		s.rank = 2
+		if !d.set.InOrder(x.Part) {
+			if s.line = c.line; end {
+				s.end = 1
+			} else if group {
+				s.together = len(d.changes.texts) + 1 + c.line
+			}
+		}
+	case end:
+		s.rank = 4
+	case group:
+		s.rank, s.together = 3, 1+s.part
+	default:
+		s.rank = 3
+	}
+	return s
 }

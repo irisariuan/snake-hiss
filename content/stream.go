@@ -3,6 +3,7 @@ package content
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -112,6 +113,20 @@ type finder struct {
 	none   []bool  // there is no more
 }
 
+// skip goes on for one of the rules from a place behind the match that next gave.
+func (f *finder) skip(r *Rule, from int) { f.look(slices.Index(f.rules, r), from) }
+
+// look finds the next match of the rule i.
+func (f *finder) look(i, pos int) {
+	at := f.rules[i].find(f.b, f.low, pos)
+	for k := range at {
+		if at[k] >= 0 {
+			at[k] += pos
+		}
+	}
+	f.found[i], f.none[i] = at, at == nil
+}
+
 // next is the match at or after pos that begins first, and of those the longest one. Its
 // places are those in b. nil: there is none.
 func (f *finder) next(pos int) (r *Rule, loc []int) {
@@ -119,21 +134,12 @@ func (f *finder) next(pos int) (r *Rule, loc []int) {
 		f.found, f.none = make([][]int, len(f.rules)), make([]bool, len(f.rules))
 	}
 	for i, x := range f.rules {
-		if f.none[i] {
-			continue
+		if !f.none[i] && (f.found[i] == nil || f.found[i][0] < pos) {
+			f.look(i, pos)
 		}
 		at := f.found[i]
-		if at == nil || at[0] < pos {
-			if at = x.find(f.b, f.low, pos); at == nil {
-				f.none[i] = true
-				continue
-			}
-			for k := range at {
-				if at[k] >= 0 {
-					at[k] += pos
-				}
-			}
-			f.found[i] = at
+		if f.none[i] {
+			continue
 		}
 		if loc == nil || at[0] < loc[0] || at[0] == loc[0] && at[1] > loc[1] {
 			r, loc = x, at
@@ -143,7 +149,9 @@ func (f *finder) next(pos int) (r *Rule, loc []int) {
 }
 
 // together is b with the matches of several rules replaced at once, and the rule of each.
-func together(rules []*Rule, b []byte) (out string, hits []*Rule) {
+// A match that ok refuses is none, so it does not keep another one from being made. It is
+// told where the match is and what is put there.
+func together(rules []*Rule, b []byte, ok func(from, to int, put []byte) bool) (out string, hits []*Rule) {
 	f := finder{rules: rules, b: b, low: lowerASCII(nil, b)}
 	var to []byte
 	pos := 0
@@ -152,8 +160,13 @@ func together(rules []*Rule, b []byte) (out string, hits []*Rule) {
 		if r == nil {
 			break
 		}
+		put := r.expand(nil, b, loc)
+		if !ok(loc[0], loc[1], put) {
+			f.skip(r, loc[0]+1)
+			continue
+		}
 		hits = append(hits, r)
-		to = r.expand(append(to, b[pos:loc[0]]...), b, loc)
+		to = append(append(to, b[pos:loc[0]]...), put...)
 		pos = loc[1]
 	}
 	return string(append(to, b[pos:]...)), hits

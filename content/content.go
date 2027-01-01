@@ -16,6 +16,7 @@
 package content
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"net/url"
@@ -295,6 +296,7 @@ func pathUnder(pat, path string) bool {
 // of FakeFor are not among them.
 func Pick(rules []*Rule, q Request, direction, where string) []*Rule {
 	var out []*Rule
+	q.Asked = &Done{}
 	for _, r := range rules {
 		if r.Direction == direction && r.Where == where && r.Action != Fake {
 			if r = r.of(q); r != nil {
@@ -324,20 +326,22 @@ func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule
 			continue
 		}
 		full := []byte(begins(u) + host + u.RequestURI())
-		put := func(to string) {
+		put := func(to string) bool {
 			// The request stays with this site: only the path and
 			// query of the result are used.
-			if n, err := url.Parse(to); err == nil && strings.HasPrefix(n.Path, "/") {
-				u.Path, u.RawPath, u.RawQuery = n.Path, n.RawPath, n.RawQuery
+			n, err := url.Parse(to)
+			if err != nil || !strings.HasPrefix(n.Path, "/") {
+				return false
 			}
+			u.Path, u.RawPath, u.RawQuery = n.Path, n.RawPath, n.RawQuery
+			return true
 		}
-		if n > 1 {
-			to, hits := together(at, full)
-			for _, r := range hits {
-				hit(r)
-			}
-			if len(hits) > 0 {
-				put(to)
+		if r.Together > 0 && !r.Regex {
+			to, hits := togetherURL(at, full, len(begins(u))+len(host))
+			if len(hits) > 0 && put(to) {
+				for _, r := range hits {
+					hit(r)
+				}
 			}
 			continue
 		}
@@ -358,6 +362,30 @@ func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule
 	return led, false
 }
 
+// togetherURL is together for an address, of which the first bytes are the site: that one
+// stays, so a match that changes it is none.
+func togetherURL(rules []*Rule, full []byte, site int) (string, []*Rule) {
+	with := func(from, to int, put []byte) string { return string(full[:from]) + string(put) + string(full[to:]) }
+	stays := func(from, to int, put []byte) bool {
+		return from >= site || strings.HasPrefix(with(from, to, put), string(full[:site]))
+	}
+	to, hits := together(rules, full, stays)
+	good := func(to string) bool {
+		n, err := url.Parse(to)
+		return err == nil && strings.HasPrefix(n.Path, "/") && strings.HasPrefix(to[min(site, len(to)):], "/")
+	}
+	if good(to) || len(hits)*len(full) > maxURLs {
+		return to, hits
+	}
+	// Something that was put there is no address: only that is left out.
+	return together(rules, full, func(from, to int, put []byte) bool {
+		return stays(from, to, put) && good(with(from, to, put))
+	})
+}
+
+// maxURLs is how many bytes are read to find out which change makes no address.
+const maxURLs = 1 << 24
+
 // EditHeaders applies the picked rules to h in place and reports a block.
 // hit is called once per match.
 func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
@@ -375,20 +403,25 @@ func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
 			name := strings.ToLower(k)
 			for i, v := range vs {
 				line := []byte(name + ": " + v)
-				put := func(to string) {
-					// Only the value may change; a result that is no
-					// longer this header's line is not applied.
-					if nv, ok := strings.CutPrefix(to, name+": "); ok && !strings.ContainsAny(nv, "\r\n\x00") {
-						h[k][i] = nv
-					}
+				// Only the value may change; a result that is no
+				// longer this header's line is not applied.
+				value := func(to string) (string, bool) {
+					nv, ok := strings.CutPrefix(to, name+": ")
+					return nv, ok && !strings.ContainsAny(nv, "\r\n\x00")
 				}
-				if n > 1 {
-					to, hits := together(at, line)
-					for _, r := range hits {
-						hit(r)
-					}
-					if len(hits) > 0 {
-						put(to)
+				if r.Together > 0 && !r.Regex {
+					to, hits := together(at, line, func(from, to int, put []byte) bool {
+						if from >= len(name)+2 {
+							return !bytes.ContainsAny(put, "\r\n\x00")
+						}
+						_, ok := value(string(line[:from]) + string(put) + string(line[to:]))
+						return ok
+					})
+					if nv, ok := value(to); ok && len(hits) > 0 {
+						h[k][i] = nv
+						for _, r := range hits {
+							hit(r)
+						}
 					}
 					continue
 				}
@@ -403,7 +436,9 @@ func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
 				case Block:
 					return true
 				case Replace:
-					put(r.replaced(line, locs))
+					if nv, ok := value(r.replaced(line, locs)); ok {
+						h[k][i] = nv
+					}
 				}
 			}
 		}

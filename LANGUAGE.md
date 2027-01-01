@@ -649,7 +649,10 @@ This makes `b c` out of `a b`, whichever of the two you write first.
   only if both put the same text there.
 - `prioritize` helps here too: of two changes that do not go together, the one of the line
   with the higher number is made, and the other one is left out for that request.
-- Conditions, `record` and `drop` see what came, not what was made of it.
+- Conditions, `record` and `drop` see what came, not what was made of it. `record` also
+  counts for a request that `drop` blocks.
+- `replace` changes neither the name of a header nor the site of an address, and puts in
+  nothing that is not allowed there. Such a place is left as it is, and all others are made.
 
 **When the order matters, write it.** The lines in `sequence { }` are done from top to bottom,
 and each sees what those before it made:
@@ -664,14 +667,15 @@ sequence {
 ```
 
 - A line that does not fit, or finds nothing, is skipped, and the next one goes on.
+- Only the lines have an order. Several actions of one line have none, as everywhere.
 - The conditions of all its lines are asked before the first one does anything.
 - In policy rules it is for `set`: of two lines that give one variable a value, the last one
   that fits counts.
 - It does not change which of `drop`, `redirect`, `fake`, `rewrite` and `route` counts.
 - It can stand in an `if` or a place block, and an `if` can stand in it. Names are given
   outside of it, and it has no other `sequence` in it.
-- A part that has left already cannot be changed: a line for the headers stands before one
-  for the body, and one for the request before one for the answer.
+- A request goes before its answer. In both, an extension is asked first, then come the
+  headers and then the body. A sequence that says it the other way round is refused.
 - If more than one of its lines changes the same text, no line outside of it can change that
   text for the same requests.
 
