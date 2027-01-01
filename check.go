@@ -173,6 +173,7 @@ type Rule struct {
 	all      bool
 	asked    bool     // Action.Asked
 	start    *Trigger // what it starts with, if the line says so
+	plain    bool     // it asks no function of an extension
 }
 
 // Set are the rules of a text.
@@ -683,6 +684,7 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 		}
 	}
 	r.Target = both(cond, n)
+	r.plain = !c.asksCall(r.Target)
 	if k := size(r.Target); c.asked+k <= maxAsked {
 		c.asked += k
 	} else {

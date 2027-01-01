@@ -54,9 +54,16 @@ func CompileHiss(text string, asn ASNPrefixes) (d *Rules, errs []error) {
 // CompileHissAll is CompileHiss for a policy that uses rule lists: the texts are
 // its own rules and those of each list, and decide together (hiss.Join).
 func CompileHissAll(texts []string, asn ASNPrefixes) (d *Rules, errs []error) {
+	return CompileHissWith(texts, asn, nil)
+}
+
+// CompileHissWith is CompileHissAll for a device that has these extensions. What is
+// wrong with the names of theirs is in Set().OnSave. nil: what a rule asks their
+// functions has no answer.
+func CompileHissWith(texts []string, asn ASNPrefixes, have hiss.Extensions) (d *Rules, errs []error) {
 	var sets []*hiss.Set
 	for _, text := range texts {
-		set, bad := hiss.Compile(text, hiss.Connections)
+		set, bad := hiss.CompileWith(text, hiss.Connections, have)
 		sets, errs = append(sets, set), append(errs, bad...)
 	}
 	set, err := hiss.Join(sets...)
@@ -89,6 +96,11 @@ func CompileHissAll(texts []string, asn ASNPrefixes) (d *Rules, errs []error) {
 			}
 		}
 	})
+	for _, u := range p.set.Uses {
+		if !slices.ContainsFunc(p.extensions, func(name string) bool { return match.ExtensionKey(name) == match.ExtensionKey(u.Extension) }) {
+			p.extensions = append(p.extensions, u.Extension)
+		}
+	}
 	for _, r := range p.set.Rules {
 		d.routes = d.routes || r.Does("route") != nil || r.Does("redirect") != nil
 		p.lookups = p.lookups || r.Trigger == "lookup"
@@ -202,7 +214,73 @@ func (p *program) ask(policy int, f Flow) *asked {
 		v, ok := a.vars[name]
 		return v, ok
 	}}
+	a.c.Call, a.c.Silent = a.call, a.silent
 	return a
+}
+
+// call tells the answer of a function of an extension.
+func (a *asked) call(q *hiss.Call) (v hiss.Value, ok bool) {
+	if a.f.NoSteps {
+		return v, false
+	}
+	t, _ := a.f.Extensions.answer(q)
+	a.failed = a.failed || t.Failed
+	return t.Value, !t.Failed && !t.Watches
+}
+
+// silent: the extension only watches, or what it does not answer will not be known.
+func (a *asked) silent(q *hiss.Call) bool {
+	if a.f.NoSteps {
+		return false
+	}
+	t, _ := a.f.Extensions.answer(q)
+	return t.Watches || t.Failed && !a.maybe
+}
+
+// waits goes through the questions to functions on which it hangs whether the rule
+// fits, by any way that leads to it (look, leaves), until f says false.
+func (a *asked) waits(r *hiss.Rule, f func(q *hiss.Call) bool) {
+	c := a.c
+	if r.Out {
+		c = a.outs()
+	}
+	c.Names = a.f.Names
+	on := true
+	each := func() {
+		if on {
+			a.set.EachWait(r, &c, func(q *hiss.Call) bool { on = f(q); return on })
+		}
+	}
+	each()
+	if a.f.Lead.IsValid() && !r.Out {
+		was := c.Addr
+		c.Addr = a.f.Lead
+		each()
+		c.Addr = was
+	}
+	if len(a.f.Names) == 0 && len(a.f.Reverse) > 0 && a.steps.reverse {
+		c.Names = a.f.Reverse
+		each()
+	}
+}
+
+// asks is the first question whose answer could change the decision; nil: none.
+func (a *asked) asks(open []*hiss.Rule, v *view) (out *hiss.Call) {
+	for _, r := range open {
+		if !a.matters(r, v) {
+			continue
+		}
+		a.waits(r, func(q *hiss.Call) bool {
+			if _, asked := a.f.Extensions.answer(q); !asked {
+				out = q
+			}
+			return out == nil
+		})
+		if out != nil {
+			return out
+		}
+	}
+	return nil
 }
 
 func (a *asked) fact(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bool) {
@@ -255,14 +333,21 @@ func (a *asked) fact(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bo
 // not known, where the other rules take that for a no: !not 10.0.0.0/8 leaves no
 // lookup out.
 func (a *asked) leaves(names []string) (left bool, open []*hiss.Rule) {
+	c := a.outs()
+	c.Names = names
+	one, open := a.set.LeavesOut(&c)
+	return one != nil, open
+}
+
+// outs is the case for the lines with !.
+func (a *asked) outs() hiss.Case {
 	c := a.c
-	c.Names, c.NoAddr = names, false
+	c.NoAddr = false
 	c.Network = func(as string, ip netip.Addr) (bool, bool) {
 		list := a.asns[as]
 		return list != nil && list.Contains(ip), list != nil
 	}
-	one, open := a.set.LeavesOut(&c)
-	return one != nil, open
+	return c
 }
 
 // view is what the rules say of a flow, by all that it can be asked of.
@@ -313,20 +398,28 @@ func (p *program) match(policy int, f Flow) Answer {
 		return p.decided(&v.d)
 	}
 	open := append(outs, v.open...)
+	var stop *hiss.Rule // blocks, as an extension with on_fail: drop failed
 	if a.failed {
-		if a.needs != "" && slices.ContainsFunc(open, func(r *hiss.Rule) bool { return a.matters(r, &v.d) }) {
+		// A route for the address that a redirect leads to can come before its drop.
+		ask := append(slices.Clone(open), v.lead.Waiting()...)
+		if a.needs != "" && slices.ContainsFunc(ask, func(r *hiss.Rule) bool { return a.matters(r, &v) }) {
 			f.Extensions.note(a.needs)
+		} else if q := a.asks(ask, &v); q != nil && f.Extensions != nil && f.Extensions.call == nil {
+			f.Extensions.call = q
+		}
+		if i := slices.IndexFunc(open, func(r *hiss.Rule) bool { return a.drops(r, &v) }); i >= 0 {
+			stop = open[i]
 		}
 		b := *a
 		b.maybe = false
-		b.c.Ask, b.c.Names = b.fact, f.Names
+		b.c.Ask, b.c.Call, b.c.Silent, b.c.Names = b.fact, b.call, b.silent, f.Names
 		a = &b
 		v = p.look(a, f)
 	}
 	d := &v.d
 	f = v.f
 
-	out := p.unsure(a, &v, open)
+	out := p.unsure(a, &v, open, stop)
 	if out.What == None {
 		unsure := out.Unsure
 		if out = p.decided(d); out.What == None {
@@ -345,8 +438,9 @@ func (p *program) match(policy int, f Flow) Answer {
 
 // matters: what an extension says about r could change the decision. Nothing is
 // asked of a script when the answer is certain without it.
-func (a *asked) matters(r *hiss.Rule, d *hiss.Decision) bool {
-	return r.Out || r.Does("set") != nil || d.One == nil || !d.Sure() || what(r) == "drop" && what(d.One) != "drop"
+func (a *asked) matters(r *hiss.Rule, v *view) bool {
+	return r.Out || r.Does("set") != nil || v.d.One == nil || slices.Contains(v.d.Waiting(), r) || slices.Contains(v.lead.Waiting(), r) ||
+		a.keys[r] != "" && what(r) == what(v.d.One) // it says the same, and is kept (for:)
 }
 
 func what(r *hiss.Rule) string {
@@ -415,15 +509,13 @@ func blocks(d *hiss.Decision) *hiss.Rule {
 // else a rule that blocks counts while it could still fit: what is not known
 // never opens a way. open are the rules that could fit if the extensions that
 // failed had said something, those with ! too.
-func (p *program) unsure(a *asked, v *view, open []*hiss.Rule) (out Answer) {
+func (p *program) unsure(a *asked, v *view, open []*hiss.Rule, stop *hiss.Rule) (out Answer) {
 	d, f := &v.d, v.f
 	if what(d.One) == "drop" {
 		return out
 	}
-	if a.failed && !f.PastDrops {
-		if i := slices.IndexFunc(open, func(r *hiss.Rule) bool { return a.drops(r.Target) }); i >= 0 {
-			return Answer{What: Drop, Rule: p.text(open[i])}
-		}
+	if stop != nil && !f.PastDrops {
+		return Answer{What: Drop, Rule: p.text(stop)}
 	}
 	if !f.Lookup { // blocking is for connections
 		if r := cmp.Or(blocks(d), blocks(&v.lead)); r != nil {
@@ -484,8 +576,22 @@ func (a *asked) whom(names []string) hiss.Case {
 	}}
 }
 
-// drops: an extension that failed and has on_fail: drop is asked in n.
-func (a *asked) drops(n *hiss.Node) bool {
+// drops: the rule asks an extension that failed, with on_fail: drop.
+func (a *asked) drops(r *hiss.Rule, v *view) (out bool) {
+	if a.matters(r, v) { // else nobody asked
+		if a.dropsIn(r.Target) {
+			return true
+		}
+		a.waits(r, func(q *hiss.Call) bool {
+			t, _ := a.f.Extensions.answer(q)
+			out = q.Drop && t.Failed
+			return !out
+		})
+	}
+	return out
+}
+
+func (a *asked) dropsIn(n *hiss.Node) bool {
 	if n.Op == hiss.OpFact && n.Text == "extension" {
 		for _, x := range n.Args {
 			if x.Name == "on_fail" && x.Value.Value().Text == "drop" {
@@ -494,7 +600,7 @@ func (a *asked) drops(n *hiss.Node) bool {
 			}
 		}
 	}
-	return slices.ContainsFunc(n.Kids, a.drops)
+	return slices.ContainsFunc(n.Kids, a.dropsIn)
 }
 
 // reverse adds what the names say that the address itself has. They count for a
@@ -956,6 +1062,19 @@ func (d *Rules) Joined(s *Sessions, policy int, network string, on bool) {
 	a.f.Facts = func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
 		return hiss.Yes(in["name"].Value().Text == network), fact == "network"
 	}
+	x := d.hiss.set.Decide(&a.c)
+	d.hiss.do(a, d.hiss.set.Steps(&x))
+}
+
+// Started tells rules in Hiss that an extension started one of its triggers, with a
+// text, while it looked at the traffic of f.Device. Of f only Sessions and Facts count
+// too.
+func (d *Rules) Started(policy int, f Flow, extension, trigger, text string) {
+	if d.hiss == nil {
+		return
+	}
+	a := d.hiss.ask(policy, Flow{Device: f.Device, Sessions: f.Sessions, Facts: f.Facts})
+	a.c.Trigger, a.c.With = hiss.Started(extension, trigger), text
 	x := d.hiss.set.Decide(&a.c)
 	d.hiss.do(a, d.hiss.set.Steps(&x))
 }

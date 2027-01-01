@@ -746,6 +746,7 @@ hidden order (standard 17).
 | **Above a `drop`** | A higher number lifts a line above a `drop`, as you wrote it down. The editor shows each block that it lifts. |
 | **Changes that collide** | `replace("a", "b")` and `replace("a", "c")` in two lines: only the one with the higher number is done. What does not collide is done in any case. |
 | **Not known yet** | If a line with a higher number could still match, nothing is decided, and the traffic waits or stops (standard 8). |
+| **Kept (`for:`)** | What is kept keeps the number of its line: a route above a `drop` stays above it until its time is over. |
 | **`!`** | stands above all numbers: it leaves the site to other policies, and has no `->`. |
 | **Protection** | It compares lines of rules, and nothing else. The kill switch, the tunnel, and the privacy settings of a policy are not rules, and no number reaches them. |
 | **Refused** | alone on a line (`-> prioritize(10)`); twice; with `!`; a broken number |
