@@ -101,7 +101,8 @@ pairs of rules, each for 20 connections. All hold.
 
 | Where | What is different |
 |---|---|
-| Something is not known yet, as the port at a lookup | There is a third answer, "not known". The laws above hold with it. But `x or not x` is then also not known instead of always true, and the connection waits (standard 8). |
+| Something is not known yet, as the port at a lookup | There is a third answer, "not known". The laws above hold with it. But `x or not x` is then also not known instead of always true, and the connection waits (standard 8). Two lines can also wait where one line with `or` would not. What is done in the end is the same. |
+| Lines that overlap, with the same action and different arguments, as `drop` and `drop(reply: pretend)` | The first line says how it is done, as today. What is done is the same. |
 | The same change in two lines, for sites that overlap | `a.example, www.a.example -> append("x")` adds it once, as it is one rule. Two lines are two rules, so it is added twice. The same goes for all actions that are not a decision, such as `replace` and `run`. |
 | Two changes of the same text | *f(g(x))* is not *g(f(x))*: they go from top to bottom (17). |
 | `then` | is a sequence, and shares nothing out (11). |
@@ -362,7 +363,7 @@ www.a.example                   -> redirect(y.example)
 | Different destinations, and they overlap in part: `a.example` and `port == 443` | refused, with `and not` for the later line |
 | Snake cannot tell whether they overlap: `~ads` and `/shop/`, or a name and an address | counts as an overlap, so it is refused, with the same offer: `/shop/ and not ~ads` |
 | `redirect(x.example\|y.example)` | refused: that is two destinations |
-| A policy and its rule lists | The policy's own lines come first, as today, as you cannot always change a list. Inside of one text nothing depends on the order. |
+| A policy and its rule lists | The policy's own lines come first, as today, as you cannot always change a list. Inside of one text no destination depends on the order. |
 
 It is the same for `fake` and `rewrite`. `!` and `drop` come before all of them, as today:
 a connection that is dropped needs no destination. It costs no protection, as the tunnel
