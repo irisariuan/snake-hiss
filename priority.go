@@ -110,6 +110,10 @@ func (s *Set) over(r, o *Rule) int {
 	return cmp.Or(rp-op, rn-on)
 }
 
+// Over compares two rules that exclude each other by their numbers, and by their order in
+// version 2: above 0, if r comes before o.
+func (s *Set) Over(r, o *Rule) int { return s.over(r, o) }
+
 // Weight are the numbers of a rule as they count outside of its text: that of
 // prioritize, and that of its action.
 func (s *Set) Weight(r *Rule) (priority, number int) {
