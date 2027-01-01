@@ -294,7 +294,7 @@ $browsers and games.example -> drop
 ```
 
 A `const` never changes. A `fn` has a type for each of its values and only works
-out an answer: a target, or the name of what to do. It does nothing by itself. A `var`
+out an answer: a site, a condition, or the name of what to do. It does nothing by itself. A `var`
 changes while Snake runs, for each device, and stays of the type it began with:
 
 <!-- check: connections -->

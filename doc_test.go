@@ -3,6 +3,7 @@ package hiss
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,9 +66,10 @@ func TestGlossary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, n, same := string(b), 0, 0
+	doc, n, same, tables := string(b), 0, 0, 0
 	rows := map[string]map[string]string{"connections": {}, "interception": {}} // by the name in front
 	for _, m := range tableRe.FindAllStringSubmatch(doc, -1) {
+		tables++
 		for _, l := range strings.Split(m[3], "\n")[2:] {
 			c := cells(l)
 			rule := codes(c[len(c)-1])
@@ -85,11 +87,14 @@ func TestGlossary(t *testing.T) {
 				}
 				n++
 				rows[place][codes(c[0])] += l
-				if name := codes(c[0]); name != "" && !strings.Contains(rule, name) {
-					t.Errorf("the example of %s does not have it: %s", name, rule)
+				if names := strings.Split(codes(c[0]), "\n"); !slices.ContainsFunc(names, func(name string) bool { return strings.Contains(rule, name) }) {
+					t.Errorf("the example of %s does not have it: %s", names, rule)
 				}
 			}
 		}
+	}
+	if tables != strings.Count(doc, "<!-- ") {
+		t.Errorf("only %d of the tables are read: an empty line goes behind <!-- -->", tables)
 	}
 	if n < 80 || same < 10 {
 		t.Errorf("only %d examples and %d pairs found", n, same)
@@ -110,7 +115,9 @@ func TestGlossary(t *testing.T) {
 			}
 		}
 		for _, x := range p.Triggers {
-			has(x.Name, nil)
+			if has(x.Name, nil); !strings.Contains(rows[place][x.Name], "`on "+x.Name+"(") {
+				t.Errorf("%s: the trigger %s is missing", place, x.Name)
+			}
 		}
 		for _, x := range p.Facts {
 			has(x.Name, append([]Param{{Name: x.Name, Words: x.Words}}, x.Params...))
@@ -125,8 +132,13 @@ func TestGlossary(t *testing.T) {
 		}
 	}
 	for _, k := range strings.Split(typeNames, ", ") {
-		if !strings.Contains(doc, "| `"+k+"` |\n") {
+		m := regexp.MustCompile("(?m)^\\| .* \\| (.*) \\| `" + k + "` \\|$").FindStringSubmatch(doc)
+		if m == nil {
 			t.Errorf("the type %s of a fn is missing", k)
+			continue
+		}
+		for _, x := range strings.Split(codes(m[1]), "\n") {
+			must(t, "const who = 'x'\nfn f(x: "+k+") = a.example\nf("+x+") -> drop", Connections)
 		}
 	}
 }
