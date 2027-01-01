@@ -1,9 +1,11 @@
 package hiss
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/irisariuan/snake-hiss/suggest"
 )
@@ -57,6 +59,12 @@ func TestNights(t *testing.T) {
 		{"if time in 08:00..20:00 {\na.example and night_of == fri and time in 18:00..19:00 -> drop\n}", ""},
 		{"if time in 08:00..20:00 {\na.example and night_of == fri -> drop\n}", noon},
 		{"a.example and weekday == fri and time in 22:00..07:00 and time > 12:00 -> drop", ""},
+		{"a.example and weekday == fri and time in 22:00..07:00 and time != 22:00 -> drop", past},
+		{"a.example and weekday == fri and time in 22:00..07:00 and not (time in 06:30..07:30) -> drop", past},
+		{"a.example and weekday == fri and time in 20:00..08:00 and time in 22:00..07:00 -> drop", past},
+		{"a.example and ((night_of == fri and time >= 09:00 and time <= 11:00) or port == 1) -> drop", ""},
+		{"a.example and night_of == fri and time in 08:00..20:00 and not (time < 18:00 or port == 1) -> drop", ""},
+		{"a.example and night_of == fri and time in 09:00..17:00 and (time < 11:00 or port == 1) -> drop", noon},
 		{"a.example and night_of == someday -> drop", "someday"},
 		{"@rules 2\na.example and night_of == fri -> drop", old},
 		{"@rules 2\na.example and weekday == fri and time in 22:00..07:00 -> drop", ""},
@@ -66,5 +74,24 @@ func TestNights(t *testing.T) {
 		if len(errs) > 0 != (x.want != "") || x.want != "" && !strings.Contains(errs[0].Error(), x.want) {
 			t.Errorf("%s\n%v\nwant %q", x.rules, errs, x.want)
 		}
+	}
+}
+
+func TestNightsAreQuick(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("const big = port != 1")
+	for i := range 20000 {
+		fmt.Fprintf(&b, " and port != %d", i+2)
+	}
+	b.WriteString("\nconst days = time in 22:00..07:00" + strings.Repeat(" and weekday != mon", 100) + "\n")
+	for i := range 10 {
+		fmt.Fprintf(&b, "a%d.example and $big and $days and time > 12:00 -> drop\n", i)
+	}
+	began := time.Now()
+	if _, errs := Compile(b.String(), Connections); len(errs) > 0 {
+		t.Error(errs)
+	}
+	if took := time.Since(began); took > 8*time.Second {
+		t.Error(took)
 	}
 }
