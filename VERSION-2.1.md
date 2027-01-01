@@ -630,7 +630,7 @@ for two lines whose sites overlap.
 |---|---|
 | `replace`, `remove` in the same part | both look for plain texts, and these can never overlap: none is in the other, and none begins as the other ends. A regular expression beside another change of the same part is refused. |
 | the same, and both put the same text there | always, for plain texts, also if they overlap: the match that begins first counts, then the longest. `replace("ab", "x"), replace("bc", "x")` makes `xc` out of `abc`, in any order. |
-| the same, and a text to look for has a `$name` in it | A `const` is known when you save, so it is like any text. A `var`, or a part of the request such as `$path`, can become anything: then only if both put the same text there. `replace("$v", "b"), replace("$w", "b")` is fine, `replace("$v", "b"), replace("$w", "c")` is refused. The ways out are a `const`, or `then`. |
+| the same, and a text to look for has a `$name` in it | A `const` is known when you save, so it is like any text. For a `var` Snake looks for a proof, see below. A part of the request such as `$path` can be anything. |
 | `replace` or `remove`, and `append` | always: what is added is not searched |
 | `append` twice, `add_header` twice with one name | only if they add the same |
 | `set_field`, `append_field`, `remove_field` | the fields are different, and none is inside of the other. Beside a `replace` of the same body they are refused. |
@@ -640,6 +640,21 @@ for two lines whose sites overlap.
 | `slow` twice | only if they say the same |
 | `drop`, `record`, `inspect`, and anything | always |
 | Changes of different parts | always: the parts have a fixed order of their own (11) |
+
+**A text to look for that is a variable.** `replace("$v", "b"), replace("$w", "b")` is always
+fine: if both are equal, the result is the same. In `replace("$v", "b"), replace("$w", "c")`
+they must never be equal, or one in the other. Snake never guesses that, but it takes the
+line if it finds a **proof**:
+
+| Proof | Example |
+|---|---|
+| All values are known | The value of a `var` is the one it starts with, or one that a `set` in the text gives it. If all of them are written in the text, each of the one is tried with each of the other. |
+| A condition rules it out | `$v == "x" and $w == "y"` in the same line, or in an `if` around it. It is asked before anything is changed. |
+| None | `$v` can get a value from outside, as from a part of the request or a fact. The line is refused, and the message names `$v` and the line that gives it that value. |
+
+The ways out are a condition, a `const`, or `then`. The same proof is used for every pair in
+the table. A value that was kept from before the text was changed, and is not among those that
+the text can give, no longer counts: the variable starts anew.
 
 - Two exact doubles are one: `a.example, www.a.example -> append("x")` adds it once, and so do
   the two lines that it stands for.
