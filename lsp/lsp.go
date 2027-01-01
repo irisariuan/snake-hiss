@@ -285,6 +285,9 @@ func (s *server) check(uri string) error {
 		}
 		out = append(out, d)
 	}
+	for _, n := range hiss.Notes(src, PlaceOf(uri, src)) {
+		out = append(out, map[string]any{"severity": 3, "source": "hiss", "message": n.Text, "range": l.area(n.Pos, n.End)})
+	}
 	return s.tell(uri, out)
 }
 

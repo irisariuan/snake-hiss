@@ -1143,25 +1143,29 @@ func (c *comparing) lost(r *Rule) bool {
 	if had {
 		return is
 	}
-	x := c.of(r)
 	is = slices.ContainsFunc(c.strong, func(o *Rule) bool {
-		if c.skips(1); c.left < 0 || o == r || o.Trigger != r.Trigger || o.asked && !r.asked || c.over(o, r) <= 0 {
+		if c.skips(1); c.left < 0 || o == r || o.Trigger != r.Trigger || c.over(o, r) <= 0 {
 			return false
 		}
-		y := c.of(o)
-		if !y.only || x.sites == nil || y.sites == nil {
-			return false
-		}
-		return !slices.ContainsFunc(x.sites, func(a []*Node) bool {
-			return !slices.ContainsFunc(y.sites, func(b []*Node) bool {
-				c.left--
-				k := relate(a, b)
-				return (k == relIn || k == relSame) && !slices.ContainsFunc(b, func(n *Node) bool { return n.Op == OpSite && n.m.named != nil })
-			})
-		}) && (o.Part == 0 || o.Part == r.Part || c.leads(o)) // the numbers of the policy count outside of it too
+		return c.covers(o, r) && (o.Part == 0 || o.Part == r.Part || c.leads(o)) // the numbers of the policy count outside of it too
 	})
 	c.gone[r] = is
 	return is
+}
+
+// covers: o fits wherever r does.
+func (c *comparing) covers(o, r *Rule) bool {
+	x, y := c.of(r), c.of(o)
+	if o.asked && !r.asked || !y.only || x.sites == nil || y.sites == nil {
+		return false
+	}
+	return !slices.ContainsFunc(x.sites, func(a []*Node) bool {
+		return !slices.ContainsFunc(y.sites, func(b []*Node) bool {
+			c.left--
+			k := relate(a, b)
+			return (k == relIn || k == relSame) && !slices.ContainsFunc(b, func(n *Node) bool { return n.Op == OpSite && n.m.named != nil })
+		})
+	})
 }
 
 // leads: no other line of its own text comes before it. Else it may not be what its text

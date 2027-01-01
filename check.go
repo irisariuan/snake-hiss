@@ -213,6 +213,7 @@ type Set struct {
 	// which something is is not to be saved, but one that is saved can be used.
 	Uses   []Use
 	OnSave []error
+	notes  []Note // see Notes
 	place  *Place
 	index  index
 	// leaving are the rules with !, found by outside.
@@ -723,6 +724,9 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 			}
 			for _, r := range made {
 				c.same(r)
+			}
+			if made != nil {
+				c.commas(st)
 			}
 			c.set.Rules = append(c.set.Rules, made...)
 		}

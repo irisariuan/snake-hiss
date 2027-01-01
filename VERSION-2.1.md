@@ -689,9 +689,9 @@ is saved, and the editor shows a note on it.
 |---|---|
 | `a.example, b.example and port == 443` | "The port counts for `b.example` only." It is short for `a.example, (b.example and port == 443)`, as × comes before +. |
 | `$mode == "x" -> drop`, and nothing ever gives `$mode` that value | "This line never counts: `$mode` is never `x`." |
-| `www.a.example -> route` and `a.example -> redirect(x.example)` | "This line never counts: line 1 redirects it, and `redirect` comes before `route`." |
-| `a.example -> route` and `ads.a.example -> drop` | "`drop` takes 1 site away from this line: ads.a.example." For many, the count and three examples. |
-| `a.example -> route, prioritize(10)` and `a.example -> drop` | "This line lifts a block: line 2." |
+| `www.a.example -> route` and `a.example -> drop` | "`route` never counts here: line 2 is for all of this too, and `drop` comes before it." Not with `redirect` instead of `drop`: for a site that is only an alias of `www.a.example` the `route` still counts. |
+| `a.example -> route` and `ads.a.example -> drop` | "Line 2 can block a part of this: ads.a.example." For many, the count and three examples. |
+| `a.example -> route, prioritize(10)` and `a.example -> drop` | "This line can lift the block of line 2." |
 
 `a.example or b.example and port == 443` stays refused, as today: `or` and `and` look alike,
 and a comma does not. It was never a short form.
