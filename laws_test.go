@@ -93,3 +93,100 @@ func TestLaws(t *testing.T) {
 	}
 	t.Log(n)
 }
+
+// Three answers, tried in every way there is: what holds here for three facts holds for
+// all conditions in their place, as each of and, or and not goes only by the answers.
+func TestLawsInFull(t *testing.T) {
+	no, open, yes := 0, 1, 2
+	not := func(a int) int { return yes - a }
+	laws := []struct {
+		name, a, b string
+		want       func(p, q, r int) int
+	}{
+		{"De Morgan, and", "not (P and Q)", "not P or not Q", func(p, q, r int) int { return max(not(p), not(q)) }},
+		{"De Morgan, or", "not (P or Q)", "not P and not Q", func(p, q, r int) int { return min(not(p), not(q)) }},
+		{"commutation, or", "P or Q", "Q or P", func(p, q, r int) int { return max(p, q) }},
+		{"commutation, and", "P and Q", "Q and P", func(p, q, r int) int { return min(p, q) }},
+		{"association, or", "(P or Q) or R", "P or (Q or R)", func(p, q, r int) int { return max(p, q, r) }},
+		{"association, and", "(P and Q) and R", "P and (Q and R)", func(p, q, r int) int { return min(p, q, r) }},
+		{"distribution, and", "P and (Q or R)", "(P and Q) or (P and R)", func(p, q, r int) int { return min(p, max(q, r)) }},
+		{"distribution, or", "P or (Q and R)", "(P or Q) and (P or R)", func(p, q, r int) int { return max(p, min(q, r)) }},
+		{"double negation", "not (not P)", "P", func(p, q, r int) int { return p }},
+		{"transposition", "not P or Q", "not (not Q) or not P", func(p, q, r int) int { return max(not(p), q) }},
+		{"equivalence", "(P and Q) or (not P and not Q)", "(not P or Q) and (not Q or P)", func(p, q, r int) int { return max(min(p, q), min(not(p), not(q))) }},
+		{"exportation", "if P {\nif Q {\n** and R -> drop\n}\n}", "P and Q and R", func(p, q, r int) int { return min(p, q, r) }},
+		{"tautology, or", "P or P", "P", func(p, q, r int) int { return p }},
+		{"tautology, and", "P and P", "P", func(p, q, r int) int { return p }},
+	}
+	fill := strings.NewReplacer("P", `network("p")`, "Q", `network("q")`, "R", `network("r")`)
+	for _, l := range laws {
+		for _, text := range []string{l.a, l.b} {
+			if !strings.Contains(text, "->") {
+				text = "** and (" + text + ") -> drop"
+			}
+			s := must(t, fill.Replace(text), Connections)
+			for i := range 27 {
+				at := map[string]int{"p": i % 3, "q": i / 3 % 3, "r": i / 9}
+				c := &Case{Names: []string{"a.example"}, Ask: func(_ string, in map[string]*Node) (Value, bool) {
+					v := at[in["name"].Text]
+					return Yes(v == yes), v != open
+				}}
+				got := open
+				switch d := s.Decide(c); {
+				case d.One != nil && d.Sure():
+					got = yes
+				case d.One == nil && len(d.Open) == 0:
+					got = no
+				}
+				if want := l.want(at["p"], at["q"], at["r"]); got != want {
+					t.Errorf("%s: %s with %v is %d, not %d", l.name, text, at, got, want)
+				}
+			}
+		}
+	}
+}
+
+// The index only leaves out rules that cannot fit: with many lines around it a rule is
+// decided as if each had been asked by itself.
+func TestLawsWithIndex(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	names := []string{"a.example", "b.example", "www.a.example", "x.www.a.example", "cdn1.a.example", "ads.test", "example", "b.a.example"}
+	sites := []string{"a.example", "=a.example", "www.a.example", "*.a.example", "cdn*.a.example", "~ads", "(a|b).example", "/^b/", "b.example", "not a.example", ".a.example", "(www|x).a.example", "**"}
+	for range 400 {
+		var b strings.Builder
+		for i := range 60 {
+			s := sites[r.IntN(len(sites))]
+			switch r.IntN(4) {
+			case 0:
+				s = "(" + s + " or " + sites[r.IntN(len(sites))] + ")"
+			case 1:
+				s += " and (" + sites[r.IntN(len(sites))] + " or port == 443)"
+			case 2:
+				s = fmt.Sprintf("n%d.test", i)
+			}
+			fmt.Fprintf(&b, "%s and port in [%d, 443] -> %s\n", s, i+1, []string{"drop", "route", "redirect(c.test)"}[r.IntN(3)])
+		}
+		s, _ := Compile(b.String(), Connections)
+		for range 30 {
+			c := &Case{Names: names[r.IntN(len(names)):][:1]}
+			port, known := float64([]int{r.IntN(60), 443}[r.IntN(2)]), r.IntN(3) > 0
+			c.Ask = func(string, map[string]*Node) (Value, bool) { return Value{Kind: Number, Num: port}, known }
+			d := s.Decide(c)
+			var one *Rule
+			for _, x := range s.Rules {
+				switch f := s.Fits(x, c); {
+				case f == YesSure && (one == nil || x.rank < one.rank || x.rank == one.rank && x.order(one) < 0):
+					one = x
+				case f != No && f != YesSure && (d.One == nil || x.rank < d.One.rank) && d.Sure() && d.One != nil:
+					t.Fatalf("%v: sure, but %s is open", c.Names, x.Target)
+				}
+			}
+			if one != nil && (d.One == nil || d.One.order(one) != 0) && d.Sure() {
+				t.Fatalf("%v, port %v %v: %v, not %s\n%s", c.Names, port, known, d.One, one.Target, b.String())
+			}
+			if one == nil && d.One != nil && d.Sure() {
+				t.Fatalf("%v: %s does not fit", c.Names, d.One.Target)
+			}
+		}
+	}
+}
