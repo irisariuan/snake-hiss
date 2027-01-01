@@ -1,6 +1,8 @@
 package hiss
 
 import (
+	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,9 +29,31 @@ type Call struct {
 	Given []*Value
 	// Drop: on_fail: drop, so without an answer the connection is blocked.
 	Drop bool
-	// Gone: it has no answer, as the extension, or what the rule gives it, is not what
-	// it was. Without Extensions that is not known.
+	// Result is the type it answers with.
+	Result Kind
+	// Gone: nothing can answer, as the extension, or what the rule gives it, is not
+	// what it was, or is not known here (Extensions).
 	Gone bool
+}
+
+// Takes reports whether v is an answer: one of the type that the function declares.
+func (q *Call) Takes(v Value) bool {
+	return !q.Gone && v.Kind == q.Result && !math.IsNaN(v.Num) && !math.IsInf(v.Num, 0)
+}
+
+// Key is the same for questions that are the same one, whatever happens without an
+// answer.
+func (q *Call) Key() string {
+	var b strings.Builder
+	b.WriteString(Started(q.Extension, q.Function))
+	for _, v := range q.Given {
+		if v == nil {
+			b.WriteString(" none")
+		} else {
+			fmt.Fprintf(&b, " %s %q %v", v.Kind, v.Text, v.Num)
+		}
+	}
+	return b.String()
 }
 
 // Call is what the node asks an extension; nil: nothing.
@@ -244,6 +268,7 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 			call.Extension, call.Function, call.Drop = u.Extension, u.Of, drops(given)
 			x := &Node{Op: OpCall, Text: n.Text, Args: args, tok: n.tok, m: &matcher{call: call}}
 			if u.d != nil && !call.Gone {
+				call.Result = u.d.Result
 				x.m.fact = &Fact{Name: n.Text, Kind: u.d.Result, Params: u.params}
 			}
 			out.Kids = append(out.Kids, x)
@@ -253,21 +278,21 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 		}
 		return out
 	}
-	silent := func(gone bool) *Node {
+	silent := func() *Node {
 		return questions(func(pick []*Node) ([]Arg, *Call) {
 			args := slices.Clone(given)
 			for i, k := range pick {
 				args[i].Value = k
 			}
-			return args, &Call{Gone: gone}
+			return args, &Call{Gone: true}
 		})
 	}
 	if u.d == nil { // what it takes is not known, and nothing will answer
-		return silent(c.have != nil), nil
+		return silent(), nil
 	}
 	gone := func(err error) (*Node, error) {
 		c.onSave(err)
-		return silent(true), nil
+		return silent(), nil
 	}
 	if u.d.Trigger {
 		return gone(errAt(n.tok, "%s starts a rule: write on %s", n.Text, n.Text))
@@ -427,8 +452,11 @@ func (c *checker) starts(r *Rule, on *trigger) (*Node, error) {
 // Waits are the questions to extensions that keep a rule from being certain: those
 // whose answer could still change whether it fits.
 func (s *Set) Waits(r *Rule, c *Case) (out []*Call) {
-	ask := &asking{Case: c}
-	names := r.names(c)
+	return s.waits(r, &asking{Case: c})
+}
+
+func (s *Set) waits(r *Rule, ask *asking) (out []*Call) {
+	names := r.names(ask.Case)
 	if len(names) == 0 {
 		names = []string{""}
 	}

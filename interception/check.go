@@ -51,6 +51,7 @@ var (
 type asks struct {
 	texts               []*hiss.Node // compares of what is inside
 	late, path, request bool
+	calls               bool // extensions
 	heads               bool // of the answer
 }
 
@@ -108,6 +109,8 @@ func (a *asks) of(n *hiss.Node) error {
 		a.late = a.late || slices.Contains(late, n.Text)
 		a.heads = a.heads || strings.HasPrefix(n.Text, "response_header")
 		a.request = a.request || slices.Contains(ofReq, n.Text)
+	case hiss.OpCall:
+		a.calls = true
 	case hiss.OpCompare:
 		if !slices.Contains(inside, n.Kids[0].Text) || n.Kids[0].Op != hiss.OpFact {
 			return a.of(n.Kids[0])
@@ -130,7 +133,7 @@ func (a *asks) of(n *hiss.Node) error {
 
 func (a *asks) add(x asks) {
 	a.texts = append(a.texts, x.texts...)
-	a.late, a.path, a.request, a.heads = a.late || x.late, a.path || x.path, a.request || x.request, a.heads || x.heads
+	a.late, a.path, a.request, a.heads, a.calls = a.late || x.late, a.path || x.path, a.request || x.request, a.heads || x.heads, a.calls || x.calls
 }
 
 var (
@@ -181,6 +184,8 @@ type part struct {
 	// after: it is done with the answer, if it was not with the request.
 	after bool
 	in    string
+	// failed: it blocks because an extension with on_fail: drop gave no answer.
+	failed bool
 }
 
 type rule struct {
@@ -222,7 +227,23 @@ func make1(s *hiss.Set, r *hiss.Rule, src string) (*rule, error) {
 		}
 		x.parts = append(x.parts, parts...)
 	}
+	if x.calls && onFail(r.Target) {
+		parts, err := x.does(s, &hiss.Do{Name: "drop"})
+		if err != nil {
+			return nil, err
+		}
+		for i := range parts {
+			parts[i].failed = true
+		}
+		x.parts = append(parts, x.parts...)
+	}
 	return x, nil
+}
+
+// onFail: an extension with on_fail: drop is asked in n.
+func onFail(n *hiss.Node) bool {
+	q := n.Call()
+	return q != nil && q.Drop || slices.ContainsFunc(n.Kids, onFail)
 }
 
 // plain: only the site decides.

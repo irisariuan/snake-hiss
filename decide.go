@@ -3,7 +3,6 @@ package hiss
 import (
 	"cmp"
 	"fmt"
-	"math"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -51,6 +50,10 @@ type Case struct {
 	// Call tells what an extension answers; ok false: not known yet, or it does not
 	// answer. nil: none does.
 	Call func(q *Call) (v Value, ok bool)
+	// Silent: a rule that hangs on what q answers counts as if it were not there, as
+	// for an extension that only watches, or one that has no answer where nothing more
+	// will be known. nil: none does, so it could still fit.
+	Silent func(q *Call) bool
 	// Var tells a variable that was set; ok false: it is as it was written.
 	Var func(name string) (v Value, ok bool)
 	// Network: the address belongs to AS13335. ok false: that is not known.
@@ -388,13 +391,13 @@ func (s *Set) fact(n *Node, c *asking) (Value, bool) {
 		return s.Vars[n.Text], true
 	}
 	if n.Op == OpCall {
-		if c.Call == nil || n.m.call.Gone || n.m.fact == nil {
+		if c.Call == nil {
 			return Value{}, false
 		}
 		t, had := c.facts[n]
 		if !had {
-			if t.v, t.ok = c.Call(n.m.call); t.v.Kind != n.m.fact.Kind || math.IsNaN(t.v.Num) {
-				t = told{} // it is no answer of the type it declares
+			if t.v, t.ok = c.Call(n.m.call); !n.m.call.Takes(t.v) {
+				t = told{}
 			}
 			c.keep(n, t)
 		}
@@ -492,6 +495,14 @@ func (r *Rule) names(c *Case) []string {
 }
 
 func (s *Set) fits(r *Rule, c *asking) Sure {
+	out := s.could(r, c)
+	if out == Maybe && c.Silent != nil && slices.ContainsFunc(s.waits(r, c), c.Silent) {
+		return No
+	}
+	return out
+}
+
+func (s *Set) could(r *Rule, c *asking) Sure {
 	out := No
 	for _, n := range r.names(c.Case) {
 		if out = max(out, s.is(r.Target, c, n, false)); out == YesSure {

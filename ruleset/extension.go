@@ -2,7 +2,9 @@ package ruleset
 
 import (
 	"strings"
+	"time"
 
+	hiss "github.com/irisariuan/snake-hiss"
 	"github.com/irisariuan/snake-hiss/match"
 )
 
@@ -22,6 +24,64 @@ type Says struct {
 type Said struct {
 	by    map[string]Says // by match.ExtensionKey
 	needs string
+	told  map[string]Told // by hiss.Call.Key
+	call  *hiss.Call
+}
+
+const (
+	// MaxAsks is how many different questions extensions are asked about one
+	// connection, or one request, and MaxAsking how long all of them take. The rest
+	// count as not answered.
+	MaxAsks   = 16
+	MaxAsking = 250 * time.Millisecond
+)
+
+// Told is what a function of an extension answered.
+type Told struct {
+	Value hiss.Value
+	// Failed: it gave no answer.
+	Failed bool
+	// Watches: the extension only watches, so rules that go by its answer count as if
+	// they were not there.
+	Watches bool
+}
+
+// Of is t as an answer to q: one of another type is none.
+func (t Told) Of(q *hiss.Call) Told {
+	switch {
+	case t.Watches:
+		return Told{Watches: true}
+	case t.Failed || !q.Takes(t.Value):
+		return Told{Failed: true}
+	}
+	return t
+}
+
+// Tell keeps what a function answered.
+func (s *Said) Tell(q *hiss.Call, t Told) {
+	if s.told == nil {
+		s.told = map[string]Told{}
+	}
+	s.told[q.Key()] = t
+}
+
+// Asks is the first question to a function of an extension that Match met since the
+// last call and that has no answer here; nil: there was none.
+func (s *Said) Asks() *hiss.Call {
+	q := s.call
+	s.call = nil
+	return q
+}
+
+// answer is what was told of a question. asked: that is known, or nobody can be asked.
+func (s *Said) answer(q *hiss.Call) (t Told, asked bool) {
+	if s != nil && !q.Gone {
+		t, asked = s.told[q.Key()]
+	}
+	if !asked {
+		return Told{Failed: true}, q.Gone
+	}
+	return t.Of(q), true
 }
 
 // Set keeps the answer of an extension.
@@ -95,7 +155,8 @@ func extensions(ds []*Rules, f Flow) (a Answer) {
 	return a
 }
 
-// Extensions are the names of the extensions that the rules ask.
+// Extensions are the names of the extensions that the rules ask, or whose triggers
+// they wait for.
 func (d *Rules) Extensions() []string {
 	if d.hiss != nil {
 		return d.hiss.extensions
