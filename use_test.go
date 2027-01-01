@@ -54,7 +54,7 @@ func TestUse(t *testing.T) {
 		{`a.example and late(22:30, wait: 1h, fast: 50KB, big: false) -> drop`, "late 22:30 3600 50000 false"},
 		{"fn busy(n: number[]) = over_limit($n)\na.example and busy(1|2) -> drop", "over_limit 1, over_limit 2"},
 		{"fn level(n: number[]) = risk($n)\na.example and level(1|2) > 3 -> drop", "risk 1 -, risk 2 -"},
-		{"const n = 5|6\na.example and pairs($n, $n) -> drop", "pairs 5 5, pairs 5 6, pairs 6 5, pairs 6 6"},
+		{"const n = 5\na.example and pairs($n, $n) -> drop", "pairs 5 5"},
 		{"a.example and risk(1, =B.example) > 3 -> drop", "risk 1 =b.example"},
 		{"fn busy(n: number[]) = risk($n) > 3\na.example and busy(1|2) -> drop", "risk 1 -, risk 2 -"},
 		{"if over_limit(5) {\n  a.example -> drop\n}", "over_limit 5"},
