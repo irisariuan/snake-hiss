@@ -171,8 +171,8 @@ type Rule struct {
 type Set struct {
 	Rules []*Rule
 	Vars  map[string]Value
-	// Lost: a line with ! could not be read, or it is in an if and it is not
-	// certain where that ends. So it is not known what is left out.
+	// Lost: a line with ! could not be read, or it is in an if or in a text with place
+	// blocks and it is not certain where those end. So it is not known what is left out.
 	Lost  bool
 	place *Place
 	index index
@@ -181,6 +181,8 @@ type Set struct {
 	outside index
 	// whole is the set that these rules were joined to.
 	whole *Set
+	// shared are the vars that the rules of the other place have too.
+	shared map[string]bool
 	// Also are the policy's other rules, those of its other places: * has the
 	// sites that they name too. Set it before the first Decide.
 	Also  []*Set
@@ -227,6 +229,9 @@ type checker struct {
 	outIf  bool                        // a line with ! is in an if
 	more   func(s *Set, r *Rule) error // Place.Check
 	old    bool                        // the text is in version 2
+	whole  bool                        // it has the rules of both places
+	placed bool                        // it has place blocks
+	outs   int                         // lines with ! for another place
 	late   bool                        // the arguments of an action: a text can wait for the request
 }
 
@@ -237,16 +242,27 @@ func Compile(src string, place *Place) (*Set, []error) { return compile(src, pla
 
 // compile is Compile. for_ is what @place has to say; nil: it does not matter.
 func compile(src string, place, for_ *Place) (*Set, []error) {
-	stmts, outs, old, errs := parse(src, for_)
-	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, old: old, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
+	stmts, outs, old, main, errs := parse(src, for_)
+	whole := main != nil
+	if !whole {
+		main = place
+	}
+	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, old: old, whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
 	}
 	broken := len(errs) > 0
 	// Names first: a rule can stand above what it uses.
-	c.names(stmts, true)
-	c.defined(stmts)
+	stmts, names := c.blocks(stmts, main)
+	c.names(names, true)
+	c.defined(names)
+	if whole {
+		c.set.shared = map[string]bool{}
+		for name := range c.set.Vars {
+			c.set.shared[name] = true
+		}
+	}
 	c.rules(stmts, nil, nil)
 	c.set.index = newIndex(c.set.Rules)
 	for _, r := range c.set.Rules {
@@ -255,7 +271,12 @@ func compile(src string, place, for_ *Place) (*Set, []error) {
 		}
 	}
 	c.set.outside = newIndex(c.set.leaving)
-	c.set.Lost = outs > len(c.set.leaving) || broken && c.outIf
+	c.set.Lost = outs > len(c.set.leaving)+c.outs || broken && (c.outIf || c.placed && outs > 0)
+	for _, e := range c.errs {
+		if e, ok := e.(*Error); ok {
+			e.Text = shown(e.Text)
+		}
+	}
 	return c.set, c.errs
 }
 
@@ -269,7 +290,7 @@ func Join(sets ...*Set) (*Set, error) {
 	if len(sets) == 1 {
 		return sets[0], nil
 	}
-	out := &Set{Vars: map[string]Value{}}
+	out := &Set{Vars: map[string]Value{}, shared: map[string]bool{}}
 	var err error
 	for i, s := range sets {
 		out.place, out.Lost = s.place, out.Lost || s.Lost
@@ -279,9 +300,9 @@ func Join(sets ...*Set) (*Set, error) {
 		out.Rules, out.leaving = append(out.Rules, s.Rules...), append(out.leaving, s.leaving...)
 		for name, v := range s.Vars {
 			if _, had := out.Vars[name]; had && err == nil {
-				err = fmt.Errorf("two of the texts have a var %s: give one of them another name", name)
+				err = fmt.Errorf("two of the texts have a var %s: give one of them another name", shown(name))
 			}
-			out.Vars[name] = v
+			out.Vars[name], out.shared[name] = v, s.shared[name]
 		}
 		s.whole = out
 	}
@@ -295,6 +316,18 @@ func (c *checker) known(name string) bool {
 	_, v := c.set.Vars[name]
 	_, _, k := c.consts.get(name)
 	return v || k || c.fns[name] != nil
+}
+
+// taken: the language has this name already.
+func (c *checker) taken(name string) bool {
+	if c.fact(name) != nil || c.action(name) != nil {
+		return true
+	}
+	if !c.whole {
+		return false
+	}
+	o := c.other()
+	return o.fact(name) != nil || o.action(name) != nil
 }
 
 func (c *checker) names(list []*stmt, outside bool) {
@@ -312,7 +345,7 @@ func (c *checker) names(list []*stmt, outside bool) {
 			c.fail(errAt(at, "%s stands outside of { }: it counts for the whole text", st.what))
 		case c.known(st.name):
 			c.fail(errAt(at, "there is already something called %s", st.name))
-		case c.fact(st.name) != nil || c.action(st.name) != nil || st.name == "site" || slices.Contains(parts, st.name):
+		case c.taken(shown(st.name)) || st.name == "site" || slices.Contains(parts, st.name):
 			c.fail(errAt(at, "%s means something already: choose another name", st.name))
 		case slices.ContainsFunc(st.params, func(p param) bool { return slices.Contains(parts, p.name) }):
 			c.fail(errAt(at, "%s are parts of the request: choose another name", strings.Join(parts, ", ")))
@@ -404,40 +437,62 @@ func (c *checker) typed(n *Node, p param) error {
 
 // defined checks what const and fn stand for, used or not.
 func (c *checker) defined(list []*stmt) {
+	var of map[*Place]*checker
+	if c.whole {
+		o := c.other()
+		of = map[*Place]*checker{c.place: c, o.place: o}
+	}
 	for _, st := range list {
-		var err error
-		switch {
-		case st.what == "const" && c.consts.vals[st.name] == st.target:
-			_, err = c.expandValue(st.target, c.consts, 0)
-		case st.what == "fn" && c.fns[st.name] == st:
-			var args []Arg
-			for _, p := range st.params {
-				if !c.old && c.known(p.name) && err == nil { // else a default could mean either
-					err = errAt(p.tok, "there is already something called %s", p.name)
-				}
-				n := *samples[p.typ.Name]
-				n.tok = p.tok
-				args = append(args, Arg{Name: p.name, Value: &n})
-				if p.def != nil {
-					d, e := c.expandValue(p.def, c.consts, 0)
-					if e == nil {
-						e = c.typed(d, p)
-					}
-					if e != nil {
-						err = e
-					}
-				}
-			}
-			if err == nil && st.do != nil {
-				err = c.actions(&Rule{}, []*Do{{Name: st.name, Args: args, tok: token{pos: st.pos, end: st.end}}})
-			} else if err == nil {
-				_, err = c.expand(&Node{Op: OpFact, Text: st.name, Args: args}, c.consts, 0)
+		if st.what != "const" && st.what != "fn" {
+			continue
+		}
+		at := c
+		if c.whole {
+			at = of[st.place]
+		}
+		err := at.stands(st)
+		for p, o := range of { // one can be for the other place only
+			if p != at.place && err != nil && o.stands(st) == nil {
+				err = nil
 			}
 		}
 		if err != nil {
 			c.fail(err)
 		}
 	}
+}
+
+// stands checks what one const or fn stands for.
+func (c *checker) stands(st *stmt) (err error) {
+	switch {
+	case st.what == "const" && c.consts.vals[st.name] == st.target:
+		_, err = c.expandValue(st.target, c.consts, 0)
+	case st.what == "fn" && c.fns[st.name] == st:
+		var args []Arg
+		for _, p := range st.params {
+			if !c.old && c.known(p.name) && err == nil { // else a default could mean either
+				err = errAt(p.tok, "there is already something called %s", p.name)
+			}
+			n := *samples[p.typ.Name]
+			n.tok = p.tok
+			args = append(args, Arg{Name: p.name, Value: &n})
+			if p.def != nil {
+				d, e := c.expandValue(p.def, c.consts, 0)
+				if e == nil {
+					e = c.typed(d, p)
+				}
+				if e != nil {
+					err = e
+				}
+			}
+		}
+		if err == nil && st.do != nil {
+			err = c.actions(&Rule{}, []*Do{{Name: st.name, Args: args, tok: token{pos: st.pos, end: st.end}}})
+		} else if err == nil {
+			_, err = c.expand(&Node{Op: OpFact, Text: st.name, Args: args}, c.consts, 0)
+		}
+	}
+	return err
 }
 
 // tooEarly finds a fact in a rule that its trigger knows nothing of.
@@ -1060,8 +1115,8 @@ func (c *checker) args(name string, params []Param, args []Arg, t token, fact bo
 	for i, a := range args {
 		q, n := to[i], a.Value
 		seen[q.Name] = true
-		if q.Kind == Word && n.Op == OpFact && len(n.Args) == 0 && slices.Contains(q.Words, n.Text) { // in: response_body
-			n = &Node{Op: OpWord, Text: n.Text, tok: n.tok}
+		if q.Kind == Word && n.Op == OpFact && len(n.Args) == 0 && slices.Contains(q.Words, shown(n.Text)) { // in: response_body
+			n = &Node{Op: OpWord, Text: shown(n.Text), tok: n.tok}
 		}
 		if q.Kind != Var && n.m == nil {
 			if n, err = c.expandValue(n, c.consts, 0); err != nil {
@@ -1245,7 +1300,7 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 	return in, nil
 }
 
-var insideRe = regexp.MustCompile(`\$\$|\$(?:\{([a-z][a-z0-9_]*)\}|([a-z][a-z0-9_]*))`)
+var insideRe = regexp.MustCompile(`\$\$|\$(?:\{([a-z][a-z0-9_]*(?:\x00[0-9a-f]{16})?)\}|([a-z][a-z0-9_]*))`)
 
 // inside puts the values in place of $name in a site.
 func (c *checker) inside(text string, in *scope, t token, depth int) (string, error) {
@@ -1337,7 +1392,7 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 	case n.Op == OpRef:
 		return c.named(n.Text, at, t, depth+1)
 	case n.Op == OpText || n.Op == OpWord || n.Op == OpSite || n.Op == OpAddr || n.Op == OpFact && len(n.Args) == 0:
-		return n, nil
+		return word(n), nil
 	}
 	return nil, errAt(t, "$%s cannot stand inside a text or a name: only one name, word or text can", name)
 }
@@ -1374,7 +1429,7 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 		}
 		return &out, nil
 	case n.Op == OpFact && len(n.Args) == 0 && c.fact(n.Text) == nil:
-		return n, nil // a word
+		return word(n), nil
 	case n.Op == OpRef:
 		if v, at, ok := in.get(n.Text); ok {
 			if depth > maxDepth {

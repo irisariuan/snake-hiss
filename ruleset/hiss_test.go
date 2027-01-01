@@ -595,7 +595,7 @@ $night and a.example -> drop`, nil)
 			t.Errorf("%v to %v: %v", x.from, x.to, got)
 		}
 	}
-	if v := s.varsOf(varKey{policy: 1}, d.hiss.set.Vars); v["night"].Num != 1 {
+	if v := s.varsOf(varKey{policy: 1}, d.hiss.set); v["night"].Num != 1 {
 		t.Error(v)
 	}
 	// It counts for each device, until that sets the variable itself.
@@ -603,7 +603,7 @@ $night and a.example -> drop`, nil)
 	s.Now = func() time.Time { return now }
 	d, _ = CompileHiss("var night = false\non time(22:00) -> set($night, true, for: 2h)\nday.example -> set($night, false)\nif $night { a.example -> drop }", nil)
 	drops := func(device string) bool {
-		v := s.varsOf(varKey{policy: 2, device: device}, d.hiss.set.Vars)
+		v := s.varsOf(varKey{policy: 2, device: device}, d.hiss.set)
 		return v["night"].Num == 1
 	}
 	d.Clock(s, 2, d.Due(now.Add(-time.Second), now)[0], facts)

@@ -56,4 +56,4 @@ go run ./cmd/hiss try rules.hiss shop.example port=443 time=22:30
 go run ./cmd/hiss convert old.txt > rules.hiss
 ```
 
-An editor starts `hiss lsp`. A file `NAME.mitm.hiss` has rules of the MITM tab, any other `.hiss` file those of a policy, unless it says `@place mitm` above its rules.
+An editor starts `hiss lsp`. A file `NAME.mitm.hiss` has rules of the MITM tab, any other `.hiss` file those of a policy. From `@rules 2.1` on the text says that itself, with `@place`.

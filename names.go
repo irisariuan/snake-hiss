@@ -32,22 +32,36 @@ func RenameExtensions(src string, to func(name string) string) string {
 }
 
 func asksExtensions(src string) (names []string) {
-	set, _ := compile(src, Connections, nil) // also of a text for elsewhere: it can be corrected
-	set.Walk(func(n *Node) {
-		if n.Op == OpFact && n.Text == "extension" {
-			names = append(names, n.Args[0].Value.Value().Text)
-		}
-	})
+	places := []*Place{Connections}
+	if Whole(src) {
+		places = append(places, Interception)
+	}
+	for _, place := range places {
+		set, _ := compile(src, place, nil) // also of a text for elsewhere: it can be corrected
+		set.Walk(func(n *Node) {
+			if n.Op == OpFact && n.Text == "extension" {
+				names = append(names, n.Args[0].Value.Value().Text)
+			}
+		})
+	}
 	return names
 }
 
 func renameExtensions(src string, to func(name string) string) string {
 	toks, _ := lex(src)
-	consts := map[string]string{}
+	type name struct {
+		text  string
+		block int // that it is local to
+	}
+	consts, in := map[name]string{}, blocksOf(toks)
 	for i := 0; i+4 < len(toks); i++ {
-		if t := toks[i : i+5]; t[0].kind == tWord && t[0].text == "const" && t[2].text == "=" && t[3].kind == tString && !t[3].fills && t[4].kind == tNewline {
-			if _, had := consts[t[1].text]; !had {
-				consts[t[1].text] = t[3].text
+		if t := toks[i : i+5]; t[0].kind == tWord && t[0].text == "const" && t[2].text == "=" && t[3].kind == tString && !t[3].fills && (t[4].kind == tNewline || t[4].text == "}") {
+			as := name{text: t[1].text}
+			if i > 0 && toks[i-1].text == "local" {
+				as.block = in[i]
+			}
+			if _, had := consts[as]; !had {
+				consts[as] = t[3].text
 			}
 		}
 	}
@@ -55,7 +69,7 @@ func renameExtensions(src string, to func(name string) string) string {
 	at := 0
 	var params []string // of the fn that the line is
 	for i, t := range toks {
-		if i == 0 || toks[i-1].kind == tNewline {
+		if i == 0 || toks[i-1].kind == tNewline || toks[i-1].text == "{" || t.text == "fn" && (toks[i-1].text == "global" || toks[i-1].text == "local") {
 			params = nil
 			if t.text == "fn" {
 				for _, p := range toks[i:] {
@@ -74,14 +88,16 @@ func renameExtensions(src string, to func(name string) string) string {
 		if len(arg) == 0 {
 			continue
 		}
-		name, known := arg[0].text, len(arg) == 1 && arg[0].kind == tString && !arg[0].fills
-		if ref := strings.Trim(name, "${}"); len(arg) == 1 && arg[0].kind == tWord && name[0] == '$' && !slices.Contains(params, ref) {
-			name, known = consts[ref]
+		asked, known := arg[0].text, len(arg) == 1 && arg[0].kind == tString && !arg[0].fills
+		if ref := strings.Trim(asked, "${}"); len(arg) == 1 && arg[0].kind == tWord && asked[0] == '$' && !slices.Contains(params, ref) {
+			if asked, known = consts[name{ref, in[i]}]; !known {
+				asked, known = consts[name{text: ref}]
+			}
 		}
 		if !known {
-			name = ""
+			asked = ""
 		}
-		if now := to(name); now != name || !known {
+		if now := to(asked); now != asked || !known {
 			b.WriteString(src[at:arg[0].pos])
 			b.WriteString(quote(now, false))
 			at = arg[len(arg)-1].end
