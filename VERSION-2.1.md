@@ -116,7 +116,7 @@ The text is kept as it was written. Blocks are never moved or put together by Sn
 | **Means** | `FUNC("A"\|"B")` is `FUNC("A") or FUNC("B")`. It is a distributive rule. |
 | **With `not`** | `not FUNC("A"\|"B")` is `not (FUNC("A") or FUNC("B"))`: neither of them. |
 | **Several arguments** | each with each: `app("A"\|"B", folder: "/x"\|"/y")` is four, of which one has to fit. |
-| **Where** | `app` (`name`, `id`, `folder`, `exact`, `where`), `device`, `group`, `network`, `connected`, `on join`, `on leave`. `on lookup`, `on connect` and `on request` take it today. Functions of your own and of extensions take it if their type says so (5). |
+| **Where** | `app` (`name`, `id`, `folder`, `exact`, `where`), `device`, `group`, `network`, `connected`, `on join`, `on leave`, and the triggers of extensions (7). `on lookup`, `on connect` and `on request` take it today. Functions of your own and of extensions take it if their type says so (5). |
 | **A name for it** | `const shops = (a.example\|b.example)`, then `connected($shops)` |
 | **Most** | 100 combinations for one fact |
 | **Refused** | a comma between them (`network("A", "B")`), as it stands between arguments; `or` between texts; `\|\|`; several for an argument that takes one. |
@@ -173,16 +173,21 @@ y.example and either("Steam") -> drop
 
 ## 7. Functions and triggers of extensions
 
-<!-- This part is written by the thread that builds it. -->
-
-In the extension, at the top:
+An extension can add names to Hiss. It says so at the top of its code, and the rules
+say which of them they use.
 
 ```js
-// @function over_limit(minutes: number): boolean
+// @storage
+// @function over_limit(minutes: number = 60): boolean
 // @trigger lesson_done(subject: text)
-```
 
-In the rules:
+function over_limit(c, minutes) {     // c: the connection, as in connection(c)
+  return Number(storage.get("played") ?? 0) > minutes;
+}
+function answer(a) {
+  if (a.body?.includes("Lesson complete")) start("lesson_done", "maths");
+}
+```
 
 ```
 @rules 2.1
@@ -190,20 +195,71 @@ use over_limit, lesson_done from extension "Kids time"
 var bonus = false
 
 on lesson_done("maths") -> set($bonus, true, for: 1h)
-games.example and over_limit(60) and not $bonus -> drop
+games.example and over_limit(60, on_fail: drop) and not $bonus -> drop
 ```
+
+### The use line
 
 | | |
 |---|---|
-| **Form** | `use NAME, NAME from extension "EXTENSION"`, and `use NAME as OTHER from extension "EXTENSION"` |
-| **Means** | These names of the extension can be used like those of Hiss. |
-| **A function** | takes the types of section 5, and gives a `boolean`, a `number` or a `text`, never a site. |
-| **No answer in time** | The rule does not count, unless it says `on_fail: drop`, as in `over_limit(60, on_fail: drop)`. |
-| **A trigger** | can only `set`, and only for the device whose traffic started it. Each has a switch that is off until you allow it on that device. |
-| **Refused** | a name that is already taken; a name that the extension does not have; wrong types; `use` below a rule. |
-| **Router** | in MITM rules only. Its policy rules refuse it with the reason. |
+| **Form** | `use NAME from extension "EXTENSION"`. Several names have a comma between them. |
+| **Another name** | `use over_limit as kids_limit from extension "Kids time"`: here it is called `kids_limit`. `as` belongs to the name in front of it. |
+| **Means** | In this text these names stand for what the extension declares. A name of the extension without a `use` line means nothing. |
+| **Where** | Above the first rule of the text or, in a place block, of that block. The names count in the whole text, with `local use` only in that block (12). |
+| **The name of the extension** | a text in quotation marks. Capital letters make no difference, as in `extension("NAME")`. |
+| **Later words of Hiss** | do not take a name over: what the `use` line says stays. |
+| **Refused** | a name that Hiss, a `const`, `var`, `fn` or another `use` line has already (the message shows the form with `as`); a name that the extension does not declare; an extension that is not there; `$name` inside the quotation marks; `use` below a rule or in an `if`; `from` without `extension`; a text with `@rules 2`. |
 
-`extension("NAME")` and `run("NAME")` stay.
+### @function
+
+| | |
+|---|---|
+| **Form** | `// @function NAME(PARAMETER: TYPE = VALUE, ...): RESULT`, on one line at the top of the code. The code has a JavaScript function with the same name. |
+| **Types** | `text`, `site`, `number`, `boolean`, `time`, `duration`, `speed`, each also with `?` and `\|...` as in section 5 |
+| **Result** | `boolean`, `number` or `text`. Never a site: an extension does not choose where traffic goes. |
+| **In a rule** | A `boolean` is a condition by itself: `over_limit(60)`. A `number` or a `text` is compared: `risk(5) > 7`. |
+| **What the script gets** | first the connection, then the arguments in the order of the line. `text`, `site` and `time` (`"22:30"`) come as text, a `duration` as milliseconds, a `speed` as bytes a second, several values as a list, `none` as `null`. |
+| **When it is asked** | only if the rule could still count without it. An answer counts for two seconds for the same connection and the same arguments. |
+| **Where** | In conditions of `on connect` and of MITM rules. Not on `on lookup`, `join`, `leave` and `time`, where `extension("NAME")` is not known either. |
+| **Limits** | 16 functions for an extension, 8 parameters each. 10 ms for an answer, and 250 ms for all extensions together that one connection asks. |
+| **Refused when the extension is saved** | the types `condition` and `address`; another result; a default other than `none` for a `site`; a line longer than 1,000 letters or with a sign that cannot be seen; a parameter called `on_fail`; a parameter without a default behind one that has one; the same name twice; a name without its JavaScript function. |
+| **Refused when the rule is saved** | a wrong type or too many arguments; a `number` or `text` that is not compared; an answer as the argument of an action, as in `redirect(risk(5))` or `set($x, risk(5))`. |
+
+### on_fail, and no answer
+
+| | |
+|---|---|
+| **No answer** | The extension is too slow, has an error, answers with another type, is paused, is not allowed on this device, or is gone. |
+| **Then** | As with `extension("NAME")` today. The rule does not count. If it could have routed the connection, that takes the more protected way. A line with `!` leaves nothing out. |
+| **`on_fail: drop`** | An argument that every function of an extension has, always with its name: `over_limit(60, on_fail: drop)`. Without an answer the connection is blocked, or in the MITM rules the request. |
+| **Refused** | any other value than `drop`; `on_fail` in the parentheses of a trigger. |
+| **Only watch** | An extension that only watches is asked, but its rules count as if they were not there, also with `on_fail: drop`. |
+
+### @trigger
+
+| | |
+|---|---|
+| **Form** | `// @trigger NAME(PARAMETER: text)`, or `// @trigger NAME` |
+| **The script starts it** | with `start("lesson_done", "maths")`, inside `connection`, `request`, `answer` or `websocket`: while it looks at the traffic of a device. |
+| **In a rule** | `on lesson_done("maths") -> set(...)`. `on lesson_done` is for any text, `on lesson_done("maths"\|"art")` for one of them. The text has to be exactly the same. |
+| **Where** | in policy rules, as `on join`. It counts in every policy that is on and has a `use` line for it. |
+| **What it can do** | `set`, for the device whose traffic it was, and nothing else. |
+| **When it counts** | only if that call of the script ends without an error. What `set` changes counts from the next trigger on, as always. |
+| **Switch** | one for each trigger, off until you turn it on, on each device. Changed code asks again. |
+| **Limits** | 8 triggers for an extension, a text of 200 letters, 4 starts in one call and 60 in a minute. More are lost, and its log says so. |
+| **Refused** | more than one parameter, or one that is not `text`; `start` in a `@function`, in `timer`, `downloaded`, `arrived` or `message`, as no traffic is there (standard 15); every action but `set`; `port`, `app(...)` and all else that only a connection has. |
+
+### What else happens
+
+| When | What Snake does |
+|---|---|
+| The extension is changed or removed, and a rule uses what is gone | The app names those rules before it saves. If you save anyway, or if it comes from another device, those rules have no answer. The rest of the policy works on. |
+| A rule list has a `use` line | It works if you have the extension. Else Snake says which one is missing, and those rules have no answer. |
+| An extension that declares a function | counts as told which sites you visit. With a `text` or `site` parameter it also counts as told what is in pages. Its network door closes until you allow that. |
+| An older Snake reads the code | It takes `// @function` and `// @trigger` for comments. |
+| A router | Functions work in MITM rules. Its policy rules refuse functions and triggers of extensions with the reason; `extension("NAME")` stays as it is there. |
+
+`extension("NAME")` and `run("NAME")` stay as they are.
 
 ## 8. One tab
 
@@ -240,8 +296,8 @@ Actions side by side cannot solve this: one connection can only go to one place,
 of the two has to win.
 
 **Suggestion:** a 2.1 text refuses the second line: "this line never counts, as line 1
-redirects it already". The other way round both count and nothing changes. So turning
-lines round is refused, and never changes silently what happens. Version 2 stays as it is.
+redirects it already". With `www.a.example` first both lines count, and that is the only order
+that is accepted. So the order never changes silently what happens. Version 2 stays as it is.
 
 ## 11. then: one action after another succeeded
 
