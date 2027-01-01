@@ -1,6 +1,9 @@
 package hiss
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // weekday is the day on the calendar, so "weekday == fri and time in 22:00..07:00" means
 // Friday from 00:00 to 07:00 and from 22:00 on, which hardly anybody wants. Version 2.1
@@ -15,31 +18,49 @@ type nightly struct {
 
 const noon = 12 * 60
 
-// nights finds those that hold at the same time and do not go together. no: n is in a not.
-func (c *checker) nights(n *Node, no bool) (x nightly, err error) {
+// twice is something that is hard to read, if the rule can hold at both times.
+type twice struct {
+	times [2]float64
+	err   error
+}
+
+// nights refuses a rule of which it cannot be seen which day it means.
+func (c *checker) nights(n *Node) error {
+	var found []twice
+	nights(n, false, &found)
+	for _, x := range found {
+		if !slices.ContainsFunc(x.times[:], func(at float64) bool { // another time there can rule it out
+			s := &so{deep: true, can: map[string]values{key(&Node{Op: OpFact, Text: "time"}): {number: true, spans: [][2]float64{{at, at}}}}}
+			return (&so{deep: true, up: s}).add(n)
+		}) {
+			return x.err
+		}
+	}
+	return nil
+}
+
+// nights finds what holds at the same time and may not go together. no: n is in a not.
+func nights(n *Node, no bool, found *[]twice) (x nightly) {
 	switch n.Op {
 	case OpNot:
-		return c.nights(n.Kids[0], !no)
+		return nights(n.Kids[0], !no, found)
 	case OpAnd, OpOr:
 		for _, k := range n.Kids {
-			y, err := c.nights(k, no)
-			if err != nil {
-				return x, err
-			}
-			if (n.Op == OpAnd) != no { // both hold
+			y := nights(k, no, found)
+			if (n.Op == OpAnd) != no && len(*found) < 100 { // both hold
 				if past := first(x.past, y.past); past != nil && (x.past != nil && y.weekday != nil || y.past != nil && x.weekday != nil) {
 					from, to := Value{Kind: Time, Num: past.Num}, Value{Kind: Time, Num: past.To}
-					return x, errAt(first(x.weekday, y.weekday).tok, "weekday is the day on the calendar, and %s goes past midnight. For the night that begins on that day write night_of in place of weekday. For the day on the calendar write (time >= %s or time <= %s)", from.String()+".."+to.String(), from.String(), to.String())
+					*found = append(*found, twice{[2]float64{past.Num, past.To}, errAt(first(x.weekday, y.weekday).tok, "weekday is the day on the calendar, and %s goes past midnight. For the night that begins on that day write night_of in place of weekday. For the day on the calendar write (time >= %s or time <= %s)", from.String()+".."+to.String(), from.String(), to.String())})
 				}
 				if x.noon != nil && y.night != nil || y.noon != nil && x.night != nil {
-					return x, errAt(first(x.night, y.night).tok, "a night goes from noon to noon, and noon is in this time, so it is in two nights. For the day on the calendar write weekday in place of night_of")
+					*found = append(*found, twice{[2]float64{noon - 1, noon}, errAt(first(x.night, y.night).tok, "a night goes from noon to noon, and noon is in this time, so it is in two nights. For the day on the calendar write weekday in place of night_of")})
 				}
 			}
 			x = nightly{first(x.weekday, y.weekday), first(x.night, y.night), first(x.past, y.past), first(x.noon, y.noon)}
 		}
 	case OpCompare:
 		if n.Kids[0].Op != OpFact {
-			return x, nil
+			return x
 		}
 		switch n.Kids[0].Text {
 		case "weekday":
@@ -63,13 +84,13 @@ func (c *checker) nights(n *Node, no bool) (x nightly, err error) {
 				v = v.others()
 			}
 			for _, s := range v.spans {
-				if ok && wide && s[0] < noon && s[1] >= noon {
+				if ok && wide && s[0] <= noon-1 && s[1] >= noon {
 					x.noon = n
 				}
 			}
 		}
 	}
-	return x, nil
+	return x
 }
 
 func first[T any](a, b *T) *T {

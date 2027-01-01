@@ -163,7 +163,7 @@ func (c *completer) all() {
 		c.arguments(c.call(), p)
 	case !w.begun || is("(") || is("|") || is(",") || is("and") || is("or") || is("not") || is("if") || is("!") || is("="):
 		c.conditions(!w.begun)
-	case p.kind == tWord && find(c.place.Facts, p.text, func(f Fact) string { return f.Name }) != nil && !w.do:
+	case p.kind == tWord && c.w.fact(p.text) != nil && !w.do:
 		c.operators(true)
 		c.goesOn()
 	case !w.do:
@@ -302,7 +302,7 @@ func (c *completer) compared() {
 		if slices.ContainsFunc(c.uses, func(u known) bool { return u.Name == toks[i].text }) {
 			return
 		}
-		if f := find(c.place.Facts, toks[i].text, func(f Fact) string { return f.Name }); f != nil && toks[i].kind == tWord {
+		if f := c.w.fact(toks[i].text); f != nil && toks[i].kind == tWord {
 			c.values(f.Kind, f.Words)
 			if f.Name == "method" {
 				for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {

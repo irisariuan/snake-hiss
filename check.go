@@ -722,7 +722,7 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 		return nil, isBare(x)
 	}
 	if c.dated {
-		if _, err = c.nights(r.Target, false); err != nil {
+		if err = c.nights(r.Target); err != nil {
 			return nil, err
 		}
 	}

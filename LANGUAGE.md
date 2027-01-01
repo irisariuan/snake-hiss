@@ -73,7 +73,7 @@ $night and games.example -> drop
 - To have rules count at some times only, `time in 22:00..07:00` is simpler: it needs
   no variable, and is right from the first moment.
 - A time that passes while the device sleeps is caught up on when it wakes, for a day
-  at most, in the right order. `time` and `weekday` are those of the missed moment,
+  at most, in the right order. `time`, `weekday` and `night_of` are those of the missed moment,
   `network(...)` is where the device is when it wakes. While Snake is not running
   nothing is noted: what passes then is left out, and what `set` changed before is
   forgotten, as for every `var`.
