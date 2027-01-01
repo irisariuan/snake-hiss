@@ -12,6 +12,7 @@
 package interception
 
 import (
+	"cmp"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -39,6 +40,11 @@ type Rules struct {
 	asks map[*hiss.Rule]bool
 	shut bool
 	any  bool
+	// compared are the rules of which some do not go together, if the lines have no
+	// order: counts has the same. torn blocks, see blocksTorn.
+	compared []*hiss.Rule
+	counts   map[*hiss.Rule]bool
+	torn     []*content.Rule
 }
 
 // Compile reads the text of a MITM tab. policy, if not nil, are the policy's
@@ -90,6 +96,22 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 		if d.any = true; len(x.parts) > 0 {
 			d.rules = append(d.rules, x)
 		}
+	}
+	if s.Ordered() {
+		return d, errs
+	}
+	d.counts = map[*hiss.Rule]bool{}
+	for _, x := range d.rules {
+		if x.Excludes() || x.Does("set") != nil {
+			d.counts[x.Rule] = true
+			d.compared = append(d.compared, x.Rule)
+		}
+	}
+	for _, x := range d.rules {
+		x.rivals = x.Excludes() && slices.ContainsFunc(d.compared, func(o *hiss.Rule) bool { return o != x.Rule && o.Excludes() && !hiss.Apart(o, x.Rule) })
+	}
+	if len(texts) > 1 {
+		d.torn, _, _ = (&part{do: &hiss.Do{Name: "drop"}}).make(s, nil)
 	}
 	return d, errs
 }
@@ -416,7 +438,7 @@ func (d *Rules) For(c Conn) []*content.Rule {
 			for j, w := range p.rules {
 				w := *w
 				w.Host, w.Index, w.Name = func(site string) bool { return site == c.Site || d.near(r, site) }, r.index, r.label
-				w.Some, w.Late = r.some || len(d.outs) > 0, r.heads
+				w.Some, w.Late = r.some || len(d.outs) > 0 || r.rivals, r.heads
 				w.Make = func(q content.Request) *content.Rule { return x.make(r, p, j, &w, q) }
 				if w.Action == Set {
 					set = append(set, &w)
@@ -426,6 +448,12 @@ func (d *Rules) For(c Conn) []*content.Rule {
 			}
 		}
 	}
+	for _, w := range d.torn {
+		w := *w
+		w.Host, w.Some = func(site string) bool { return true }, true
+		w.Make = func(q content.Request) *content.Rule { return x.blocksTorn(&w, q) }
+		out = append(out, &w)
+	}
 	// What blocks ends it: a variable that is set as well comes before.
 	return append(set, out...)
 }
@@ -434,6 +462,69 @@ func (d *Rules) For(c Conn) []*content.Rule {
 // none is for all that are opened.
 func (d *Rules) near(r *rule, site string) bool {
 	return d.set.CouldFit(r.Rule, &hiss.Case{Names: []string{site}, NoVars: true})
+}
+
+// answersOn is what extensions answered about a request, or a message.
+func (c *conn) answersOn(w *content.Rule, q content.Request) *answers {
+	if w.Where == content.InMessage {
+		return c.forMessages()
+	}
+	return q.Done.First(answersOf{c}, func() any { return &answers{} }).(*answers)
+}
+
+// fitting are the rules to compare that certainly fit a request now, by what extensions
+// answer, too.
+func (c *conn) fitting(x *hiss.Case, a *answers, w *content.Rule, q content.Request) []*hiss.Rule {
+	get := func() any {
+		var out []*hiss.Rule
+		for _, r := range c.compared {
+			if q.Status > 0 || c.set.CouldBeSure(r, x) { // as in make
+				c.settle(r, x, a)
+			}
+			if c.set.Fits(r, x) == hiss.YesSure {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	if w.Where == content.InMessage { // variables and the time change between two of them
+		return get().([]*hiss.Rule)
+	}
+	type at struct {
+		c      *conn
+		status int
+	}
+	return q.Done.First(at{c, q.Status}, get).([]*hiss.Rule)
+}
+
+// blocksTorn blocks a request for which a list and the policy, or two lists, say
+// different things and nothing tells which counts. It is refused when rules are saved,
+// so only a list that changed by itself can bring it. (Of two that both wait for a text in
+// what is sent the first counts.)
+func (c *conn) blocksTorn(w *content.Rule, q content.Request) *content.Rule {
+	x := c.ask(&q, q.Host)
+	if c.vars != nil {
+		x.Var = q.Done.First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
+	}
+	a := c.answersOn(w, q)
+	c.hear(x, a, watches)
+	for _, o := range c.outs {
+		if c.settle(o, x, a); c.set.Fits(o, x) == hiss.YesSure {
+			return nil
+		}
+	}
+	_, one, against := c.set.Counts(c.fitting(x, a, w, q), x)
+	if against == nil {
+		return nil
+	}
+	out := *w
+	for _, r := range c.rules {
+		if r.Rule == one {
+			out.Index, out.Name = r.index, r.label
+		}
+	}
+	out.Make, out.Some = nil, false
+	return &out
 }
 
 // make is Rule.Make: w is the rule as it is written, the one at j of the part.
@@ -446,12 +537,7 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 	if c.vars != nil && w.Where != content.InMessage {
 		x.Var = q.Done.First(c, func() any { return x.Var }).(func(string) (hiss.Value, bool))
 	}
-	var a *answers
-	if w.Where == content.InMessage {
-		a = c.forMessages()
-	} else {
-		a = q.Done.First(answersOf{c}, func() any { return &answers{} }).(*answers)
-	}
+	a := c.answersOn(w, q)
 	c.hear(x, a, watches)
 	// What blocks counts also if it is not known whether it is for this one.
 	blocks := p.do.Name == "drop" || p.do.Name == "run" && p.do.Arg("on_fail") != nil
@@ -491,6 +577,28 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 	case hiss.Maybe:
 		// It waits for the answer, or a fact is missing.
 		if q.Status != content.AnyStatus && (!blocks || !drops && r.late && q.Status == 0) {
+			return nil
+		}
+	}
+	if c.counts[r.Rule] && (p.do.Name == "set" || p.do.Name == "drop" || p.do.Name == "fake" || p.do.Name == "rewrite") {
+		list := c.fitting(x, a, w, q)
+		own := !slices.Contains(list, r.Rule)
+		if own { // with the text that was found
+			list = append(slices.Clone(list), r.Rule)
+			slices.SortStableFunc(list, func(a, b *hiss.Rule) int { return cmp.Or(a.Part-b.Part, a.Pos-b.Pos) })
+		}
+		get := func() any { does, _, _ := c.set.Counts(list, x); return does }
+		var does any
+		if own || w.Where == content.InMessage {
+			does = get()
+		} else {
+			type at struct {
+				c      *conn
+				counts int
+			}
+			does = q.Done.First(at{c, q.Status}, get)
+		}
+		if !does.(func(*hiss.Rule, *hiss.Do) bool)(r.Rule, p.do) {
 			return nil
 		}
 	}

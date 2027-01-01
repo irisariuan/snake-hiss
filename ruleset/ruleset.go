@@ -205,6 +205,9 @@ type Answer struct {
 	// Unsure is the rule that would route the flow if its extension had not
 	// failed or, in Hiss, if what it asks for were known; only with None.
 	Unsure string
+	// Against is a rule that says something else than Rule, where nothing tells
+	// which of the two counts: the flow is blocked. One of them is from a list.
+	Against string
 }
 
 // Match finds the rule for the flow in the rules a policy has for its app, in

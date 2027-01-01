@@ -30,6 +30,9 @@ var parts = []string{"url", "host", "path", "query", "method"}
 var set = Action{Name: "set", Doc: "gives a variable a value", All: true, Params: []Param{
 	{Name: "var", Doc: "the variable", Kind: Var, Must: true}, {Name: "to", Doc: "its new value", Kind: Any, Must: true}, {Name: "for", Doc: "how long it holds", Kind: Long, Named: true}}}
 
+var priority = Action{Name: prioritize, Doc: "says which line counts where two do not go together: the one with the higher number", All: true, New: true, Params: []Param{
+	{Name: "number", Doc: "from -1000 to 1000. A line without it has 0", Kind: Number, Must: true}}}
+
 func lasting(more ...Param) []Param {
 	return append(more,
 		Param{Name: "for", Doc: "how long it holds", Kind: Long, Named: true},
@@ -58,10 +61,11 @@ var Connections = &Place{
 	},
 	Facts: append([]Fact{{Name: "extension", Doc: "what an extension answers", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}}}, connectionFacts...),
 	Actions: []Action{
-		{Name: "drop", Doc: "blocks it", Rank: 1, Params: lasting(Param{Name: "reply", Doc: "what the app sees: refuse, or pretend that nothing answers", Kind: Word, Named: true, Words: []string{"refuse", "pretend"}}, Param{Name: "dns", Doc: "lookups of the name are blocked too", Kind: Bool, Named: true})},
-		{Name: "redirect", Doc: "connects to another site or address instead", Rank: 2, Asked: true, Params: []Param{{Name: "to", Doc: "the site or address", Kind: Target, Must: true}}},
-		{Name: "route", Doc: "sends it through this policy", Rank: 3, Params: lasting(Param{Name: "reverse_dns", Doc: "an address counts by its own name too", Kind: Bool, Named: true})},
+		{Name: "drop", Doc: "blocks it", Number: 30, Params: lasting(Param{Name: "reply", Doc: "what the app sees: refuse, or pretend that nothing answers", Kind: Word, Named: true, Words: []string{"refuse", "pretend"}}, Param{Name: "dns", Doc: "lookups of the name are blocked too", Kind: Bool, Named: true})},
+		{Name: "redirect", Doc: "connects to another site or address instead", Number: 20, Asked: true, Params: []Param{{Name: "to", Doc: "the site or address", Kind: Target, Must: true}}},
+		{Name: "route", Doc: "sends it through this policy", Number: 10, Params: lasting(Param{Name: "reverse_dns", Doc: "an address counts by its own name too", Kind: Bool, Named: true})},
 		set,
+		priority,
 		turns("turn_on", "turns a policy on"),
 		turns("turn_off", "turns a policy off"),
 	},
@@ -90,10 +94,10 @@ var Interception = &Place{
 		{Name: "messages", Doc: "WebSocket messages, both ways", Kind: Text}, {Name: "messages_sent", Doc: "WebSocket messages that are sent", Kind: Text}, {Name: "messages_received", Doc: "WebSocket messages that come back", Kind: Text},
 	}, connectionFacts...),
 	Actions: []Action{
-		{Name: "drop", Doc: "blocks it", Rank: 1},
-		{Name: "fake", Doc: "answers in place of the site", Rank: 2, Params: []Param{{Name: "body", Doc: "what is answered", Kind: Text}, {Name: "status", Doc: "the status, as 404", Kind: Number, Named: true}, {Name: "type", Doc: "the content type, as text/html", Kind: Text, Named: true},
+		{Name: "drop", Doc: "blocks it", Number: 40},
+		{Name: "fake", Doc: "answers in place of the site", Number: 30, Params: []Param{{Name: "body", Doc: "what is answered", Kind: Text}, {Name: "status", Doc: "the status, as 404", Kind: Number, Named: true}, {Name: "type", Doc: "the content type, as text/html", Kind: Text, Named: true},
 			{Name: "header", Doc: "a header of the answer, as \"Server: x\", or a list of them", Kind: Any, Named: true}, {Name: "delay", Doc: "how long it waits first", Kind: Long, Named: true}, {Name: "encoding", Doc: "how the body is written here", Kind: Word, Words: []string{"text", "base64"}, Named: true}}},
-		{Name: "rewrite", Doc: "asks for another address instead", Rank: 3, Params: []Param{{Name: "to", Doc: "the address or path to ask for", Kind: Any, Must: true}}},
+		{Name: "rewrite", Doc: "asks for another address instead", Number: 20, Params: []Param{{Name: "to", Doc: "the address or path to ask for", Kind: Any, Must: true}}},
 		{Name: "inspect", Doc: "opens the site for the MITM rules", All: true},
 		{Name: "record", Doc: "keeps the request and the answer in Activity", All: true},
 		{Name: "replace", Doc: "puts another text in place of one", All: true, Params: []Param{{Name: "text", Doc: "the text to look for", Kind: Text, Must: true}, {Name: "to", Doc: "the text to put there", Kind: Text, Must: true}, where(Word, directions, "in")}},
@@ -108,5 +112,6 @@ var Interception = &Place{
 		{Name: "slow", Doc: "delays or slows it", All: true, Params: []Param{{Name: "delay", Doc: "how long it waits first", Kind: Long, Named: true}, {Name: "speed", Doc: "how fast at most, as 50KB a second", Kind: Speed, Named: true}, where(Word, []string{"request", "response"}, "in")}},
 		{Name: "run", Doc: "lets an extension change it", All: true, Params: []Param{{Name: "extension", Doc: "the name of the extension", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}, where(Word, []string{"request", "response"}, "in")}},
 		set,
+		priority,
 	},
 }

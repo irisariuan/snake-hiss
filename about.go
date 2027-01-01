@@ -26,7 +26,7 @@ func (s *Set) About(facts ...string) *About {
 	}
 	had := map[kind]bool{}
 	for _, r := range s.Rules {
-		if !r.Out && r.rank == 1<<30 {
+		if !r.Out && r.number == 0 {
 			continue // it does nothing with a connection
 		}
 		n := f.of(r.Target)

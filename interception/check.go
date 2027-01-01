@@ -195,6 +195,8 @@ type rule struct {
 	index int
 	label string
 	some  bool
+	// rivals: another rule can be done in its place.
+	rivals bool
 }
 
 // make1 checks a rule and makes what it does. nil: it only opens or leaves out.

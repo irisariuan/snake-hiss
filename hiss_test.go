@@ -263,7 +263,7 @@ video.example`, Connections)
 }
 
 func TestSeveral(t *testing.T) {
-	s := must(t, `
+	s := must(t, `@rules 2
 var n = false
 ads.example, track.example and port == 443,
 on lookup(cdn.example) -> drop(for: 10m), set($n, true)

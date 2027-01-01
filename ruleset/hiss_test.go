@@ -754,6 +754,9 @@ func TestHissCalls(t *testing.T) {
 		// Nobody is asked where it makes no difference, and then nothing is blocked.
 		{"a.example\na.example and good(on_fail: drop) -> route", failed, "route", 0},
 		{"a.example and good() and extension('x') == 'yes' -> route", yes, "none unsure", 1},
+		{"a.example -> route, prioritize(1)\na.example and good(on_fail: drop) -> drop", failed, "route", 0},
+		{"a.example -> drop\na.example and good() -> route, prioritize(1)", yes, "route", 1},
+		{"a.example -> drop\na.example and good() -> route, prioritize(1)", failed, "drop", 1},
 	} {
 		for _, have := range []hiss.Extensions{extensions21(t), nil} {
 			d, errs := CompileHissWith([]string{"@rules 2.1\nuse good, risk from extension \"Kids\"\n" + x.rules}, nil, have)
@@ -870,3 +873,78 @@ func TestHissCallsMore(t *testing.T) {
 }
 
 func must2(d []*hiss.Declared, _ bool) []*hiss.Declared { return d }
+
+// Without an order of the lines, what is kept and what becomes of a lookup go by the
+// lines that count, not by all that fit.
+func TestHissUnorderedKept(t *testing.T) {
+	now := time.Unix(1e9, 0)
+	at := netip.MustParseAddr("192.0.2.1")
+	for _, x := range []struct{ rules, after5m, after30m string }{
+		{"a.example -> route(for: 10m)\n~a -> route(for: 1h)", "route", "route"},
+		{"~a -> route(for: 1h)\na.example -> route(for: 10m)", "route", "route"},
+		{"~a -> drop(for: 1h)\na.example -> route(for: 10m), prioritize(1)", "route", "none"},
+	} {
+		s := NewSessions()
+		s.Now = func() time.Time { return now }
+		d := inHiss(t, strings.ReplaceAll("v.example\n"+x.rules, " ->", " and connected(v.example) ->"))
+		ask := func() string {
+			return Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: s, Opening: now.Unix() == 1e9}).short()
+		}
+		v := s.Opened("", []string{"v.example"}, netip.MustParseAddr("192.0.2.9"))
+		ask()
+		v.Close()
+		now = now.Add(5 * time.Minute)
+		a := ask()
+		now = now.Add(25 * time.Minute)
+		if b := ask(); a != x.after5m || b != x.after30m {
+			t.Errorf("%s: %s, %s", x.rules, a, b)
+		}
+		now = time.Unix(1e9, 0)
+	}
+	// While a drop is not known there is none that decides.
+	for _, x := range []string{"a.example and port == 443 -> drop(for: 10m)", "@rules 2\na.example and port == 443 -> drop(for: 10m)"} {
+		if got := Match(1, []*Rules{inHiss(t, x)}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: NewSessions(), Opening: true}).short(); got != "drop" {
+			t.Errorf("%s: %s", x, got)
+		}
+	}
+	// A policy in version 2 has the order of its lines, whatever its lists are in.
+	for _, version := range []string{"2", "2.1"} {
+		lists, errs := CompileHissAll([]string{"@rules 2\n~a -> drop\na.example -> drop(for: 1h)\n~x.ex -> drop\nx.example -> drop(dns: true)", "@rules " + version + "\nb.example -> route"}, nil)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		kept := NewSessions()
+		Match(1, []*Rules{lists}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: kept, Opening: true})
+		if got := Match(1, []*Rules{lists}, Flow{Dst: at, Sessions: kept}).short(); got != "drop" {
+			t.Error("with lists:", got)
+		}
+		if _, refused := lists.RefusesLookup(1, Flow{Names: []string{"x.example"}, Sessions: kept}); !refused {
+			t.Error("with lists: looked up")
+		}
+	}
+	lifted, _ := CompileHissAll([]string{"@rules 2\nb.example", "~ads -> drop(dns: true)\nads.shop.example -> route, prioritize(10)"}, nil)
+	if _, refused := lifted.RefusesLookup(1, Flow{Names: []string{"ads.shop.example"}, Sessions: NewSessions()}); refused {
+		t.Error("the list lifts it above its drop")
+	}
+	// What the reverse name routes is kept.
+	s := NewSessions()
+	d := inHiss(t, "a.example -> route(reverse_dns: true, for: 1h)")
+	first := Match(1, []*Rules{d}, Flow{Dst: at, Reverse: []string{"a.example"}, Sessions: s, Opening: true}).short()
+	if then := Match(1, []*Rules{d}, Flow{Dst: at, Sessions: s}).short(); first != "route" || then != "route" {
+		t.Error(first, then)
+	}
+	for _, x := range []struct {
+		rules string
+		want  bool
+	}{
+		{"~a -> drop(dns: true)", true},
+		{"~a -> drop(dns: true)\na.example -> drop(reply: pretend)", true},
+		{"~a -> drop(dns: true)\na.example -> route, prioritize(1)", false},
+		{"~a -> route, prioritize(1)\na.example -> drop(dns: true)", false},
+	} {
+		_, got := inHiss(t, x.rules).RefusesLookup(1, Flow{Names: []string{"a.example"}, Sessions: NewSessions()})
+		if got != x.want {
+			t.Errorf("%s: %v", x.rules, got)
+		}
+	}
+}

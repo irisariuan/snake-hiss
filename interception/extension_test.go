@@ -138,6 +138,41 @@ func TestExtensionsLimits(t *testing.T) {
 	}
 }
 
+// Lines that exclude each other are compared by what extensions answer, in whichever
+// order they stand, and of two texts that differ one is not left open.
+func TestExtensionsCompared(t *testing.T) {
+	yes, no, failed := ruleset.Told{Value: hiss.Yes(true)}, ruleset.Told{Value: hiss.Yes(false)}, ruleset.Told{Failed: true}
+	head := "@rules 2.1\n@place mitm\nuse good from extension \"Kids\"\n"
+	for _, x := range []struct {
+		good         ruleset.Told
+		want, misses string
+		texts        []string
+	}{
+		{yes, "small", "large", []string{"www.a.example and good() -> fake('small')\na.example -> fake('large')"}},
+		{yes, "small", "large", []string{"a.example -> fake('large')\nwww.a.example and good() -> fake('small')"}},
+		{no, "large", "small", []string{"a.example -> fake('large')\nwww.a.example and good() -> fake('small')"}},
+		{failed, "large", "small", []string{"a.example -> fake('large')\nwww.a.example and good() -> fake('small')"}},
+		{yes, "drop", "fake", []string{"a.example -> fake('one')", "a.example and good() -> fake('two')"}},
+		{no, "one", "drop", []string{"a.example -> fake('one')", "a.example and good() -> fake('two')"}},
+		{yes, "!", "drop", []string{"!(www.a.example and good())\na.example -> fake('one')", "a.example -> fake('two')"}},
+		{no, "drop", "fake", []string{"!(www.a.example and good())\na.example -> fake('one')", "a.example -> fake('two')"}},
+	} {
+		var texts []string
+		for _, s := range x.texts {
+			texts = append(texts, head+s)
+		}
+		d, errs := CompileWith(texts, nil, declared(t))
+		if len(errs) > 0 {
+			t.Fatal(x.texts, errs)
+		}
+		asked := 0
+		got := exchange{method: "GET", url: "https://www.a.example/", status: 200, answer: http.Header{}}.run(t, d.For(Conn{Site: "www.a.example", Call: func(*hiss.Call) ruleset.Told { asked++; return x.good }}))
+		if x.want != "!" && !strings.Contains(got, x.want) || strings.Contains(got, x.misses) || asked != 1 {
+			t.Errorf("%q with %+v: %s, asked %d times", x.texts, x.good, got, asked)
+		}
+	}
+}
+
 // Each message goes by answers of its own time, and is blocked without one.
 func TestExtensionsMessages(t *testing.T) {
 	told := ruleset.Told{Value: hiss.Yes(true)}

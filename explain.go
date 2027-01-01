@@ -63,9 +63,9 @@ func (s *Set) why(r *Rule, c *asking, d *Decision) Reason {
 	switch {
 	case d.Left != nil:
 		x.Did, x.By = d.Left == r, d.Left
-	case slices.Contains(d.All, r) && r.rank == 1<<30:
+	case slices.Contains(d.All, r) && r.number == 0:
 		x.Did, x.Waits = d.Sure(), !d.Sure()
-	case d.One == r:
+	case d.One == r || slices.Contains(d.With, r):
 		x.Did, x.Waits = d.Sure(), !d.Sure()
 	default:
 		x.By = d.One
