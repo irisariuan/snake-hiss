@@ -19,7 +19,7 @@ func forRouter(t *testing.T, text string) (lines []string, errs []RouterError) {
 	if len(bad) > 0 {
 		t.Fatalf("%q: %v", text, bad)
 	}
-	rules, errs := ForRouter(s)
+	rules, _, errs := ForRouterAll(s)
 	for _, r := range rules {
 		lines = append(lines, r.Line)
 	}
@@ -60,13 +60,13 @@ func TestForRouter(t *testing.T) {
 	for in, want := range map[string]string{
 		"a.example and port == 443 -> drop":             "the port",
 		"a.example and protocol == udp -> drop":         "the protocol",
-		"a.example and time in 22:00..07:00 -> drop":    "time yet",
+		"time in 22:00..07:00 -> drop":                  "names the sites",
 		"app('curl') and a.example":                     "which app",
 		"group('TV') and a.example":                     "choose the devices",
 		"a.example and not network('x')":                "own network",
 		"var x = false\n$x and a.example":               "no variables",
 		"var x = false\na.example -> set($x, true)":     "cannot do set",
-		"on time(22:00) -> turn_on('x')":                "on time",
+		"var w = yes\non time(22:00) -> set($w, no)":    "nothing else yet",
 		"on join('x') -> turn_on('x')":                  "",
 		"* -> drop":                                     "* alone",
 		"a.example and not b.example -> route":          "line of their own",

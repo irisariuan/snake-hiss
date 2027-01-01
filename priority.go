@@ -456,6 +456,13 @@ func inOrder(r, o *Rule) bool {
 	return r.Seq > 0 && r.Seq == o.Seq && r.Part == o.Part && r.Pos != o.Pos
 }
 
+// Weakest is a copy of the rule that counts after all that say something else.
+func (r *Rule) Weakest() *Rule {
+	x := *r
+	x.priority = -MaxPriority - 1
+	return &x
+}
+
 // Priority is what prioritize says of the rule inside of its text.
 func (r *Rule) Priority() int { return r.priority }
 

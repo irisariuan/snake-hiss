@@ -340,6 +340,11 @@ func answerOf(n *hiss.Node) (p match.Pattern, ok bool) {
 func (c *toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
 	switch r.Trigger {
 	case "", "connect", "lookup":
+	case "time":
+		if why := started(r); why != "" {
+			return nil, false, errors.New(why)
+		}
+		return nil, false, nil
 	case "join", "leave":
 		return nil, false, errors.New("a router stays on its own network, so on join and on leave never start there")
 	default:
@@ -620,7 +625,7 @@ func canAsk(n *hiss.Node) error {
 		why = "a router cannot ask the functions of an extension in a policy's rules yet: put this rule in a Snake App, or in the MITM tab"
 	case hiss.OpFact:
 		switch n.Text {
-		case "connected", "extension":
+		case "connected", "extension", "time", "weekday", "night_of": // of these a rule says more than what time it is
 			return nil
 		case "port", "protocol":
 			why = fmt.Sprintf("a router takes and blocks by address, so a rule cannot ask for the %s", n.Text)

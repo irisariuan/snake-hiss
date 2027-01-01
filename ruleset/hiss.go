@@ -71,6 +71,25 @@ func CompileHissWith(texts []string, asn ASNPrefixes, have hiss.Extensions) (d *
 	if err != nil {
 		errs = append(errs, err)
 	}
+	return compiled(set, texts, asn), errs
+}
+
+// TimedOf has only the rules of a set that the clock starts (Due, Clock). texts are those
+// that it is from. nil: there are none.
+func TimedOf(set *hiss.Set, texts []string) *Rules {
+	var rules []*hiss.Rule
+	for _, r := range set.Rules {
+		if r.Trigger == "time" {
+			rules = append(rules, r)
+		}
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	return compiled(set.Having(rules), texts, nil)
+}
+
+func compiled(set *hiss.Set, texts []string, asn ASNPrefixes) (d *Rules) {
 	p := &program{srcs: texts, set: set, asns: map[string]*Prefixes{}, keys: map[*hiss.Rule]string{}, lasts: map[string][]*hiss.Rule{}, steps: steps{rules: map[string]bool{}}}
 	p.about = p.set.About(whom...)
 	d = Compile("", nil, nil, nil, nil)
@@ -129,7 +148,7 @@ func CompileHissWith(texts []string, asn ASNPrefixes, have hiss.Extensions) (d *
 	p.switches = switches(p.set)
 	d.steps.reverse, d.steps.rules = p.steps.reverse, p.steps.rules
 	d.shares = len(p.shares) > 0
-	return d, errs
+	return d
 }
 
 // Hiss: the rules are written in version 2 of the language.
@@ -1021,6 +1040,9 @@ func nightOf(d time.Weekday, minute int) hiss.Value {
 	}
 	return day(d)
 }
+
+// TimeFact answers time, weekday and night_of.
+func TimeFact(now time.Time, fact string) (v hiss.Value, ok bool) { return clock(now, fact) }
 
 func clock(now time.Time, fact string) (v hiss.Value, ok bool) {
 	switch fact {

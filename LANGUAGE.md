@@ -242,7 +242,8 @@ rule when it is saved, and never leaves a part of one out.
 | `port`, `app(...)`, `network(...)` | no: the router does not see it |
 | `protocol` | in the MITM tab, where it is always `tcp` |
 | `device(...)`, `group(...)` | no: choose the devices in the policy |
-| `time`, `weekday`, `night_of`, `on time(...)` | not yet |
+| `time`, `weekday`, `night_of` | yes, by the clock of the router. What changes at a minute counts from then on, also for connections that are open. The rule also names a site. Until the clock is set, each of these conditions counts as if its rule could fit: a `drop` blocks, a `route` takes, a `redirect` blocks its site, and `!` leaves nothing out |
+| `on time(...)` | with `turn_on` and `turn_off`, for the router's own policies; not before the clock is set |
 | `var`, `set` | in the MITM tab; not yet in a policy's rules |
 | `*` alone in a policy's rules | no |
 | everything else in the MITM tab, but not `connected(...)` | yes |
