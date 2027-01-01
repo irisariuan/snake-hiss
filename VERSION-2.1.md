@@ -18,6 +18,7 @@ does not change in 2.1. Once it is agreed, [LANGUAGE.md](LANGUAGE.md),
 | 8 | One tab for policy rules and MITM rules | | chosen on a card |
 | 9 | Rule lists with MITM rules | | chosen on a card |
 | 10 | Redirects that cover each other are refused | | **open** |
+| 11 | The next action only if the one before it succeeded | `run("Check order") then set($paid, true)` | asked; the word `then` is **open** |
 
 ```
 @rules 2.1                                         1  version line
@@ -235,6 +236,62 @@ www.a.example -> redirect(y.example)
 redirects it already". The other way round both count and nothing changes. So turning
 lines round is refused, and never changes silently what happens. Version 2 stays as it is.
 
+## 11. then: one action after another succeeded
+
+| | |
+|---|---|
+| **Form** | `ACTION then ACTION`, and on: `A then B then C` |
+| **Means** | B is done only if A succeeded, and C only if B did. What fails ends the chain. Nothing that was done is taken back. |
+| **With a comma** | `A then B, C` is two things: `A then B`, and `C` in any case. `then` holds closer than the comma. |
+| **Where** | MITM rules only. No action of a policy rule can fail, so a comma says the same there, and `then` is refused. |
+| **Messages** | In a WebSocket each message goes through the chain by itself. |
+
+```
+shop.example/api -> run("Check order") then set($paid, true), record
+```
+
+`record` is done in any case, and `$paid` is set only if the extension has answered.
+
+**What "succeeded" means**
+
+| Action | It succeeded when | It can stand first |
+|---|---|---|
+| `run` | the extension answered in time, without an error, and did not block. Also if it changed nothing. | yes |
+| `replace`, `remove` | the text was there at least once | yes |
+| `append` | the body is text, and the end was reached | yes |
+| `set_field`, `append_field`, `remove_field` | at least one field was changed | yes |
+| `remove_header` | the header was there | yes |
+| `set_header`, `add_header`, `record`, `slow`, `set` | always | no: nothing can fail, so a comma says it |
+
+**What can stand behind `then`**
+
+| Action | Behind `then` | Why |
+|---|---|---|
+| `set`, `record` | always | |
+| `run`, the changes of headers and bodies, `slow` | if their part comes later than the one in front | A request goes on while it is read. What has been passed on cannot be changed any more. |
+| `drop`, `fake`, `rewrite` | never | They decide whether and where a request goes. If the step in front failed, it would go to the site after all (standard 8). To block by what an extension says, ask it: `extension("Check order") == "no" -> drop`, or `run("Check order", on_fail: drop)`. |
+| `inspect` | never | It only opens the site, which has to be open already. |
+
+The parts come in this order, whatever the order in the text:
+
+```
+request:  run ─▶ address ─▶ headers ─▶ body ─▶ slow ─▶ site
+answer:   run ─▶ headers ─▶ slow ─▶ body ─▶ app
+```
+
+So `run("A") then set_header("X", "1")` and `run("A") then run("B")` work.
+`replace("a", "b", in: response_body) then set_header("X", "1", in: response)` is refused:
+the headers are with the app before the body is read. Two changes of one body with `then`
+are refused too, as the second would see only what is left of it.
+
+**The comma is not "from left to right".** All actions are done, each at its part of the
+request, and only those for the same part in the order of the text. `LANGUAGE.md` does not
+say so yet, and will.
+
+**Standards:** a new word between actions is an exception to standard 1, which your yes
+to this list covers. `then` is a whole word and reads as a sentence (4), and is refused
+there today, so no saved rule changes (13). Parallel actions are not part of the language.
+
 ## Corrections to the documents
 
 Nothing changes in what rules do.
@@ -243,8 +300,9 @@ Nothing changes in what rules do.
 |---|---|---|
 | LANGUAGE.md, "Which rule wins" | It says "whatever the order of the lines", and then "the first counts". | Say where the order counts: between redirects, and between MITM rules that change contents. |
 | STANDARDS.md, 4 | It forbids abbreviations, but `fn`, `var`, `const`, `param`, `id`, `pid`, `tcp`, `mon` and the units exist. | Write these down as the exception. New ones need a yes. |
-| STANDARDS.md, 1 | It allows no new signs. | Write `...` in types and the directives down as exceptions. |
+| STANDARDS.md, 1 | It allows no new signs. | Write `...` in types, the directives, `use` and `then` down as exceptions. |
 | GLOSSARY.md | `connected(SITE)` "takes no group and no choice". | Changes with section 4. |
+| LANGUAGE.md, commas between actions | It does not say in which order they are done. | Write down the order of section 11. |
 | LANGUAGE.md, `time` | `time in 22:00..07:00 and weekday == fri` takes Friday 01:00, not Saturday 01:00. | Say so, with the rule that takes the night from Friday to Saturday. |
 
 ## Not in 2.1
@@ -259,7 +317,7 @@ Missing today, and left for later so that 2.1 stays small:
 
 ## Order of the work
 
-1. Sections 1 to 6 in this repository
+1. Sections 1 to 6, 10 and 11 in this repository
 2. Section 7 here and in the apps' core
 3. Sections 8 and 9 in the core and on the router
 4. Section 8 in the four apps and on the router's page
