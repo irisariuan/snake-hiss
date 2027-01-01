@@ -62,6 +62,9 @@ In a comparison stands one of these:
 | `contains` | a text that is in it somewhere. Capital letters make no difference | `a.example and request_url contains "ads"` |
 | `matches` | a text with `*`, or a `/regular expression/` | `a.example and request_url matches "*/ads/*"` |
 
+`request_body`, `response_body`, `messages`, `messages_sent`, `messages_received` and
+`anywhere` go only with `contains`, and with `matches` and a `/regular expression/`.
+
 Where a rule stands:
 
 | Name | What it is |
@@ -90,7 +93,8 @@ Of sites alone, a group and a choice mean the same: `(a.example|b.example)` and
 `(a.example or b.example)`. Only a group
 can have a path or more of a name behind it, and it has to stand there itself:
 `(a.example|b.example)/news`, not `$shops/news`. What takes one site, as
-`connected(SITE)`, takes no collection.
+`connected(SITE)`, takes no group and no
+choice.
 
 A comma in `( )` makes no collection of sites: `(a.example, b.example)` is refused.
 Commas stand between whole triggers, actions, arguments, and the values in `[ ]`.
@@ -308,7 +312,7 @@ In MITM rules:
 | `append` | the same, but not an address or headers | `response_body` |
 | `set_header`, `add_header`, `remove_header` | `request`, `response` | `request`, or `response` if the rule asks for something of the answer |
 | `set_field`, `append_field`, `remove_field` | `request`, `response`, `messages`, `messages_sent`, `messages_received` | `response` |
-| `slow`, `run` | `request`, `response` | both, or `response` if the rule asks for something of the answer. `slow` then waits only once, before the request |
+| `slow`, `run` | `request`, `response` | both (`slow` waits only once, before the request), or `response` if the rule asks for something of the answer |
 
 ## Easy to mix up
 
