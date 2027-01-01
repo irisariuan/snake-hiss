@@ -142,18 +142,18 @@ func (n *Node) String() string {
 		return "/" + n.Text + "/"
 	case OpCall:
 		if len(n.Args) == 0 {
-			return n.Text + "()"
+			return shown(n.Text) + "()"
 		}
 		fallthrough
 	case OpFact, OpStart:
 		if len(n.Args) == 0 {
-			return n.Text
+			return shown(n.Text)
 		}
 		var out []string
 		for _, a := range n.Args {
 			out = append(out, a.String())
 		}
-		return n.Text + "(" + strings.Join(out, ", ") + ")"
+		return shown(n.Text) + "(" + strings.Join(out, ", ") + ")"
 	}
 	return n.Text
 }

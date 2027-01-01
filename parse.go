@@ -335,6 +335,19 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 			p.next()
 			return p.define(t.text)
 		case "global", "local":
+			p.i++
+			brings := p.uses()
+			p.i--
+			if brings {
+				if err := newer(p.old, p.next()); err != nil {
+					return nil, err
+				}
+				st, err := p.use()
+				if err == nil {
+					st.local = t.text == "local"
+				}
+				return st, err
+			}
 			if w := p.toks[p.i+1]; w.kind == tWord && (w.text == "const" || w.text == "var" || w.text == "fn") {
 				if err := newer(p.old, t); err != nil {
 					return nil, err
