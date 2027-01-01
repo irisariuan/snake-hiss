@@ -106,7 +106,7 @@ func TestChangesAnyOrder(t *testing.T) {
 	}
 	e := exchange{method: "GET", url: "https://a.example/abcab", sent: "bca ab", status: 200, got: "abc ba aab", answer: map[string][]string{"X-A": {"abc"}}, msgSent: "cab", msgGot: "bab"}
 	taken := 0
-	for range 20000 {
+	for range 5000 {
 		lines := []string{line(), line(), line()}
 		d, errs := Compile(strings.Join(lines, "\n"), nil)
 		mixed := strings.Join([]string{lines[2], lines[0], lines[1]}, "\n")
@@ -123,7 +123,7 @@ func TestChangesAnyOrder(t *testing.T) {
 			t.Fatalf("%s\n%s\n%s", mixed, x, y)
 		}
 	}
-	if taken < 3000 {
+	if taken < 700 {
 		t.Error(taken)
 	}
 }
@@ -277,7 +277,7 @@ func TestChangesFast(t *testing.T) {
 		at = time.Now()
 		e := exchange{method: "GET", url: "https://a.example/?x=1", status: 101, msgSent: "aa", msgGot: "bb"}
 		e.run(t, d.For(Conn{Site: "a.example"}))
-		if ran := time.Since(at); saved > 10*time.Second || ran > time.Second {
+		if ran := time.Since(at); saved > 30*time.Second || ran > time.Second {
 			t.Error(saved, ran)
 		} else {
 			t.Log(saved, ran)

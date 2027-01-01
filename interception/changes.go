@@ -23,6 +23,9 @@ type change struct {
 	rule *hiss.Rule
 	part *part
 	w    *content.Rule
+	stage int
+	// fills: something in it is known only when a request comes.
+	fills bool
 	// at is its place in the line, and line the number of that among all lines.
 	at, line int
 	// looks: it changes nothing and only looks for a text. That matters where the lines
@@ -168,7 +171,7 @@ func compare(s *hiss.Set, rules []*rule) *changes {
 		}
 		was = x.Rule
 		for _, c := range changesOf(x, s.InOrder(x.Part) && !s.OldPolicy()) {
-			c.line = d.lines
+			c.line, c.stage, c.fills = d.lines, stage(c.w), fills(c.part.do)
 			c.does, c.to, c.text = number("do "+hiss.DoKey(c.part.do)), number(hiss.NodeKey(c.part.do.Arg("to"))), number("text "+c.w.Pattern)
 			if c.w.Action == content.Replace && c.w.Field == nil && !c.w.Regex && !c.looks {
 				c.fold = folded(c.w.Pattern)
@@ -249,13 +252,13 @@ func oneLine(a, b *change) bool { return a.line == b.line }
 // one counts, as of two redirects.
 func same(a, b *change) bool {
 	x, y := a.w, b.w
-	if stage(x) != stage(y) || x.Action != y.Action || (a.chained || b.chained) && !oneLine(a, b) || x.Into != nil || y.Into != nil {
+	if a.stage != b.stage || x.Action != y.Action || (a.chained || b.chained) && !oneLine(a, b) || x.Into != nil || y.Into != nil {
 		return false
 	}
 	if a.does == b.does {
 		return true
 	}
-	if fills(a.part.do) || fills(b.part.do) {
+	if a.fills || b.fills {
 		return false
 	}
 	switch {
@@ -279,7 +282,7 @@ func collide(a, b *change, left *int) bool {
 	x, y := a.w, b.w
 	a_, b_ := a.chained && !oneLine(a, b), b.chained && !oneLine(a, b)
 	switch {
-	case stage(x) != stage(y):
+	case a.stage != b.stage:
 		return false
 	case a.looked && b_, b.looked && a_:
 		return true // of two texts: what looks sees only what its own one made

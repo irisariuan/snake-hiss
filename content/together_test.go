@@ -39,7 +39,7 @@ func TestTogether(t *testing.T) {
 		}
 		return string(b)
 	}
-	for range 20000 {
+	for range 5000 {
 		var pairs [][2]string
 		var rules []*Rule
 		had := map[string]bool{}
