@@ -99,8 +99,18 @@ type Trigger struct {
 	// there is no connection yet that they could be about.
 	Actions []string
 	Lasting []string
+	// Old are the Actions in version 2, if they are others.
+	Old []string
 	// Without are facts that nothing is known of then.
 	Without []string
+}
+
+// actions are those that make sense then in a version; nil: all.
+func (t *Trigger) actions(old bool) []string {
+	if old && t.Old != nil {
+		return t.Old
+	}
+	return t.Actions
 }
 
 // Place is where rules stand, with what there is to ask for and to do.
@@ -1075,8 +1085,20 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 	}
 	r.Trigger, r.start = t.Name, t
 	for _, d := range c.done(do) {
-		if t.Actions != nil && !slices.Contains(t.Actions, d.Name) && c.action(d.Name) != nil && d.Name != prioritize {
-			return nil, errAt(d.tok, "on %s there is nothing to %s (%s)", t.Name, d.Name, strings.Join(t.Actions, ", "))
+		if d.Name == "turn_off" && !c.old {
+			switch {
+			case t.Name == "leave":
+				return nil, errAt(d.tok, "on leave turns no policy off: to keep a network from answering is enough to make it look as if the device had left")
+			case t.Name == "join" && on.of == nil:
+				return nil, noNetwork(d.tok)
+			}
+		}
+		actions := t.actions(c.old)
+		if actions != nil && !slices.Contains(actions, d.Name) && c.action(d.Name) != nil && d.Name != prioritize {
+			if slices.Contains(t.Actions, d.Name) {
+				return nil, newer(c.old, d.tok)
+			}
+			return nil, errAt(d.tok, "on %s there is nothing to %s (%s)", t.Name, d.Name, strings.Join(actions, ", "))
 		}
 	}
 	if c.uses[on.name] != nil {
@@ -1109,6 +1131,10 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 		if err != nil {
 			return nil, err
 		}
+		unnamed := func(n *Node) bool { return n.Op == OpFact && n.Args[0].Value.Value().Text == "" }
+		if !c.old && of.first(unnamed) != nil && slices.ContainsFunc(c.done(do), func(d *Do) bool { return d.Name == "turn_off" }) {
+			return nil, noNetwork(on.of.tok)
+		}
 		return both(of, n), nil
 	}
 	of, err := c.expand(on.of, c.consts, 0)
@@ -1122,6 +1148,10 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 		return nil, errAt(on.of.tok, "in the parentheses of %s go only sites: conditions go behind it with and", t.Name)
 	}
 	return both(of, n), nil
+}
+
+func noNetwork(t token) error {
+	return errAt(t, "say on which network, as in on join(\"Home\"): else any network that the device comes onto turns the policy off")
 }
 
 // minute is the time of day in the parentheses of a trigger.
@@ -1259,7 +1289,10 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 			}
 		}
 		if a.On != nil && r.Trigger != "" && !slices.Contains(a.On, r.Trigger) { // "": a fn by itself
-			return errAt(d.tok, "only the clock does %s: begin the line with on %s(07:30)", d.Name, a.On[0])
+			if c.old {
+				return errAt(d.tok, "only the clock does %s: begin the line with on %s(07:30)", d.Name, a.On[0])
+			}
+			return errAt(d.tok, "a connection does not %s: begin the line with on time(07:30) or on join(\"Home\")", d.Name)
 		}
 		if a.On != nil && r.Trigger != "" {
 			if v, err := c.value(args[0].Value, nil); err != nil {

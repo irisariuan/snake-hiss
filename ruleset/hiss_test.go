@@ -1023,3 +1023,37 @@ func TestRedirectElsePort(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+func TestSwitches(t *testing.T) {
+	d := inHiss(t, "on join('Home') -> turn_off('VPN'), turn_on('NAS')\non leave('Home') -> turn_on('VPN')\non join -> turn_on('Any')\non leave -> turn_on('VPN')\non time(08:00) -> turn_off('Clock')\non join('Work') -> turn_off('NAS')\non join('Work') -> turn_on('NAS'), prioritize(1)")
+	s := NewSessions()
+	for _, x := range []struct {
+		at   string
+		on   bool
+		want []Turn
+	}{
+		{"Home", true, []Turn{{"VPN", false}, {"NAS", true}, {"Any", true}}},
+		{"Home", false, []Turn{{"VPN", true}}},
+		{"Work", false, []Turn{{"VPN", true}}},
+		{"Work", true, []Turn{{"Any", true}, {"NAS", true}}},
+		{"Other", true, []Turn{{"Any", true}}},
+	} {
+		if got := d.Joined(s, 1, x.at, x.on); !slices.Equal(got, x.want) {
+			t.Errorf("%v: %v", x, got)
+		}
+	}
+	want := []Switch{{Turn{"VPN", false}, false}, {Turn{"NAS", true}, false}, {Turn{"VPN", true}, true}, {Turn{"Any", true}, false}, {Turn{"NAS", false}, false}}
+	if got := d.Switches(); !slices.Equal(got, want) {
+		t.Error(got)
+	}
+	// As many as you like.
+	var b strings.Builder
+	for i := range 30_000 {
+		fmt.Fprintf(&b, "on join('Home') -> turn_on('p%d')\n", i)
+	}
+	d = inHiss(t, b.String())
+	began := time.Now()
+	if len(d.Joined(s, 1, "Home", true)) != 30_000 || len(d.Switches()) != 30_000 || len(Turns(d.Set())) != 30_000 || time.Since(began) > 500*time.Millisecond {
+		t.Error(time.Since(began))
+	}
+}
