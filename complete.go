@@ -648,6 +648,10 @@ func wordsAt(src string, at int, place *Place) words {
 // placeAt is the place that the line at a byte of the text is for.
 func placeAt(src string, at int, place *Place) *Place { return wordsAt(src, at, place).place }
 
+// PlaceAt is the place that the line at a byte of a text is for: in one from version 2.1 on
+// it can be another than that of the editor.
+func PlaceAt(src string, at int, place *Place) *Place { return placeAt(src, at, place) }
+
 // argument finds the parameter behind NAME: at a place in a text.
 func argument(src string, at int, name string, place *Place) *Param {
 	w := wordsAt(src, at, place)
