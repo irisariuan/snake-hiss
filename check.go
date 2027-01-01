@@ -359,7 +359,7 @@ func (c *checker) typed(n *Node, p param) error {
 		if p.typ.Left || p.typ.Many && p.typ.None {
 			return nil
 		}
-		return errAt(n.tok, "%s: none goes here only if the type says so with a ?, as in %s?", p.name, p.typ.Name)
+		return errAt(n.tok, "%s: none goes here only if the type says so with a ?, as in %s?", p.name, p.typ)
 	}
 	many, ok := []*Node(nil), false
 	if p.typ.Name != "condition" { // that can be a long one
