@@ -121,10 +121,32 @@ and `r` are any sites or conditions.
 The arrow `->` of a rule is not the → of logic. It says what to do with what is in the set,
 and nothing about all else.
 
-A random test compares these and the short forms with the real engine: 20 laws, about 7,700
-pairs of rules, each for 20 connections, half of the facts not known. All hold, also with
-"not known". Material implication is a way to write something and has no second form to
-compare; its written form is tested with transposition and equivalence.
+### How the laws are verified
+
+A condition has three answers: yes, no, and not known. `and` takes the weakest of two
+answers, `or` the strongest, and `not` turns yes and no round. So a law can be tried
+completely, not only in samples.
+
+| What | How | Result |
+|---|---|---|
+| The ten rules of replacement, both directions | **completely**: all 27 combinations of three answers for `p`, `q` and `r`, compared with the truth table. It holds for every condition in their place, as the three signs only see the answers. | all hold |
+| The laws and short forms with real sites, groups, ports and whole lines | samples: 20 laws, about 7,700 random pairs of rules, 20 connections each | all hold |
+| The fast way to decide among many lines | samples: 400 texts of 60 lines, 30 connections each, compared with asking every line by itself | the same |
+| The way of the router, which works with other lines | samples: at least 15,000 connections, compared with Hiss itself (was there before) | the same |
+
+Patterns and whole texts have no end, so for them only samples are possible.
+Material implication is a way to write something and has no second form to compare. Its
+written form is tried with transposition and equivalence.
+
+**What is built on it**
+
+- The laws become **standard 16** in `STANDARDS.md`: "**Lawful.** It keeps the laws of
+  sets." Every new form is checked against them before it is built. An exception is written
+  down with its reason. An exception that can lower protection is not built.
+- Each new form of this list gets its law in these tests: `FUNC("A"|"B")`, `none`, place
+  blocks, `night`, `local` names, and that no connection has two destinations.
+- The tests run for every pull request, and nothing is merged while one fails.
+- They come first, before all other points.
 
 **Where they do not hold, and why**
 
@@ -603,6 +625,7 @@ Nothing changes in what rules do.
 |---|---|---|
 | LANGUAGE.md, "Which rule wins" | It says "whatever the order of the lines", and then "the first counts". | Goes away with 10. Order counts only between changes of the same part of a request. |
 | STANDARDS.md, 4 | It forbids abbreviations, but `fn`, `var`, `const`, `param`, `id`, `pid`, `tcp`, `mon` and the units exist. | Write these down as the exception, as you agreed. New ones need a yes. |
+| STANDARDS.md | It has no standard for the laws. | Add standard 16. |
 | STANDARDS.md, 1 | It allows no new signs. | Write `...` in types, the markers, `use` and `then` down as exceptions. |
 | GLOSSARY.md | `connected(SITE)` "takes no group and no choice". | Changes with section 4. |
 | LANGUAGE.md, commas between actions | It does not say in which order they are done. | Write down the order of section 11. |
@@ -623,9 +646,10 @@ the connection itself, and the second try would use the same tunnel and kill swi
 
 ## Order of the work
 
-1. Sections 1 to 6, 10 to 12, 14, 17, 18, and the forms of 13 and 15 in this repository
-2. Section 7 here and in the apps' core
-3. Sections 8, 9, 13 and 15 in the core, and 8, 9, 15 and 16 on the router
-4. Section 8 in the four apps and on the router's page
+1. The tests of the laws, and standard 16
+2. Sections 1 to 6, 10 to 12, 14, 17, 18, and the forms of 13 and 15 in this repository
+3. Section 7 here and in the apps' core
+4. Sections 8, 9, 13 and 15 in the core, and 8, 9, 15 and 16 on the router
+5. Section 8 in the four apps and on the router's page
 
 They are released together as 2.1. No app offers `@rules 2.1` before all of it is there.
