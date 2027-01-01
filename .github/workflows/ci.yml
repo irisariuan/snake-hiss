@@ -19,13 +19,13 @@ jobs:
           go-version-file: go.mod
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      # The language itself has tests that measure time, which -race slows down
-      # too much: with it only the test that decides side by side runs.
+      # Many tests measure time, so nothing else runs beside those of the language
+      # itself, and of the others no more than two packages at once. -race slows the
+      # first down too much: with it only the test that decides side by side runs.
+      - run: go test .
       - run: |
-          go test . &
-          go test -race $(go list ./... | tail -n +2)
+          go test -race -p 2 $(go list ./... | tail -n +2)
           go test -race -run SideBySide .
-          wait $!
       # What a router and a phone build for.
       - run: GOOS=linux GOARCH=arm64 go build ./... && GOOS=windows go build ./...
       # The rest of the time is for finding new inputs, not for making them short.
