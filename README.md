@@ -39,6 +39,7 @@ All are functions of the package, so an app calls them and needs no parser or co
 |---|---|
 | `Compile` | the rules, and each mistake with its place |
 | `Spans` | the parts of a text and what they are, for colours |
+| `Only` | a text without what stands in it for another place, for one who is not to see that; nothing of it when it has a mistake |
 | `Complete` | what can go at the cursor |
 | `At` | what a word is, and where it is defined |
 | `Format` | the text in the usual form |
