@@ -546,7 +546,7 @@ func (p *program) unsure(a *asked, v *view, open []*hiss.Rule, stop *hiss.Rule) 
 	if f.Lookup {
 		if r := p.leads(a, d, f); r != nil {
 			out = p.answer(r)
-			out.To = ""
+			out.To, out.Port, out.others = "", 0, "" // not known yet
 			return out
 		}
 	}

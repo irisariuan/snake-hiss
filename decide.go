@@ -827,7 +827,11 @@ func (d *Do) Leads() (to []string, port int) {
 		of = n.Kids
 	}
 	for _, k := range of {
-		to = append(to, strings.TrimPrefix(k.Text, "="))
+		if k.Op == OpAddr {
+			to = append(to, k.m.net.Addr().String())
+		} else {
+			to = append(to, strings.TrimPrefix(k.Text, "="))
+		}
 	}
 	if n := d.Arg("port"); n != nil {
 		port = int(n.Value().Num)

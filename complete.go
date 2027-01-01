@@ -163,7 +163,7 @@ func (c *completer) all() {
 		c.arguments(c.call(), p)
 	case !w.begun || is("(") || is("|") || is(",") || is("and") || is("or") || is("not") || is("if") || is("!") || is("="):
 		c.conditions(!w.begun)
-	case w.do && w.depth == 1 && p.kind == tWord && !c.old() && slices.ContainsFunc(c.call(), func(q Param) bool { return q.Order }) && !strings.Contains(c.src[w.calls[0].pos:p.end], "port:"):
+	case w.do && w.depth == 1 && p.kind == tWord && !c.old() && slices.ContainsFunc(c.call(), func(q Param) bool { return q.Order }) && !c.behindPort(w.calls[0].pos, p.end):
 		c.add("keyword", "else", "where it leads if no connection to that one can be opened")
 	case p.kind == tWord && c.w.fact(p.text) != nil && !w.do:
 		c.operators(true)
@@ -174,6 +174,12 @@ func (c *completer) all() {
 		}
 		c.goesOn()
 	}
+}
+
+// behindPort: the argument that ends there is port:, which takes no else.
+func (c *completer) behindPort(from, to int) bool {
+	s := c.src[from:to]
+	return strings.HasPrefix(strings.TrimSpace(s[strings.LastIndexAny(s, "(,")+1:]), "port:")
 }
 
 func (c *completer) goesOn() {

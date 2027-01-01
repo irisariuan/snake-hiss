@@ -1018,4 +1018,8 @@ func TestRedirectElsePort(t *testing.T) {
 			t.Errorf("%v: %+v", x, got)
 		}
 	}
+	// A lookup has no port yet, so neither where it leads nor what comes with that is known.
+	if got := Match(1, []*Rules{inHiss(t, "@rules 2.1\na.example and port == 443 -> redirect(192.0.2.10 else 192.0.2.11, port: 8443)")}, Flow{Names: []string{"a.example"}, Lookup: true}); got.What != Route || got.To != "" || got.Port != 0 || len(got.Else()) != 0 {
+		t.Errorf("%+v", got)
+	}
 }

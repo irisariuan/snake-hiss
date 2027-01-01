@@ -153,7 +153,7 @@ func (c *checker) ordered(n *Node, in *scope, depth int) (*Node, error) {
 		default:
 			out.Kids = append(out.Kids, v)
 		}
-		if len(out.Kids) > maxElse {
+		if len(out.Kids) > maxElse && !c.trying {
 			return nil, errAt(n.tok, "redirect takes up to %d destinations", maxElse)
 		}
 	}

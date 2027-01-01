@@ -262,6 +262,7 @@ type checker struct {
 	outIf     bool                        // a line with ! is in an if
 	more      func(s *Set, r *Rule) error // Place.Check
 	old       bool                        // the text is in version 2
+	trying    bool                        // a function with samples: how many destinations it gets, and which, is known at its calls
 	dated     bool                        // it may ask for a day, see nights
 	uses      map[string]*used
 	have      Extensions
@@ -546,6 +547,8 @@ func (c *checker) stands(st *stmt) (err error) {
 	case st.what == "const" && c.consts.vals[st.name] == st.target:
 		_, err = c.expandValue(st.target, c.consts, 0)
 	case st.what == "fn" && c.fns[st.name] == st:
+		c.trying = true
+		defer func() { c.trying = false }()
 		var args []Arg
 		for _, p := range st.params {
 			if !c.old && c.known(p.name) && err == nil { // else a default could mean either
@@ -1472,10 +1475,14 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 			if err != nil {
 				return nil, err
 			}
-			if had[key(k)] {
+			at := k.m.site.Value // the same one however it is written
+			if k.Op == OpAddr {
+				at = k.m.net.Addr().String()
+			}
+			if had[at] && !c.trying {
 				return nil, errAt(k.tok, "%s: stands there twice", k.Text)
 			}
-			had[key(k)] = true
+			had[at] = true
 			out.Kids = append(out.Kids, k)
 		}
 		return &out, nil
