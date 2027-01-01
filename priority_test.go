@@ -180,6 +180,7 @@ func TestPrioritize(t *testing.T) {
 		{"var v = false\na.example -> set($v, true, for: 1h)\n~ads -> set($v, true, for: 2h)", ""},
 		{"on lookup(a.example) -> route(for: 1h), prioritize(5)", ""},
 		{"var v = false\non join('Home') -> set($v, true)\non join('Office') -> set($v, false), prioritize(1)", ""},
+		{"on time(08:00) -> turn_on('W')\non time(08:00) -> turn_off('W'), prioritize(5)", ""},
 		{"on time(08:00) -> turn_off('W'), prioritize(5)", ""},
 		{"cdn*.a.example -> redirect(x.test)\n*.a.example -> redirect(y.test)\nimg*.a.example -> redirect(z.test)", ""},
 		{"~ads -> redirect(x.test)\n~shop -> redirect(y.test)\n** -> redirect(z.test), prioritize(1)", ""},
@@ -258,6 +259,7 @@ func TestPriorityOfLists(t *testing.T) {
 		{[]string{"~a -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=y.test", false},
 		{[]string{"b.example", "a.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "against", true},
 		{[]string{"a.example -> redirect(z.test), prioritize(10)", "a.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=z.test", false},
+		{[]string{"a.example -> redirect(x.test)", "a.example -> redirect(y.test)", "a.example -> drop\n=a.example -> route, prioritize(10)"}, "against", true},
 		{[]string{"b.example", "a.example -> redirect(x.test)\na.example -> redirect(q.test), prioritize(1)", "a.example -> redirect(q.test)"}, "redirect to=q.test", false},
 		{[]string{"@rules 2\na.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=x.test", false},
 		{[]string{"b.example", "@rules 2\na.example -> redirect(x.test)\n~a -> redirect(y.test)"}, "redirect to=x.test", false},
@@ -274,8 +276,8 @@ func TestPriorityOfLists(t *testing.T) {
 			if got := does(s.Decide(&Case{Names: []string{"a.example"}})); got != x.want {
 				t.Errorf("%q: %s, not %s", x.texts, got, x.want)
 			}
-			if got := len(s.Clashes()) > 0; got != x.clash {
-				t.Errorf("%q: %v", x.texts, s.Clashes())
+			if got, much := s.Clashes(); len(got) > 0 != x.clash || much != nil {
+				t.Errorf("%q: %v", x.texts, got)
 			}
 		}
 	}
@@ -300,7 +302,19 @@ func TestPriorityIsQuick(t *testing.T) {
 	for range 50000 {
 		same.WriteString("ads.example -> drop\n")
 	}
-	for _, src := range []string{ports.String(), plain.String(), same.String()} {
+	var words, all, each strings.Builder
+	for i := range 1500 {
+		fmt.Fprintf(&words, "~x%d -> redirect(b%d.test)\n", i, i)
+	}
+	words.WriteString("** -> redirect(z.test), prioritize(1)\n")
+	for i := range 4000 {
+		fmt.Fprintf(&all, "/^a.*(x%d)?/ -> drop(reply: refuse)\n", i)
+	}
+	all.WriteString("** -> drop(reply: pretend)\n")
+	for i := range 20000 {
+		fmt.Fprintf(&each, "a.example and port == %d -> redirect(b%d.test)\n", i+1, i)
+	}
+	for _, src := range []string{ports.String(), plain.String(), same.String(), words.String(), all.String(), each.String()} {
 		began := time.Now()
 		s := must(t, src, Connections)
 		for range 10 {
@@ -309,6 +323,24 @@ func TestPriorityIsQuick(t *testing.T) {
 		if took := time.Since(began); took > 5*time.Second {
 			t.Errorf("%s...: %v", src[:60], took)
 		}
+	}
+	// So do lists that all have many.
+	var sets []*Set
+	for _, x := range []string{"x", "y", "q"} {
+		src := "z.example -> redirect(" + x + "z.test)\n"
+		for i := range 4000 {
+			src += fmt.Sprintf("a.example and port == %d -> redirect(%s%d.test)\n", i+1, x, i)
+		}
+		sets = append(sets, must(t, src, Connections))
+	}
+	set, err := Join(sets...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	list, much := set.Clashes()
+	if took := time.Since(start); len(list) != 3*4001 || much != nil || took > 10*time.Second {
+		t.Error(len(list), much, took)
 	}
 	// It stops, and says so.
 	var b strings.Builder

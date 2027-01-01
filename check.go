@@ -694,6 +694,9 @@ func (c *checker) same(r *Rule) {
 			continue
 		}
 		k := r.Trigger + " " + key(r.Target) + " turns " + key(d.Args[0].Value)
+		if !c.old {
+			k += " " + strconv.Itoa(r.priority)
+		}
 		if o := c.seen[k]; o == nil {
 			c.seen[k] = r
 		} else if !slices.ContainsFunc(o.Do, func(x *Do) bool { return c.text([]*Do{x}) == c.text([]*Do{d}) }) {

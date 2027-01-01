@@ -381,11 +381,23 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request)
 	}
 	if c.counts[r.Rule] && (p.do.Name == "set" || p.do.Name == "drop" || p.do.Name == "fake" || p.do.Name == "rewrite") {
 		list := c.fitting(x, w, q)
-		if !slices.Contains(list, r.Rule) { // with the text that was found
+		own := !slices.Contains(list, r.Rule)
+		if own { // with the text that was found
 			list = append(slices.Clone(list), r.Rule)
 			slices.SortStableFunc(list, func(a, b *hiss.Rule) int { return cmp.Or(a.Part-b.Part, a.Pos-b.Pos) })
 		}
-		if does, _, _ := c.set.Counts(list, x); !does(r.Rule, p.do) {
+		get := func() any { does, _, _ := c.set.Counts(list, x); return does }
+		var does any
+		if own || w.Where == content.InMessage {
+			does = get()
+		} else {
+			type at struct {
+				c      *conn
+				counts int
+			}
+			does = q.Done.First(at{c, q.Status}, get)
+		}
+		if !does.(func(*hiss.Rule, *hiss.Do) bool)(r.Rule, p.do) {
 			return nil
 		}
 	}

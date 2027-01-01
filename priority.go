@@ -149,20 +149,21 @@ func (s *Set) choose(list []*Rule, ask *asking) (v verdict) {
 	}
 	v.args = map[string]*Node{}
 	for name, rules := range by {
+		one := rules[0]
 		if len(said[name]) > 1 {
+			value := func(r *Rule) string { return claimOf(r, name).value }
+			var against *Rule
 			var unsure bool
-			rules, unsure = s.smallest(rules, ask)
+			one, against, unsure = s.smallest(rules, value, ask)
 			v.waits = v.waits || unsure
-		}
-		first := claimOf(rules[0], name)
-		v.args[name] = first.node
-		for _, r := range rules[1:] {
-			if claimOf(r, name).value != first.value && v.against == nil {
-				v.against, v.args[name] = r, nil
+			rules = saying(rules, value, value(one))
+			if against != nil && v.against == nil {
+				v.against = against
 			}
 		}
+		v.args[name] = claimOf(one, name).node
 		if name == "" {
-			v.one, v.with = rules[0], rules
+			v.one, v.with = one, rules
 		}
 	}
 	return v
@@ -177,34 +178,37 @@ func claimOf(r *Rule, name string) claim {
 	return claim{}
 }
 
-// smallest are the rules of which no other one is for a smaller site that fits now.
-// unsure: that can change once more is known.
-func (s *Set) smallest(list []*Rule, ask *asking) (out []*Rule, unsure bool) {
+// maxSmaller is how many sites are compared for one connection. A list could have
+// thousands that all fit: what they are about is then blocked, as it is not known.
+const maxSmaller = 1 << 16
+
+// smallest is a rule of which no other one is for a smaller site that fits now. against is
+// one for which that is so too, and that has another value. unsure: that can change once
+// more is known.
+func (s *Set) smallest(list []*Rule, value func(*Rule) string, ask *asking) (one, against *Rule, unsure bool) {
 	at := make([]here, len(list))
-	same := map[string]bool{}
+	m := 0
 	for i, r := range list {
 		at[i] = s.here(r, ask)
 		unsure = unsure || at[i].unsure
-		same[at[i].key()] = true
-	}
-	if len(same) == 1 { // a long list has the same site many times
-		return list, unsure
-	}
-	// One of each site is enough to compare with.
-	var one []int
-	clear(same)
-	for i := range at {
-		if k := at[i].key(); !same[k] {
-			same[k] = true
-			one = append(one, i)
+		if i > 0 && at[i].smaller(at[m]) {
+			m = i
 		}
 	}
+	is := value(list[m])
+	found := []int{m} // what others are above
+	left := maxSmaller
 	for i, r := range list {
-		if !slices.ContainsFunc(one, func(j int) bool { return j != i && at[j].smaller(at[i]) }) {
-			out = append(out, r)
+		if value(r) == is || slices.ContainsFunc(found, func(j int) bool { left--; return at[j].smaller(at[i]) }) {
+			continue
 		}
+		j := slices.IndexFunc(at, func(x here) bool { left--; return x.smaller(at[i]) })
+		if j < 0 || left < 0 {
+			return list[m], r, unsure
+		}
+		found = append(found, j)
 	}
-	return out, unsure
+	return list[m], nil, unsure
 }
 
 // here is what a rule names of what is asked for.
@@ -227,18 +231,6 @@ func (h here) smaller(o here) bool {
 	return slices.ContainsFunc(h.sites, func(a []*Node) bool {
 		return !slices.ContainsFunc(o.sites, func(b []*Node) bool { return relate(a, b) != relIn })
 	})
-}
-
-func (h here) key() string {
-	var b strings.Builder
-	fmt.Fprint(&b, h.name, h.unknown)
-	for _, a := range h.sites {
-		for _, n := range a {
-			b.WriteString(key(n) + ",")
-		}
-		b.WriteString(";")
-	}
-	return b.String()
 }
 
 func (s *Set) here(r *Rule, c *asking) here {
@@ -313,7 +305,9 @@ func (s *Set) beaten(list []*Rule, ask *asking) (out map[*Do]bool) {
 			}
 		}
 		if isVar {
-			rules, _ = s.smallest(rules, ask)
+			value := func(r *Rule) string { return valueOf(r, on[1:]) }
+			one, _, _ := s.smallest(rules, value, ask)
+			rules = saying(rules, value, value(one)) // of these the longest time counts
 		}
 		wins := map[*Rule]bool{}
 		for _, r := range rules {
@@ -359,6 +353,26 @@ func gives(d *Do) string {
 	return ""
 }
 
+// valueOf is what a rule gives a variable.
+func valueOf(r *Rule, name string) string {
+	for _, d := range r.Do {
+		if gives(d) == "$"+name {
+			return key(d.Args[1].Value)
+		}
+	}
+	return ""
+}
+
+// saying are the rules with this value.
+func saying(list []*Rule, value func(*Rule) string, is string) (out []*Rule) {
+	for _, r := range list {
+		if value(r) == is {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // lasts is for how long a set(...) holds.
 func lasts(d *Do) float64 {
 	if n := d.Arg("for"); n != nil && n.Value().Num >= 0 {
@@ -391,8 +405,8 @@ func (s *Set) Counts(fitting []*Rule, c *Case) (does func(r *Rule, do *Do) bool,
 // Excludes: no other action that excludes others can be done with what r does.
 func (r *Rule) Excludes() bool { return r.number > 0 }
 
-// Ordered reports whether all lines have an order, as in a single text in version 2.
-func (s *Set) Ordered() bool { return len(s.old) == 1 && s.old[0] }
+// Ordered reports whether all lines have an order, as in version 2.
+func (s *Set) Ordered() bool { return !slices.Contains(s.old, false) }
 
 // Apart reports whether no site of the one rule is one of the other.
 func Apart(r, o *Rule) bool {
@@ -926,6 +940,18 @@ type comparing struct {
 	*Set
 	made map[*Rule]*lying
 	left int
+	// strong are the rules that can come before others: see lost.
+	strong []*Rule
+	gone   map[*Rule]bool
+	first  map[*Rule]bool
+	quick  int
+}
+
+// skips counts what takes next to no time.
+func (c *comparing) skips() {
+	if c.quick++; c.quick&31 == 0 {
+		c.left--
+	}
 }
 
 // relations calls f with how each site of the one lies to each of the other, until f
@@ -954,7 +980,8 @@ func (c *comparing) meet(r, o *Rule) bool {
 	if x.never || y.never {
 		return false
 	}
-	for of, v := range x.facts.can { // the quick way, as with a port for each line
+	c.left -= 2
+	for of, v := range x.facts.can { // the quick way
 		if w, had := y.facts.can[of]; had && v.number == w.number && v.and(w).none() {
 			c.left--
 			return false
@@ -975,10 +1002,14 @@ func (c *comparing) meet(r, o *Rule) bool {
 }
 
 // lost: wherever r fits, a line that comes before it does too.
-func (c *comparing) lost(r *Rule, by []*Rule) bool {
+func (c *comparing) lost(r *Rule) bool {
+	is, had := c.gone[r]
+	if had {
+		return is
+	}
 	x := c.of(r)
-	return slices.ContainsFunc(by, func(o *Rule) bool {
-		if c.left < 0 || o == r || o.Trigger != r.Trigger || o.asked && !r.asked || c.over(o, r) <= 0 {
+	is = slices.ContainsFunc(c.strong, func(o *Rule) bool {
+		if c.skips(); c.left < 0 || o == r || o.Trigger != r.Trigger || o.asked && !r.asked || c.over(o, r) <= 0 {
 			return false
 		}
 		y := c.of(o)
@@ -991,8 +1022,65 @@ func (c *comparing) lost(r *Rule, by []*Rule) bool {
 				k := relate(a, b)
 				return (k == relIn || k == relSame) && !slices.ContainsFunc(b, func(n *Node) bool { return n.Op == OpSite && n.m.named != nil })
 			})
-		})
+		}) && (o.Part == r.Part || c.leads(o))
 	})
+	c.gone[r] = is
+	return is
+}
+
+// leads: no other line of its own text can come before it. Else it may not be what its
+// text says, and so not come before one of another text.
+func (c *comparing) leads(r *Rule) bool {
+	is, had := c.first[r]
+	if !had {
+		is = !slices.ContainsFunc(c.strong, func(o *Rule) bool {
+			if c.skips(); o.Part != r.Part || o.Trigger != r.Trigger || c.over(o, r) <= 0 {
+				return false
+			}
+			x, y := c.of(r), c.of(o)
+			apart := true
+			ok := c.relations(x, y, func(k rel) bool { apart = k == relNone; return !apart })
+			return !ok || !apart
+		})
+		c.first[r] = is
+	}
+	return is
+}
+
+// single are the values of which a fact can have only one, for the fact that most of the
+// rules compare, as where each line is for another port. 0: none.
+func (c *comparing) single(rules []*Rule) (of []int, with map[int][]int32) {
+	type at struct{ fact, value string }
+	count := map[string]int{}
+	most := ""
+	one := func(r *Rule, f func(at)) {
+		for fact, v := range c.of(r).facts.can {
+			if v.number && len(v.spans) == 1 && v.spans[0][0] == v.spans[0][1] || !v.number && !v.but && len(v.texts) == 1 {
+				f(at{fact, fmt.Sprint(v.spans, v.texts)})
+			}
+		}
+	}
+	for _, r := range rules {
+		one(r, func(x at) {
+			if count[x.fact]++; count[x.fact] > count[most] || count[x.fact] == count[most] && x.fact < most {
+				most = x.fact
+			}
+		})
+	}
+	of, with = make([]int, len(rules)), map[int][]int32{}
+	ids := map[string]int{}
+	for i, r := range rules {
+		one(r, func(x at) {
+			if x.fact == most {
+				if ids[x.value] == 0 {
+					ids[x.value] = len(ids) + 1
+				}
+				of[i] = ids[x.value]
+			}
+		})
+		with[of[i]] = append(with[of[i]], int32(i))
+	}
+	return of, with
 }
 
 // clashes finds the lines that collide. outside: only those of different texts. much is
@@ -1002,13 +1090,13 @@ func (s *Set) clashes(outside bool) (out []Clash, much *Rule) {
 	values := map[group]string{}
 	differ := map[group]bool{}
 	var order []group
-	var strong []*Rule // that can come before others
+	c := &comparing{Set: s, made: map[*Rule]*lying{}, left: maxCompared, gone: map[*Rule]bool{}, first: map[*Rule]bool{}}
 	for _, r := range s.Rules {
 		if r.Out || !outside && s.ordered(r.Part) {
 			continue
 		}
 		if r.number > 0 {
-			strong = append(strong, r)
+			c.strong = append(c.strong, r)
 		}
 		for g, v := range s.sayings(r, outside) {
 			if was, had := values[g]; !had {
@@ -1020,7 +1108,6 @@ func (s *Set) clashes(outside bool) (out []Clash, much *Rule) {
 			groups[g] = append(groups[g], said{r, v})
 		}
 	}
-	c := &comparing{Set: s, made: map[*Rule]*lying{}, left: maxCompared}
 	had := map[*Rule]bool{}
 	for _, g := range order {
 		if !differ[g] {
@@ -1032,6 +1119,7 @@ func (s *Set) clashes(outside bool) (out []Clash, much *Rule) {
 			rules[i] = x.r
 		}
 		near := newIndex(rules)
+		of, with := c.single(rules)
 		for i, x := range list {
 			if had[x.r] {
 				continue
@@ -1044,15 +1132,29 @@ func (s *Set) clashes(outside bool) (out []Clash, much *Rule) {
 					names = append(names, "x."+v)
 				}
 			}
-			for _, j := range near.near(names) {
+			var others []int32
+			if n := len(with[0]) + len(with[of[i]]); of[i] > 0 && n < 100 {
+				others = slices.Concat(with[of[i]], with[0])
+			} else {
+				others = near.near(names)
+			}
+			for _, j := range others {
 				y := list[j]
+				if c.skips(); of[i] > 0 && of[j] > 0 && of[i] != of[j] {
+					continue
+				}
 				if int(j) == i || x.value == y.value || outside == (x.r.Part == y.r.Part) || len(keys) == 0 && int(j) > i {
 					continue // of two without a name each pair comes once
 				}
 				if c.left < 0 {
 					return out, x.r
 				}
-				if c.meet(x.r, y.r) && (strings.HasPrefix(g.what, "set ") || !c.lost(x.r, strong) && !c.lost(y.r, strong)) {
+				if c.meet(x.r, y.r) {
+					if isVar := strings.HasPrefix(g.what, "set "); !isVar && c.lost(x.r) {
+						break
+					} else if !isVar && c.lost(y.r) {
+						continue
+					}
 					had[x.r] = true
 					out = append(out, Clash{x.r, y.r})
 					break
@@ -1086,10 +1188,12 @@ func (c *checker) collide() {
 // Clashes are the lines of a policy and its lists of which nothing tells which one
 // counts. To save such a policy is refused; where a list has changed by itself, what they
 // are both for is blocked (Decision.Against).
-func (s *Set) Clashes() []Clash {
+//
+// much is not nil where there were too many to compare: then it is not known whether there
+// are more, and the policy is not to be saved either.
+func (s *Set) Clashes() (list []Clash, much *Rule) {
 	if len(s.old) < 2 || s.ordered(0) {
-		return nil
+		return nil, nil
 	}
-	out, _ := s.clashes(true)
-	return out
+	return s.clashes(true)
 }

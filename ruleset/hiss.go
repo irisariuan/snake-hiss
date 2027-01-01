@@ -520,7 +520,7 @@ func (p *program) reverse(a *asked, v *view) {
 			v.open = append(v.open, r)
 			continue
 		}
-		v.d.One, v.f.reverse = r, true
+		v.d.One, v.d.With, v.f.reverse = r, []*hiss.Rule{r}, true
 		v.f.Names, a.c = v.f.Reverse, c
 		return
 	}
@@ -549,7 +549,7 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 	// The rules are asked before Sessions are locked.
 	fits := p.stillFit(a, f)
 	var acts []action
-	if f.Opening && now.What != None && now.Rule == p.text(d.One) {
+	if f.Opening && now.What != None && d.One != nil && now.Rule == p.text(d.One) {
 		acts = p.lasting(a, d)
 	}
 

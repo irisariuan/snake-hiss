@@ -721,6 +721,32 @@ func TestHissUnorderedKept(t *testing.T) {
 		}
 		now = time.Unix(1e9, 0)
 	}
+	// While a drop is not known there is none that decides.
+	for _, x := range []string{"a.example and port == 443 -> drop(for: 10m)", "@rules 2\na.example and port == 443 -> drop(for: 10m)"} {
+		if got := Match(1, []*Rules{inHiss(t, x)}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: NewSessions(), Opening: true}).short(); got != "drop" {
+			t.Errorf("%s: %s", x, got)
+		}
+	}
+	// A policy in version 2 whose lists are too has the order of its lines.
+	lists, errs := CompileHissAll([]string{"@rules 2\n~a -> drop\na.example -> drop(for: 1h)\nx.example", "@rules 2\nb.example -> route\n~x.ex -> drop(dns: true)"}, nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	kept := NewSessions()
+	Match(1, []*Rules{lists}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: kept, Opening: true})
+	if got := Match(1, []*Rules{lists}, Flow{Dst: at, Sessions: kept}).short(); got != "drop" {
+		t.Error("with lists:", got)
+	}
+	if _, refused := lists.RefusesLookup(1, Flow{Names: []string{"x.example"}, Sessions: kept}); !refused {
+		t.Error("with lists: looked up")
+	}
+	// What the reverse name routes is kept.
+	s := NewSessions()
+	d := inHiss(t, "a.example -> route(reverse_dns: true, for: 1h)")
+	first := Match(1, []*Rules{d}, Flow{Dst: at, Reverse: []string{"a.example"}, Sessions: s, Opening: true}).short()
+	if then := Match(1, []*Rules{d}, Flow{Dst: at, Sessions: s}).short(); first != "route" || then != "route" {
+		t.Error(first, then)
+	}
 	for _, x := range []struct {
 		rules string
 		want  bool
