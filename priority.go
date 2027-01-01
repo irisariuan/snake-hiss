@@ -1013,7 +1013,7 @@ type lying struct {
 	sites [][]*Node // nil: too many to tell
 	only  bool      // nothing but these decides
 	facts *so       // what it says of facts
-	can   []canBe   // the same, to go through it quickly
+	can   []canBe   // the same, sorted by fact
 	never bool
 }
 
@@ -1038,6 +1038,7 @@ func (c *comparing) of(r *Rule) *lying {
 		for fact, v := range l.facts.can {
 			l.can = append(l.can, canBe{fact, v})
 		}
+		slices.SortFunc(l.can, func(a, b canBe) int { return cmp.Compare(a.fact, b.fact) })
 		c.made[r] = l
 	}
 	return l
@@ -1101,11 +1102,17 @@ func (c *comparing) meet(r, o *Rule) bool {
 		return false
 	}
 	c.skips(8)
-	for i := range x.can { // the quick way
-		for j := range y.can {
-			if v, w := &x.can[i], &y.can[j]; v.fact == w.fact && v.number == w.number && v.apart(&w.values) {
-				return false
-			}
+	for i, j := 0, 0; i < len(x.can) && j < len(y.can); { // the quick way
+		v, w := &x.can[i], &y.can[j]
+		switch k := cmp.Compare(v.fact, w.fact); {
+		case k < 0:
+			i++
+		case k > 0:
+			j++
+		case v.number == w.number && v.apart(&w.values):
+			return false
+		default:
+			i, j = i+1, j+1
 		}
 	}
 	apart := true
