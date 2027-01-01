@@ -17,7 +17,7 @@ does not change in 2.1. Once it is agreed, [LANGUAGE.md](LANGUAGE.md),
 | 7 | Functions and triggers of extensions | `use over_limit from extension "Kids time"` | chosen on a card |
 | 8 | One tab for policy rules and MITM rules | | chosen on a card |
 | 9 | Rule lists with MITM rules | | chosen on a card |
-| 10 | Of two redirects the more exact site wins, whatever the order of the lines | | asked; the way is **open** |
+| 10 | One connection has one destination: redirects that overlap and differ are refused | `a.example and not www.a.example` | asked; the way is **open** |
 | 11 | The next action only if the one before it succeeded | `run("Check order") then set($paid, true)` | asked; the word `then` is **open** |
 | 12 | Names count in the whole text, or only in their block | `global const` `local const` | asked |
 | 13 | Turn a policy on or off when the network changes | `on join("Home") -> turn_off("Work VPN")` | asked; the limit is **open** |
@@ -57,12 +57,62 @@ are the **markers**: they describe the text and do nothing by themselves.
 `// @function` and `// @trigger` stand in the code of an extension, not in Hiss. They are
 the **lines at the top of an extension**, as `// @storage` and `// @timer` are today.
 
+## The mathematics
+
+Everything in this list is checked against this. A site or a condition is a **set of
+connections**: all those that it fits.
+
+| In Hiss | In mathematics | |
+|---|---|---|
+| `a.example` | a set *A* | every connection to `a.example` and below |
+| `A or B`, `(a\|b)`, `"x"\|"y"` | union, *A ∪ B* | in one of them, or in both |
+| `A and B` | intersection, *A ∩ B* | in both |
+| `not A` | complement, *Aᶜ* | in all but these |
+| `A and not B` | difference, *A ∖ B* | |
+| `**` | all connections to websites | |
+| `none`, as one of several | the empty set, *∅* | adds nothing: *A ∪ ∅ = A* |
+| `A -> x` | a rule: what is in *A* gets *x* | |
+
+```
+   a.example                     a.example and not www.a.example
+ ┌───────────────────┐         ┌───────────────────┐
+ │███████████████████│         │███████████████████│
+ │█████┌───────┐█████│         │█████┌───────┐█████│
+ │█████│█ www █│█████│         │█████│  www  │█████│
+ │█████└───────┘█████│         │█████└───────┘█████│
+ └───────────────────┘         └───────────────────┘
+```
+
+**The laws, and the short forms that follow from them**
+
+| Law | Short | The same, written out |
+|---|---|---|
+| Distribution over sites | `a.example, b.example -> redirect(x.example)` | `a.example -> redirect(x.example)`<br>`b.example -> redirect(x.example)` |
+| Distribution over actions | `a.example -> drop, set($seen, true)` | `a.example -> drop`<br>`a.example -> set($seen, true)` |
+| *(A ∪ B) ∩ C = (A ∩ C) ∪ (B ∩ C)* | `(a.example\|b.example) and port == 443` | `(a.example and port == 443) or (b.example and port == 443)` |
+| *f(x ∪ y) = f(x) ∪ f(y)* | `network("Home"\|"Office")` | `network("Home") or network("Office")` |
+| *(A ∪ B)ᶜ = Aᶜ ∩ Bᶜ* | `not (a.example or b.example)` | `not a.example and not b.example` |
+| Order does not matter: *A ∪ B = B ∪ A* | `a.example or b.example` | `b.example or a.example` |
+
+All short forms stay. A random test compares 13 such laws with the real engine: about 4,000
+pairs of rules, each for 20 connections. All hold.
+
+**Where they do not hold, and why**
+
+| Where | What is different |
+|---|---|
+| Something is not known yet, as the port at a lookup | There is a third answer, "not known". The laws above hold with it. But `x or not x` is then also not known instead of always true, and the connection waits (standard 8). |
+| The same change in two lines, for sites that overlap | `a.example, www.a.example -> append("x")` adds it once, as it is one rule. Two lines are two rules, so it is added twice. The same goes for all actions that are not a decision, such as `replace` and `run`. |
+| Two changes of the same text | *f(g(x))* is not *g(f(x))*: they go from top to bottom (17). |
+| `then` | is a sequence, and shares nothing out (11). |
+| A variable | All conditions see its value from before the match, so the order of the lines does not matter. |
+
 ## 1. The version
 
 | | |
 |---|---|
 | **Form** | `@rules 2.1` as the first line. Comments can stand above it. The word stays `@rules`. |
-| **Means** | The text can use what is in this list. All else means exactly the same as in version 2, but for what 10, 14 and 18 change or refuse. |
+| **Means** | The text can use what is in this list. All else means exactly the same as in version 2, but for what 10, 14 and 18 refuse. |
 | **A text with `@rules 2`** | keeps working, without any change, for ever. If it uses something of this list, it is refused, and the message says: write `@rules 2.1`. |
 | **Refused** | any other number, as `@rules 2.2`: "these rules are for a newer version of Snake". |
 | **An older Snake** | refuses a 2.1 text as a whole, so nothing of it is half done. Its message is unclear (`unexpected "2.1"`), which cannot be changed any more. |
@@ -284,9 +334,9 @@ games.example and over_limit(60, on_fail: drop) and not $bonus -> drop
 | **Refused** | `turn_on` and `turn_off` in a list, as today. |
 | **Today's MITM rule lists** | stay, for policies in version 1. |
 
-## 10. Two redirects for one site (open)
+## 10. One connection, one destination (open)
 
-`a.example` takes `www.a.example` too. Today the first line wins, so here the second never
+`a.example` has `www.a.example` in it. Today the first line wins, so here the second never
 counts, and nothing says so:
 
 ```
@@ -294,40 +344,29 @@ a.example     -> redirect(x.example)
 www.a.example -> redirect(y.example)
 ```
 
-**Suggestion:** lines are parallel, so their order must not matter. The **more exact site
-wins**: `www.a.example` goes to `y.example`, all else below `a.example` to `x.example`,
-whichever line stands first.
+In mathematics a destination is a **function**: each connection has at most one. So two
+sets with different destinations must have nothing in common.
 
-**What is more exact**, from the top:
+**Suggestion:** 2.1 refuses these two lines when you save, and offers the difference:
 
-| | Form | Among these |
-|---|---|---|
-| 1 | one name: `=www.a.example` | |
-| 2 | a name and what is below it: `www.a.example`, `.a.example` | the longer name |
-| 3 | a star in a name: `*.a.example`, `cdn*.a.example` | the longer fixed end |
-| 4 | a part of a name: `~ads`, `/regex/` | none |
-| 5 | `*` and `**`, or no site at all: `port == 443 -> ...` | none |
-| 6 | addresses, if no line with a name fits | the smaller network; `AS13335` last |
-
-A group or an `or` counts as one line for each site in it. In MITM rules a longer path is
-more exact, after the site.
+```
+a.example and not www.a.example -> redirect(x.example)
+www.a.example                   -> redirect(y.example)
+```
 
 | Case | What happens |
 |---|---|
-| The more exact line has a condition that is not true | It does not fit, so the next one counts. |
-| It is not known yet whether its condition is true | The connection waits, as today (standard 8). |
-| Neither line is more exact, and both can be true at once | **Refused** when you save, with both lines. So are `~ads` and `/shop/` with different targets, and the same site twice with different conditions. |
-| The conditions exclude each other, as with `if` and `else`, or `x` and `not x` | Both are fine. |
-| `redirect(x.example\|y.example)` | **Refused**: one connection has one destination. |
-| A policy and its rule lists | The policy's own lines come first, as today. |
+| The same destination: `a.example, b.example -> redirect(x.example)`, also if they overlap | fine |
+| Different destinations, nothing in common: `a.example` and `b.example`, `port == 443` and `port == 80`, `x` and `not x`, `if` and `else` | fine |
+| Different destinations, and one is in the other | refused, with `and not` for the larger one |
+| Different destinations, and they overlap in part: `a.example` and `port == 443` | refused, with `and not` for the later line |
+| Snake cannot tell whether they overlap: `~ads` and `/shop/`, or a name and an address | counts as an overlap, so it is refused, with the same offer: `/shop/ and not ~ads` |
+| `redirect(x.example\|y.example)` | refused: that is two destinations |
+| A policy and its rule lists | The policy's own lines come first, as today, as you cannot always change a list. Inside of one text nothing depends on the order. |
 
-It holds for `redirect`, and for `fake` and `rewrite`, which have the same gap. `!` and
-`drop` still come before all of them, and the tunnel and the kill switch are those of the
-policy in any case, so it costs no protection. It is decided when you save, not while
-traffic runs.
-
-**What changes for a version 2 text:** nothing, until its first line says 2.1. Then a line
-that never counted can count. The app names such lines before it saves.
+It is the same for `fake` and `rewrite`. `!` and `drop` come before all of them, as today:
+a connection that is dropped needs no destination. It costs no protection, as the tunnel
+and the kill switch are those of the policy in any case.
 
 ## 11. then: one action after another succeeded
 
@@ -498,7 +537,7 @@ Two words for what is there, so that each place says which one it is.
 |---|---|---|
 | Means | The order does not matter. | One after the other; the next one depends on the one before. |
 | Collections | all: groups `(a\|b)`, choices `or`, lists `[80, 443]`, one-of values `"A"\|"B"` | none |
-| Lines | all rules, with 10 | |
+| Lines | all rules, as 10 makes sure | |
 | Actions | `,`: all are done | `then`: the next one only after success (11) |
 | The one exception | Changes of the same part of a request (`replace` twice) are done from top to bottom, as the second sees what the first made. | |
 
@@ -512,6 +551,9 @@ Two words for what is there, so that each place says which one it is.
 In `a.example, b.example and port == 443` the port counts for `b.example` only. That is
 easy to read wrong, and `a.example or b.example and port == 443` is refused for that
 reason already.
+
+In mathematics `and` comes before the comma, as `×` comes before `+`, so the line has one
+meaning. But not everybody reads it that way.
 
 **Suggestion:** 2.1 refuses it, and the message shows both ways. What stands outside of the
 brackets counts for everything in them.
