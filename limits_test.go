@@ -329,10 +329,16 @@ func TestPathsTogether(t *testing.T) {
 	if n := len(s.Rules); n != 18 || len(errs) == 0 {
 		t.Errorf("%d rules, %d mistakes", n, len(errs))
 	}
-	begun := time.Now()
-	s.Decide(&Case{Names: []string{"a.example"}, Path: "/" + strings.Repeat("a", 8000)})
-	if d := time.Since(begun); d > 2*time.Second {
-		t.Error(d)
+	// The best of three: other tests that run at the same time can take the
+	// processor away from one.
+	best := time.Hour
+	for i := 0; i < 3 && best > 2*time.Second; i++ {
+		begun := time.Now()
+		s.Decide(&Case{Names: []string{"a.example"}, Path: "/" + strings.Repeat("a", 8000)})
+		best = min(best, time.Since(begun))
+	}
+	if best > 2*time.Second {
+		t.Error(best)
 	}
 	s, _ = Compile("const a = '"+strings.Repeat("a", 4000)+"'\n"+strings.Repeat("h.example/$a -> drop\n", 100000), Interception)
 	if n := len(s.Rules); n > 2200 {
