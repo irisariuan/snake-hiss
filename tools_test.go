@@ -1,6 +1,7 @@
 package hiss
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -305,4 +306,27 @@ func FuzzTools(f *testing.F) {
 			s.Explain(&Case{Names: []string{"a.example"}})
 		}
 	})
+}
+
+func TestThenTools(t *testing.T) {
+	src := "@rules 2.1\n@place mitm\na.example->run('x',in: request) then record\na.example -> replace('a', 'b') then\nrecord\na.example -> replace('a', 'b')\nthen record\n"
+	want := "@rules 2.1\n@place mitm\na.example -> run('x', in: request) then record\na.example -> replace('a', 'b') then\n  record\na.example -> replace('a', 'b')\n  then record\n"
+	if got := Format(src); got != want {
+		t.Error(got)
+	}
+	n := 0
+	for _, s := range Spans(want, Interception) {
+		if s.Kind == SpanKeyword && want[s.Start:s.End] == "then" {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Error(n)
+	}
+	for src, want := range map[string]bool{"@rules 2.1\n@place mitm\na.example -> run('x') ": true, "@rules 2.1\na.example -> drop ": false, "@rules 2\na.example -> record ": false} {
+		c := Complete(src, len(src), Interception, Known{})
+		if got := c != nil && slices.ContainsFunc(c.Items, func(i suggest.Item) bool { return i.Text == "then" }); got != want {
+			t.Errorf("%q: %v", src, got)
+		}
+	}
 }

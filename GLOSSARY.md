@@ -48,6 +48,7 @@ fact, an action or a type is missing here.
 | **Exclusion** | A rule with `!` in front. What fits it is left out, whatever the other rules say: a site, an app, or in the MITM tab with a path only those requests. | `!bank.example` |
 | **Block** | The rules between `{` and `}` behind an `if` or an `else`. | `if network("Home") {`<br>`nas.example`<br>`}` |
 | **Sequence** | Lines that are done from top to bottom, each with what those before it made. All other lines have no order. | `var n = 0`<br>`sequence {`<br>`a.example -> set($n, 1)`<br>`b.example -> set($n, 2)`<br>`}` |
+| **Then** | Between two actions: the second one is done only if the first one has succeeded. In the MITM tab. | `@place mitm {`<br>`a.example -> run("check-order", in: request) then record`<br>`}` |
 | **Comment** | Text for people, from `#` to the end of the line. | `a.example # my own site` |
 | **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2.1` |
 | **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. | `@place mitm` |

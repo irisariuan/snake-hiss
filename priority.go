@@ -460,7 +460,13 @@ func Meet(r, o *Rule) bool {
 }
 
 // DoKey is the same for two actions that are the same one, with the same arguments.
-func DoKey(d *Do) string { return d.key() }
+// What stands in front of then is a part of it.
+func DoKey(d *Do) string {
+	if d.After != nil {
+		return DoKey(d.After) + "\x00then " + d.key()
+	}
+	return d.key()
+}
 
 // NodeKey is the same for two that are written the same. nil: "".
 func NodeKey(n *Node) string {

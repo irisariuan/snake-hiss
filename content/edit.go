@@ -331,7 +331,7 @@ func behind(r *Rule, hit func(*Rule), cut *bool, out func([]byte) error) func([]
 				return err
 			}
 		}
-		if !eof || *cut {
+		if !eof || *cut || r.Waits() {
 			return nil
 		}
 		hit(r)

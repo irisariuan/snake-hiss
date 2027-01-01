@@ -27,6 +27,7 @@ type stage struct {
 	seen  int    // bytes taken so far
 	done  bool
 	block bool
+	led   bool // one that others wait for did something
 }
 
 // write takes more of the stream. eof: nothing follows.
@@ -40,8 +41,15 @@ func (s *stage) write(p []byte, eof bool) error {
 		}
 		return s.out(p)
 	}
-	s.buf = append(s.buf, p...)
 	s.seen += len(p)
+	if s.rules[0].Waits() { // it begins behind what it waits for
+		s.done = s.seen >= ScanLimit
+		if len(p) == 0 {
+			return nil
+		}
+		return s.out(p)
+	}
+	s.buf = append(s.buf, p...)
 	over := s.seen >= ScanLimit
 	regex := false
 	s.low = s.low[:0]
@@ -73,6 +81,15 @@ func (s *stage) write(p []byte, eof bool) error {
 			// it longer ("id-12" before "345" arrives). Wait for it.
 			limit = loc[0]
 			break
+		}
+		if r.Then != nil && !s.led { // what stands before it is not for those that wait
+			s.led = true
+			if outb = append(outb, s.buf[pos:loc[0]]...); len(outb) > 0 {
+				if err := s.out(outb); err != nil {
+					return err
+				}
+			}
+			outb, pos = nil, loc[0]
 		}
 		s.hit(r)
 		switch r.Action {
@@ -216,6 +233,7 @@ func chainOf(rules []*Rule, format protobuf.Format, encoding string, hit func(*R
 	// Built from the last stage to the first: each one's output is the
 	// next one's input.
 	c := &chain{}
+	hit = telling(hit)
 	var groups [][]*Rule
 	for len(rules) > 0 {
 		n := group(rules)

@@ -138,14 +138,18 @@ func (a *asks) add(x asks) {
 }
 
 var (
-	errTwo  = errors.New("only one text can be looked for in what passes by: write a rule for each, or one regular expression")
-	errSent = errors.New("what is sent is gone before the answer comes: request_body cannot be asked together with the answer")
-	errNot  = errors.New("that a text is not in there is known only at the end, when all has passed: ask for one that is")
-	errText = errors.New("what passes by is looked through for a text: write contains \"text\" or matches /regular expression/")
-	errOut  = errors.New("what is left out goes by the site and the request: the answer and the contents are not known yet")
-	errLate = errors.New("this waits for the answer, and the request is gone by then")
-	errOnly = errors.New("a text in what passes by can decide drop, record, set and, in the request, fake: to change a text use replace")
-	errPath = errors.New("write a line for each path: it is what rewrite puts another one in place of")
+	errTwo   = errors.New("only one text can be looked for in what passes by: write a rule for each, or one regular expression")
+	errSent  = errors.New("what is sent is gone before the answer comes: request_body cannot be asked together with the answer")
+	errNot   = errors.New("that a text is not in there is known only at the end, when all has passed: ask for one that is")
+	errText  = errors.New("what passes by is looked through for a text: write contains \"text\" or matches /regular expression/")
+	errOut   = errors.New("what is left out goes by the site and the request: the answer and the contents are not known yet")
+	errLate  = errors.New("this waits for the answer, and the request is gone by then")
+	errOnly  = errors.New("a text in what passes by can decide drop, record, set and, in the request, fake: to change a text use replace")
+	errRun   = errors.New("say in: request or in: response: an extension is asked about both otherwise, and then goes on after one")
+	errEarly = errors.New("this is from the answer, which is not there yet when what stands in front of then succeeds")
+	errGone  = errors.New("this is passed on before what stands in front of then is done: first comes run, then the address, the headers, slow and the body")
+	errMixed = errors.New("in one body a change of a text and one of a field do not wait for each other")
+	errPath  = errors.New("write a line for each path: it is what rewrite puts another one in place of")
 )
 
 // atom is a text that a rule looks for in one or more places.
@@ -185,6 +189,11 @@ type part struct {
 	// after: it is done with the answer, if it was not with the request.
 	after bool
 	in    string
+	// key is the same for all parts that do the same, and lead that of the one on which it
+	// waits behind then; "": none. told: it changes nothing, so it is done as soon as that
+	// one has succeeded.
+	key, lead string
+	told      bool
 	// failed: it blocks because an extension with on_fail: drop gave no answer.
 	failed bool
 }
@@ -228,9 +237,92 @@ func make1(s *hiss.Set, r *hiss.Rule, src string) (*rule, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", d.Name, err)
 		}
+		for i := range parts {
+			parts[i].key = hiss.DoKey(d)
+			if l := leadOf(d); l != nil {
+				parts[i].lead = hiss.DoKey(l)
+			}
+		}
 		x.parts = append(x.parts, parts...)
+		if d.After != nil {
+			if err := x.waits(d); err != nil {
+				return nil, fmt.Errorf("%s: %w", d.Name, err)
+			}
+		}
 	}
 	return x, x.fails(s)
+}
+
+// leadOf is the nearest one in front of then that can fail: on that one it waits.
+func leadOf(d *hiss.Do) *hiss.Do {
+	for o := d.After; o != nil; o = o.After {
+		if slices.ContainsFunc(hiss.Interception.Actions, func(a hiss.Action) bool { return a.Name == o.Name && a.Fails }) {
+			return o
+		}
+	}
+	return nil
+}
+
+// stagesOf are the places where an action changes something, in their order.
+func (x *rule) stagesOf(d *hiss.Do) (out []int) {
+	for _, p := range x.parts {
+		for _, w := range p.rules {
+			if n := stage(w); p.do == d && n >= 0 {
+				out = append(out, n)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// waits checks that what stands in front of then is done before this one.
+func (x *rule) waits(d *hiss.Do) error {
+	for o := d.After; o != nil; o = o.After {
+		if o.Name == "run" && o.Arg("in") == nil && !x.late {
+			return errRun
+		}
+	}
+	now := x.stagesOf(d)
+	if len(now) == 0 { // set or record
+		if to := d.Arg("to"); to != nil {
+			var keeps asks
+			if err := keeps.of(to); err != nil || keeps.late && x.stagesOf(leadOf(d))[0] < firstOfAnswer {
+				return cmp.Or(err, errEarly)
+			}
+		}
+		return nil
+	}
+	if d.Name == "run" && len(now) > 1 {
+		return errRun
+	}
+	var was []int
+	for o := d.After; o != nil && was == nil; o = o.After {
+		was = x.stagesOf(o)
+	}
+	// Messages go both ways at any time, each through the chain by itself.
+	switch sent := slices.ContainsFunc(was, ofMessages); {
+	case sent && !slices.ContainsFunc(now, ofMessages):
+		return errGone
+	case sent:
+		if slices.ContainsFunc(now, func(n int) bool { return !slices.Contains(was, n) }) {
+			return errGone
+		}
+	case slices.Contains(now, slowRequest) && was[len(was)-1] >= slowRequest-1:
+		return errGone // it is slow while the body goes
+	case was[len(was)-1] > now[0]:
+		return errGone
+	}
+	for _, p := range x.parts {
+		for o := d.After; o != nil; o = o.After {
+			if p.do == o && slices.ContainsFunc(p.rules, func(w *content.Rule) bool {
+				return slices.Contains(now, stage(w)) && (w.Where == content.Body || w.Where == content.InMessage) && w.Action != content.Extension && d.Name != "run" && (w.Field != nil) != (d.Arg("field") != nil)
+			}) {
+				return errMixed
+			}
+		}
+	}
+	return nil
 }
 
 // fails adds the parts that block when an extension with on_fail: drop gives no answer.
@@ -289,6 +381,19 @@ func (x *rule) does(s *hiss.Set, d *hiss.Do) (out []part, err error) {
 	in := ""
 	if a := d.Arg("in"); a != nil {
 		in = a.Value().Text
+	}
+	if d.After != nil && (d.Name == "set" || d.Name == "record") {
+		if len(x.texts) > 0 {
+			return nil, errOnly
+		}
+		if to := d.Arg("to"); d.Name == "set" {
+			var keeps asks
+			if err := keeps.of(to); err != nil {
+				return nil, err
+			}
+			x.heads = x.heads || keeps.heads
+		}
+		return out, cmp.Or(add(part{target: x.Target, told: true}), err)
 	}
 	switch d.Name {
 	case "drop", "record", "set", "fake":

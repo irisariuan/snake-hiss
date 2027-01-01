@@ -433,7 +433,7 @@ func (d *documents) write(p []byte, eof bool) error {
 			}
 			doc := append(d.buf, p[from:i+1]...)
 			d.buf, from = nil, i+1
-			if len(doc) <= ScanLimit {
+			if len(doc) <= ScanLimit && !d.r.Waits() {
 				var n int
 				doc, n = d.r.EditJSON(doc)
 				for range n {

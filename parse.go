@@ -55,7 +55,11 @@ type Arg struct {
 type Do struct {
 	Name string
 	Args []Arg
-	tok  token
+	// After is the one in front of then: this one is done only if that succeeded. nil: it
+	// is done in any case.
+	After *Do
+	tok   token
+	then  bool // it stands behind then
 }
 
 // stmt is what one line (or block) says.
@@ -411,6 +415,9 @@ func (p *parser) block(errs *[]error) (*stmt, error) {
 // sequence begins lines of which the order counts.
 const sequence = "sequence"
 
+// thenWord stands between two actions of which the second waits for the first.
+const thenWord = "then"
+
 // sequences: one begins at token i.
 func (p *parser) sequences(i int) bool {
 	return p.toks[i].kind == tWord && p.toks[i].text == sequence && p.toks[i+1].kind == tPunct && p.toks[i+1].text == "{"
@@ -605,6 +612,7 @@ func (p *parser) define(what string) (*stmt, error) {
 }
 
 func (p *parser) actions() (out []*Do, err error) {
+	then := false
 	for {
 		t := p.next()
 		if t.kind != tWord || !nameRe.MatchString(strings.TrimPrefix(t.text, "$")) {
@@ -616,8 +624,17 @@ func (p *parser) actions() (out []*Do, err error) {
 				return nil, err
 			}
 		}
-		if out = append(out, d); !p.eat(",") {
+		d.then = then
+		if out = append(out, d); p.eat(",") {
+			then = false
+			continue
+		}
+		if t = p.cur(); t.kind != tWord || t.text != thenWord {
 			return out, nil
+		}
+		p.next()
+		if then = true; p.old {
+			return nil, newer(true, t)
 		}
 	}
 }

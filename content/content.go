@@ -116,6 +116,13 @@ type Rule struct {
 	Some, Late bool
 	// Did, if set, is to be called by whoever is told of a hit.
 	Did func()
+	// Then, if set, is to be called once the rule did something, for what was waiting for
+	// that (see Succeeded): it gives the rules that are done now, which only count. Ready,
+	// if set, says whether the one that this rule waits for did: asked at the moment when
+	// it is its turn, as both change the same text. Those with the same number in Together
+	// have the same.
+	Then  func() []*Rule
+	Ready func() bool
 
 	re    *regexp.Regexp
 	parts []string       // of Path, if it has a * in front of its end
@@ -180,6 +187,26 @@ func (r *Rule) CoversPath(name, path string) bool {
 		return r.Host(name) && r.under(path)
 	}
 	return CoversPath(r.Sites, name, path)
+}
+
+// Succeeded tells that a rule did something: hit is called for it, and for those that were
+// waiting only for that. The functions of this package do so; for the action Extension it is
+// up to who carries it out, when the extension has answered.
+func Succeeded(r *Rule, hit func(*Rule)) {
+	hit(r)
+	if r.Then != nil {
+		for _, f := range r.Then() {
+			hit(f)
+		}
+	}
+}
+
+// Waits: what the rule waits for did nothing so far, so it changes nothing.
+func (r *Rule) Waits() bool { return r.Ready != nil && !r.Ready() }
+
+// telling is hit by Succeeded.
+func telling(hit func(*Rule)) func(*Rule) {
+	return func(r *Rule) { Succeeded(r, hit) }
 }
 
 // Label names the rule for the viewer.
@@ -312,10 +339,13 @@ func Pick(rules []*Rule, q Request, direction, where string) []*Rule {
 // leads the request to another site (Rule.Site), if one does.
 func EditURL(rules []*Rule, u *url.URL, host string, hit func(*Rule)) (led *Rule, blocked bool) {
 	moved := false
+	hit = telling(hit)
 	for len(rules) > 0 {
 		r, n := rules[0], group(rules)
 		at := rules[:n]
-		rules = rules[n:]
+		if rules = rules[n:]; r.Waits() {
+			continue
+		}
 		if r.Into != nil { // the first one that fits counts
 			if !moved && r.rewrite(u, host) {
 				moved = true
@@ -397,10 +427,13 @@ const maxURLs = 1 << 24
 // EditHeaders applies the picked rules to h in place and reports a block.
 // hit is called once per match.
 func EditHeaders(rules []*Rule, h http.Header, hit func(*Rule)) (blocked bool) {
+	hit = telling(hit)
 	for len(rules) > 0 {
 		r, n := rules[0], group(rules)
 		at := rules[:n]
-		rules = rules[n:]
+		if rules = rules[n:]; r.Waits() {
+			continue
+		}
 		if r.Action == Header {
 			if r.Header.apply(h) {
 				hit(r)

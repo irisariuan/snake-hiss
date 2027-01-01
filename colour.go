@@ -254,6 +254,8 @@ func (w *words) kind(toks []token, i int, text string) string {
 	switch {
 	case text == placeWord && !w.begun, text == sequence && !w.begun && next.kind == tPunct && next.text == "{", !w.begun && (text == "global" || text == "local") && next.kind == tWord:
 		return SpanKeyword
+	case text == thenWord && w.do && w.depth == 0 && !(w.prev.kind == tPunct && (w.prev.text == "->" || w.prev.text == ",")) && w.prev.text != thenWord:
+		return SpanKeyword
 	case text == useWord && !w.begun && next.kind == tWord && !reserved[next.text]:
 		return SpanKeyword
 	case w.brings(toks[i]):

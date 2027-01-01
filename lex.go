@@ -331,14 +331,16 @@ func lexRegex(s string, i int) (token, int, error) {
 }
 
 // joinLines leaves out the line ends that do not end a rule: after -> , and an
-// operator, and before a line that begins with one.
+// operator, and before a line that begins with one; also around then between two actions.
 func joinLines(in []token) []token {
 	goesOn := func(t token) bool {
 		return t.kind == tPunct && (t.text == "->" || t.text == ",") || t.kind == tWord && (t.text == "and" || t.text == "or")
 	}
 	out := in[:0] // never ahead of what is read
+	do := false   // behind a ->
 	for i := 0; i < len(in); i++ {
 		t := in[i]
+		do = do || t.kind == tPunct && t.text == "->"
 		if t.kind == tNewline {
 			for i+1 < len(in) && in[i+1].kind == tNewline {
 				i++
@@ -349,6 +351,13 @@ func joinLines(in []token) []token {
 			if i+1 < len(in) && goesOn(in[i+1]) && in[i+1].text != "," {
 				continue
 			}
+			if i+2 < len(in) && do && in[i+1].kind == tWord && in[i+1].text == thenWord && in[i+2].text != "(" {
+				continue
+			}
+			if n := len(out); do && n > 1 && out[n-1].kind == tWord && out[n-1].text == thenWord && !(out[n-2].kind == tPunct && (out[n-2].text == "->" || out[n-2].text == ",")) {
+				continue
+			}
+			do = false
 		}
 		out = append(out, t)
 	}

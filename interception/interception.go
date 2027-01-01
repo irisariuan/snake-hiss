@@ -48,6 +48,9 @@ type Rules struct {
 	// changes are all that change something, and changed has their numbers, by their rule.
 	changes *changes
 	changed map[*content.Rule]int
+	// then has what is done as soon as one that stands in front of then has succeeded, by the
+	// key of that one. It is there, and empty, also for what only changes wait for.
+	then map[string][]waiting
 	// fakes has the place of each part that answers by itself, see faked.
 	fakes map[*part]int
 }
@@ -105,6 +108,16 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 	if s.Ordered() {
 		return d, errs
 	}
+	d.then = map[string][]waiting{}
+	for _, x := range d.rules {
+		for i := range x.parts {
+			if p := &x.parts[i]; p.told {
+				d.then[p.lead] = append(d.then[p.lead], waiting{x, p})
+			} else if p.lead != "" {
+				d.then[p.lead] = d.then[p.lead] // there is one
+			}
+		}
+	}
 	d.counts = map[*hiss.Rule]bool{}
 	for _, x := range d.rules {
 		if x.Excludes() || x.Does("set") != nil {
@@ -140,6 +153,15 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 	}
 	return d, errs
 }
+
+// waiting is a part that changes nothing and waits for another one.
+type waiting struct {
+	r *rule
+	p *part
+}
+
+// worked is the key of what has succeeded.
+type worked string
 
 // faked is the order in which those that answer by themselves are asked, as the first one
 // of which the text is found does. So one that waits for a text stands before those that are
@@ -504,6 +526,9 @@ func (d *Rules) For(c Conn) []*content.Rule {
 		}
 		for i := range r.parts {
 			p := &r.parts[i]
+			if p.told {
+				continue // see make
+			}
 			for j, w := range p.rules {
 				w := *w
 				w.Host, w.Index, w.Name = func(site string) bool { return site == c.Site || d.near(r, site) }, r.index, r.label
@@ -763,10 +788,35 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 			return nil // what came of it is no such text, header or path
 		}
 		out = *now[j]
-		out.Host, out.Index, out.Name, out.Late = w.Host, w.Index, w.Name, w.Late
+		out.Host, out.Index, out.Name, out.Late, out.Together = w.Host, w.Index, w.Name, w.Late, w.Together
 		out.Spare = spare()
 	}
 	out.Make, out.Some = nil, false
+	if p.lead != "" && !p.told {
+		out.Ready = func() bool { return q.Asked.Has(worked(p.lead)) || q.Done.Has(worked(p.lead)) }
+		// What changes another place is made before or not at all.
+		if q.Status != content.AnyStatus && !p.beside(r, stage(w)) {
+			if !out.Ready() {
+				return nil
+			}
+			out.Ready = nil
+		}
+	}
+	if list, is := c.then[p.key]; is && !p.failed && stage(w) >= 0 {
+		out.Then = func() (all []*content.Rule) {
+			if !now(w, q).Add(worked(p.key)) {
+				return nil
+			}
+			for _, x := range list {
+				t := *x.p.rules[0]
+				t.Direction, t.Where, t.Host, t.Index, t.Name = w.Direction, w.Where, w.Host, x.r.index, x.r.label
+				if f := c.make(x.r, x.p, 0, &t, q, false); f != nil {
+					all = append(all, f)
+				}
+			}
+			return all
+		}
+	}
 	if once {
 		done := q.Done
 		if done == nil || w.Where == content.InMessage {
@@ -786,6 +836,13 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 		}
 	}
 	return &out
+}
+
+// beside: the one that it waits for changes something at this place.
+func (p *part) beside(r *rule, at int) bool {
+	return slices.ContainsFunc(r.parts, func(o part) bool {
+		return o.key == p.lead && slices.ContainsFunc(o.rules, func(w *content.Rule) bool { return stage(w) == at })
+	})
 }
 
 // setsOf is the key of those of a connection.

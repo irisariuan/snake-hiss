@@ -382,7 +382,7 @@ func (m *messages) give(b []byte) error {
 }
 
 func (m *messages) edit(b []byte) []byte {
-	if len(b) == 0 {
+	if len(b) == 0 || m.r.Waits() {
 		return b // an empty body stays empty
 	}
 	b, n := m.r.EditProtobuf(b)
@@ -394,6 +394,9 @@ func (m *messages) edit(b []byte) []byte {
 
 // frame edits one with its five bytes before it.
 func (m *messages) frame(b []byte, compressed bool) ([]byte, error) {
+	if m.r.Waits() {
+		return b, nil
+	}
 	was := b[5:]
 	if compressed && len(was) > 0 {
 		unzipping.Lock()
@@ -431,7 +434,11 @@ func EditBinary(rules []*Rule, b []byte, hit func(*Rule)) []byte {
 	if len(rules) == 0 || json.Valid(b) {
 		return b
 	}
+	hit = telling(hit)
 	for _, r := range rules {
+		if r.Waits() {
+			continue
+		}
 		var n int
 		b, n = r.EditProtobuf(b)
 		for range n {
