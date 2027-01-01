@@ -203,13 +203,6 @@ func make1(s *hiss.Set, r *hiss.Rule, src string) (*rule, error) {
 	if err := x.of(r.Target); err != nil {
 		return nil, err
 	}
-	if r.Out {
-		if x.late || len(x.texts) > 0 {
-			return nil, errOut
-		}
-		return x, x.fails(s)
-	}
-	x.some = !plain(r.Target)
 	if src != "" {
 		x.index = 1 + strings.Count(src[:r.Pos], "\n")
 		x.label = strings.Join(strings.Fields(src[r.Pos:min(r.End, len(src))]), " ")
@@ -217,6 +210,13 @@ func make1(s *hiss.Set, r *hiss.Rule, src string) (*rule, error) {
 			x.label = strings.ToValidUTF8(x.label[:maxLabel], "") + "…"
 		}
 	}
+	if r.Out {
+		if x.late || len(x.texts) > 0 {
+			return nil, errOut
+		}
+		return x, x.fails(s)
+	}
+	x.some = !plain(r.Target)
 	for _, d := range r.Do {
 		if d.Name == "inspect" {
 			continue
@@ -240,8 +240,8 @@ func (x *rule) fails(s *hiss.Set) error {
 		return err
 	}
 	// What is done with messages goes by an answer of its own: then any text in one
-	// blocks.
-	if slices.ContainsFunc(x.parts, func(p part) bool { return len(p.rules) > 0 && p.rules[0].Where == content.InMessage && p.atom == nil }) {
+	// blocks. A line with ! is for those of all rules.
+	if x.Out || slices.ContainsFunc(x.parts, func(p part) bool { return len(p.rules) > 0 && p.rules[0].Where == content.InMessage && p.atom == nil }) {
 		p := part{do: parts[0].do, target: x.Target, atom: &atom{node: anyText, at: content.InMessage}}
 		if p.rules, _, err = p.make(s, nil); err != nil {
 			return err

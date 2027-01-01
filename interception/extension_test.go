@@ -141,7 +141,8 @@ func TestExtensionsLimits(t *testing.T) {
 // Each message goes by answers of its own time, and is blocked without one.
 func TestExtensionsMessages(t *testing.T) {
 	told := ruleset.Told{Value: hiss.Yes(true)}
-	for _, rules := range []string{"a.example and good(on_fail: drop) -> replace('secret', 'xxx', in: messages)", "a.example and messages contains 'secret' and good(on_fail: drop) -> drop"} {
+	for _, rules := range []string{"a.example and good(on_fail: drop) -> replace('secret', 'xxx', in: messages)", "a.example and messages contains 'secret' and good(on_fail: drop) -> drop",
+		"!(a.example and not good(on_fail: drop))\na.example -> replace('secret', 'xxx', in: messages)"} {
 		d, errs := CompileWith([]string{"@rules 2.1\n@place mitm\nuse good from extension \"Kids\"\n" + rules}, nil, declared(t))
 		if len(errs) > 0 {
 			t.Fatal(errs)

@@ -134,8 +134,8 @@ func (d *Rules) Opens(c Conn) bool {
 	// One with on_fail: drop is opened, so that its requests are blocked.
 	x.hear(at, a, func(q *hiss.Call, t ruleset.Told) bool { return t.Watches || t.Failed && !q.Drop })
 	return slices.ContainsFunc(d.set.Could(at, ""), func(r *hiss.Rule) bool {
-		if !r.Covers(c.Site) {
-			return false
+		if on := r.Covers(c.Site); !on || !r.Calls() {
+			return on
 		}
 		if c.Call != nil {
 			x.settle(r, at, a)
@@ -164,6 +164,9 @@ func (c *conn) excludes(a *answers) bool {
 	c.hear(at, a, watches)
 	left, open := c.set.LeavesOut(at)
 	return left != nil || slices.ContainsFunc(open, func(r *hiss.Rule) bool {
+		if !r.Calls() {
+			return !c.asks[r]
+		}
 		if c.Call != nil {
 			c.settle(r, at, a)
 		}

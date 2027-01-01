@@ -453,6 +453,9 @@ func (c *checker) starts(r *Rule, on *trigger) (*Node, error) {
 	return out, nil
 }
 
+// Calls: the rule asks a function of an extension.
+func (r *Rule) Calls() bool { return !r.plain }
+
 // Waits are the questions to extensions that keep a rule from being certain: those
 // whose answer could still change whether it fits.
 func (s *Set) Waits(r *Rule, c *Case) (out []*Call) {
