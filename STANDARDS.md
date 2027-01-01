@@ -15,15 +15,16 @@ it does not, names the form that would.
 | 7 | **Checked before it is used.** Contradictions, rules that never count and names that lead to themselves are found at save. | the check can be written | it is only noticed while traffic runs |
 | 8 | **Fails safe.** What is not known yet is neither yes nor no. | while a stricter rule could still fit, traffic waits or stops | traffic goes on as if the answer were no |
 | 9 | **Always ends.** No loops, no recursion, a limit on size. | its cost can be told from its text | it can run for as long as someone's input decides |
-| 10 | **Strength by action, not by line.** `!`, drop, redirect, route. | a new action has a place in that order | the meaning changes when lines are sorted or lists are joined |
+| 10 | **Priority decides, not the line.** Where rules collide, the higher `prioritize` number wins, then the higher built-in number of the action. If both are equal and there are still two results, it is an error. A priority counts only inside its own text. | a new action has its built-in number, or can never exclude another one | the meaning changes when lines are sorted or lists are joined |
 | 11 | **A list of names is a list of rules.** One name on a line works. | a plain list from elsewhere still loads | names need something around them |
 | 12 | **Same everywhere.** | it works on every platform, or is refused with the reason where it cannot | it is accepted and does nothing there |
 | 13 | **Never changes under a saved rule.** | what is saved means the same after an update | it does not: then it goes in the next version of the language |
 | 14 | **In the table.** Triggers, facts and actions are lines in `places.go`. | suggestions, colours, help and checks come from there, for every app | an app has its own list or its own parser |
 | 15 | **Passive.** What a rule does is triggered by the person, their traffic, or a time of day that they wrote down. A function only works out an answer. | it acts when traffic matches; memory that starts so (`var`, `for: 10m`) fits too. By the clock: something simple that the person could do with one tap and take back, as turning a policy on | it repeats in short steps, fetches or stores something: that is for an extension, which a rule can ask. By the clock: anything that blocks, sends or deletes by itself |
 | 16 | **Lawful.** A site or a condition is a set of connections, and the laws of sets hold for it: all ten rules of replacement, and that what stands over several is shared out to each. | its law stands in the tests, and holds for every answer, also "not known" | a short form means something else than the same written out |
+| 17 | **Parallel, unless a sequence is declared.** Values, actions, lines and lists have no order. `then`, `sequence { }` and `else` are the only ways to declare one. | it is fully parallel, which is proven when it is saved, or it stands in one of these three | something happens first because it was written first |
 
-A request that breaks 2, 5, 6, 8, 9, 13, 15 or 16 is not built in that form. For the
+A request that breaks 2, 5, 6, 8, 9, 13, 15, 16 or 17 is not built in that form. For the
 others the person can decide on an exception, which is written down here.
 
 New things are called by the names in the [glossary](GLOSSARY.md), and a new trigger,
@@ -56,7 +57,14 @@ protection is not built.
   the connection waits (8).
 - Contents of a body or a message go with no `not`: that a text is not in there is known only
   at the end.
-- A policy and its rule lists are a sequence: the policy's own lines come first.
+
+Two things look like an order and are none:
+
+- Priority (10) is a maximum of two numbers. A maximum is commutative, associative and
+  idempotent: whichever line is looked at first, the result is the same.
+- The headers of a request leave before its body. That is how a request is made.
+
+10 and 17 hold for texts in version 2.1. One in version 2 keeps its order from top to bottom (13).
 
 ## Memory
 
