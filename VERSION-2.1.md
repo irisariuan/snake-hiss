@@ -649,7 +649,9 @@ line if it finds a **proof**:
 | Proof | Example |
 |---|---|
 | All values are known | The value of a `var` is the one it starts with, or one that a `set` in the text gives it. If all of them are written in the text, each of the one is tried with each of the other. |
-| A condition rules it out | `$v == "x" and $w == "y"` in the same line, or in an `if` around it. It is asked before anything is changed. |
+| A condition rules it out | `$v == "x" and $w == "y"` in the same line, or in an `if` around it. `not ($v == "x")` takes `"x"` away. It is asked before anything is changed. |
+| A `set` can never count | Its line can never match, also because of the values that variables can have. Then its value is left out, and the rest is looked at again. A `set` with `port == 443` counts for a line with `port == 80`, as a variable keeps its value. |
+| It takes too long to tell | Snake stops at a fixed limit. What is not proven is refused. |
 | None | `$v` can get a value from outside, as from a part of the request or a fact. The line is refused, and the message names `$v` and the line that gives it that value. |
 
 The ways out are a condition, a `const`, or `then`. The same proof is used for every pair in
@@ -672,6 +674,7 @@ is saved, and the editor shows a note on it.
 | Line | Note |
 |---|---|
 | `a.example, b.example and port == 443` | "The port counts for `b.example` only." It is short for `a.example, (b.example and port == 443)`, as × comes before +. |
+| `$mode == "x" -> drop`, and nothing ever gives `$mode` that value | "This line never counts: `$mode` is never `x`." |
 | `www.a.example -> route` below `a.example -> redirect(x.example)` | "This line never counts: line 1 redirects it, and `redirect` comes before `route`." |
 
 `a.example or b.example and port == 443` stays refused, as today: `or` and `and` look alike,
