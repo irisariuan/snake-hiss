@@ -393,7 +393,7 @@ chat.example and danger(5) > 7 -> drop
 | One that answers with a number or a text | is compared: `danger(5) > 7` |
 | Several values | `f("A"\|"B")` is `f("A") or f("B")`, if the type of the parameter says so |
 | `on_fail: drop` | without an answer the connection is blocked |
-| A trigger | starts rules of a policy that only `set`. `on lesson_done` is for any text, `on lesson_done("maths")` for exactly this one |
+| A trigger | starts rules of a policy that only `set`. `on lesson_done` is for any text, `on lesson_done("maths")` for exactly this one. If both give one variable different values, one of them needs `prioritize` |
 
 - No answer is neither yes nor no, as all that is not known (see below).
 - A function can be asked when an app connects, and in the MITM tab. At a lookup, on `join`,
@@ -566,20 +566,72 @@ names and functions stand for: once that is used up, the later lines that use a
 
 ## Which rule wins
 
-As today, whatever the order of the lines: `!`, then `drop`, then `redirect`,
-then `route`. Of several with the same action the first counts. In the MITM tab
-`drop` comes before `fake`, `fake` before `rewrite`; those that change contents
-are all done, from top to bottom.
+`!` stands above all: it leaves the site to other policies. Then, in a text in version 2.1,
+the lines have **no order**. Where two that fit do not go together, these are compared, one
+after the other, and the higher one counts:
 
-A site can have several names, as an alias leads to another one. A rule counts if
-one of them fits; for `redirect` it is the name that was asked for.
+```
+prioritize(N)  ─▶  number of the action  ─▶  smaller site  ─▶  else: refused
+you write it       drop 30, redirect 20,     www.a.example
+0 without it       route 10                  in a.example
+```
+
+| In policy rules | Built-in number | In MITM rules | Built-in number |
+|---|---|---|---|
+| `drop` | 30 | `drop` | 40 |
+| `redirect` | 20 | `fake` | 30 |
+| `route` | 10 | `rewrite` | 20 |
+
+The other actions have no number: they go together with every other one.
+
+<!-- check: connections -->
+
+```
+@rules 2.1
+~ads             -> drop
+ads.shop.example -> route, prioritize(10)   # although it has "ads" in it
+a.example        -> redirect(x.example)
+www.a.example    -> redirect(y.example)     # the smaller site: it counts here
+```
+
+- `prioritize` takes a whole number from -1000 to 1000, and counts for its whole line. It
+  compares lines and nothing else: the kill switch and the settings of a policy stand above.
+- **Smaller** is a name below another one, `=name`, a name in a group or pattern that it
+  fits, a part of a network, or a longer path.
+- Two lines that can both fit, with two destinations of which no site is the smaller one, are
+  refused: `~ads -> redirect(x.example)` and `a.example -> redirect(y.example)`. The ways out
+  are a condition that only one has, as `~ads and not a.example`, or `prioritize`. Snake takes
+  them if it is sure that they never meet, as with `port == 80` and `port == 443`.
+- It is the same for two answers of `fake`, two addresses of `rewrite`, two values that `set`
+  gives a variable, and for an argument of `drop`. What one line leaves out, the
+  other can say: `~ads -> drop` and `a.example -> drop(reply: pretend)` go together. Of two
+  lengths of time for `for:` the longer one counts, also for the same value of `set`.
+- An extension that fails with `on_fail: drop` has not decided anything: what it was asked
+  about is blocked in any case, and no `prioritize` of another line changes that.
+- While a line that would come first is not known yet, the traffic waits or stops. A line that
+  waits for the answer of a site does not count where `fake` answers, as no site does then.
+- A site can have several names, as an alias leads to another one. A rule counts if one of
+  them fits, and a line for the name that was asked for comes before one for another name. For
+  `redirect` only the name that was asked for counts.
+
+**A policy and its rule lists** have no order either. Each text finds the lines that count
+in it, and these are compared in the same way. The `prioritize` of a list does not count
+there, so no list can lift itself above your policy; the one of your own lines does. If a list
+changes later by itself, so that it says something else than another text and nothing tells
+which one counts, the connections or requests for which that is so are blocked.
+
+**In version 2** the lines have an order, and there is no `prioritize`: `drop` comes before
+`redirect`, and that before `route`, as above, and of several with the same action the first
+one counts. The policy's own lines stand before those of its lists.
+
+In the MITM tab, those that change contents are all done, from top to bottom.
 
 ## Versions
 
 - Each policy has a version, for its rules and its MITM tab together. Each rule
   list has its own, so a policy in version 2 can use a list in version 1. One in
   version 1 cannot use a list in version 2.
-- The rules of a policy and of its lists decide together, the policy's own first.
+- The rules of a policy and of its lists decide together, see above.
   `*` has the sites of all of them. Each text has its own `const` and `fn`; a `var`
   needs a name that none of the others has.
 - Where the settings let you choose apps for a policy, its rules are asked for those

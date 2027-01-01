@@ -3,6 +3,7 @@ package hiss
 import (
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -62,10 +63,12 @@ type Action struct {
 	Name   string
 	Doc    string
 	Params []Param
-	// Rank: of the rules that fit, that with the lowest rank decides, and of
-	// several the first. All: every one that fits is done, from top to bottom.
-	Rank int
-	All  bool
+	// Number: of the actions that have one only one is done, that with the highest
+	// number (see priority.go). All: each one that fits is done.
+	Number int
+	All    bool
+	// New: it came with version 2.1, so a text in version 2 does not have it.
+	New bool
 	// Asked: only the name that was asked for counts, not those it is an alias
 	// of.
 	Asked bool
@@ -164,7 +167,9 @@ type Rule struct {
 	// texts that is (Join).
 	Pos, End int
 	Part     int
-	rank     int
+	does     string // the action of it that excludes others, "": none
+	number   int    // and its number
+	priority int    // what prioritize says
 	all      bool
 	asked    bool     // Action.Asked
 	start    *Trigger // what it starts with, if the line says so
@@ -190,6 +195,7 @@ type Set struct {
 	whole *Set
 	// shared are the vars that the rules of the other place have too.
 	shared map[string]bool
+	old    []bool // of each text: it is in version 2, so its lines have an order
 	// Also are the policy's other rules, those of its other places: * has the
 	// sites that they name too. Set it before the first Decide.
 	Also  []*Set
@@ -268,7 +274,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 		main = place
 	}
 	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
-		set: &Set{place: place, Vars: map[string]Value{}}}
+		set: &Set{place: place, old: []bool{old}, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
 	}
@@ -285,6 +291,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 		}
 	}
 	c.rules(stmts, nil, nil)
+	c.collide()
 	c.set.index = newIndex(c.set.Rules)
 	for _, r := range c.set.Rules {
 		if r.Out {
@@ -315,6 +322,7 @@ func Join(sets ...*Set) (*Set, error) {
 	var err error
 	for i, s := range sets {
 		out.place, out.Lost = s.place, out.Lost || s.Lost
+		out.old = append(out.old, s.ordered(0))
 		for _, r := range s.Rules {
 			r.Part = i
 		}
@@ -588,7 +596,7 @@ func (c *checker) fact(name string) *Fact {
 }
 
 func (c *checker) action(name string) *Action {
-	if i := slices.IndexFunc(c.place.Actions, func(a Action) bool { return a.Name == name }); i >= 0 {
+	if i := slices.IndexFunc(c.place.Actions, func(a Action) bool { return a.Name == name && !(a.New && c.old) }); i >= 0 {
 		return &c.place.Actions[i]
 	}
 	return nil
@@ -725,16 +733,22 @@ func (c *checker) same(r *Rule) {
 			continue
 		}
 		k := r.Trigger + " " + key(r.Target) + " turns " + key(d.Args[0].Value)
+		if !c.old {
+			k += " " + strconv.Itoa(r.priority)
+		}
 		if o := c.seen[k]; o == nil {
 			c.seen[k] = r
 		} else if !slices.ContainsFunc(o.Do, func(x *Do) bool { return c.text([]*Do{x}) == c.text([]*Do{d}) }) {
 			c.wrong(r.Target, &Error{r.Pos, r.End, fmt.Sprintf("an earlier line says something else about the same: %s", c.src[o.Pos:o.End])})
 		}
 	}
-	if r.Out || r.rank == 1<<30 {
+	if r.Out || r.number == 0 {
 		return
 	}
 	k := r.Trigger + " " + key(r.Target)
+	if !c.old {
+		k += " " + strconv.Itoa(r.priority)
+	}
 	own, other := k, k+" asked"
 	if r.asked {
 		own, other = other, own
@@ -742,11 +756,11 @@ func (c *checker) same(r *Rule) {
 	o := c.seen[own]
 	if o == nil {
 		c.seen[own] = r
-	} else if c.text(o.Do) == c.text(r.Do) {
+	} else if c.text(o.Do) == c.text(r.Do) || !c.old && o.number == r.number { // see collide
 		o = nil
 	}
 	if x := c.seen[other]; o == nil && x != nil {
-		if plain := min(x.rank, r.rank); r.asked && plain == x.rank || x.asked && plain == r.rank {
+		if plain := max(x.number, r.number); r.asked && plain == x.number || x.asked && plain == r.number {
 			o = x
 		}
 	}
@@ -833,10 +847,63 @@ type so struct {
 	not   map[string]bool
 	is    map[string]Value
 	sites []string
+	// deep looks closer, in texts from version 2.1 on: at what a fact can be, and
+	// which site is in which.
+	deep   bool
+	can    map[string]values
+	in, no []*Node
+}
+
+// closer is what add sees when it is deep.
+func (s *so) closer(n *Node) bool {
+	if of, v, ok := valuesOf(n); ok {
+		s.has(func(s *so) bool {
+			w, had := s.can[of]
+			if had {
+				v = v.and(w)
+			}
+			return had // it has those around it in it
+		})
+		if v.none() {
+			return true
+		}
+		if v.size() <= maxValues {
+			if s.can == nil {
+				s.can = map[string]values{}
+			}
+			s.can[of] = v
+		}
+	}
+	not := n.Op == OpNot
+	if not {
+		n = n.Kids[0]
+	}
+	if n.Op != OpSite && n.Op != OpAddr && n.Op != OpNet || n.m.named != nil { // what * has is not known here
+		return false
+	}
+	if s.has(func(s *so) bool {
+		if not {
+			return slices.ContainsFunc(s.in, func(x *Node) bool { r := relateSites(x, n); return r == relIn || r == relSame })
+		}
+		return slices.ContainsFunc(s.no, func(x *Node) bool { r := relateSites(n, x); return r == relIn || r == relSame }) ||
+			slices.ContainsFunc(s.in, func(x *Node) bool { return relateSites(n, x) == relNone })
+	}) {
+		return true
+	}
+	if list := &s.in; len(s.in)+len(s.no) < maxValues {
+		if not {
+			list = &s.no
+		}
+		*list = append(*list, n)
+	}
+	return false
 }
 
 // add says whether n can never hold here.
 func (s *so) add(n *Node) bool {
+	if s.deep && n.Op != OpAnd && s.closer(n) {
+		return true
+	}
 	switch n.Op {
 	case OpAnd:
 		for _, k := range n.Kids {
@@ -846,7 +913,7 @@ func (s *so) add(n *Node) bool {
 		}
 		return false
 	case OpOr:
-		if !slices.ContainsFunc(n.Kids, func(k *Node) bool { return !(&so{up: s}).add(k) }) {
+		if !slices.ContainsFunc(n.Kids, func(k *Node) bool { return !(&so{up: s, deep: s.deep}).add(k) }) {
 			return true
 		}
 	case OpNot:
@@ -869,7 +936,7 @@ func (s *so) add(n *Node) bool {
 	}
 	s.yes[k] = true
 	switch {
-	case n.Op == OpCompare && n.Text == "==" && n.Kids[0].Op != OpCall && n.Kids[0].Text != "request_header" && n.Kids[0].Text != "response_header" && n.Kids[0].Text != "param":
+	case n.Op == OpCompare && n.Text == "==" && n.Kids[0].Op != OpCall && !(s.deep && slices.Contains(severalOf, n.Kids[0].Text)) && n.Kids[0].Text != "request_header" && n.Kids[0].Text != "response_header" && n.Kids[0].Text != "param":
 		k, v := key(n.Kids[0]), n.m.value
 		if s.has(func(s *so) bool { w, ok := s.is[k]; return ok && (v.Text != w.Text || v.Num != w.Num) }) {
 			return true
@@ -943,7 +1010,7 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 	}
 	r.Trigger, r.start = t.Name, t
 	for _, d := range c.done(do) {
-		if t.Actions != nil && !slices.Contains(t.Actions, d.Name) && c.action(d.Name) != nil {
+		if t.Actions != nil && !slices.Contains(t.Actions, d.Name) && c.action(d.Name) != nil && d.Name != prioritize {
 			return nil, errAt(d.tok, "on %s there is nothing to %s (%s)", t.Name, d.Name, strings.Join(t.Actions, ", "))
 		}
 	}
@@ -1087,11 +1154,11 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		}
 		all = append(all, d)
 	}
-	r.rank = 1 << 30
+	first := true
 	for _, d := range all {
 		a := c.action(d.Name)
 		if a == nil {
-			return errAt(d.tok, "%q is nothing that can be done here (%s)", d.Name, join(c.place.Actions, func(a Action) string { return a.Name }))
+			return errAt(d.tok, "%q is nothing that can be done here (%s)", d.Name, join(c.place.actions(c.old), func(a Action) string { return a.Name }))
 		}
 		c.late = true
 		args, err := c.args(d.Name, a.Params, d.Args, d.tok, false)
@@ -1125,7 +1192,26 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		}) {
 			return errAt(d.tok, "one line cannot turn the same policy on and off")
 		}
+		if d.Name == prioritize {
+			n, err := c.value(args[0].Value, nil)
+			if err != nil {
+				return err
+			}
+			if n.Kind != Number || n.Num != math.Trunc(n.Num) || math.Abs(n.Num) > MaxPriority {
+				return errAt(args[0].Value.tok, "prioritize takes a whole number from -1000 to 1000")
+			}
+			if !first {
+				return errAt(d.tok, "prioritize stands once in a line")
+			}
+			first, r.priority = false, int(n.Num)
+			continue
+		}
 		if d.Name == "set" {
+			if !c.old && slices.ContainsFunc(r.Do, func(o *Do) bool {
+				return o.Name == "set" && o.Args[0].Value.Text == args[0].Value.Text && key(o.Args[1].Value) != key(args[1].Value)
+			}) {
+				return errAt(d.tok, "this line gives $%s two values", args[0].Value.Text)
+			}
 			if v, k := c.set.Vars[args[0].Value.Text], c.kind(args[1].Value); v.Kind != k || !single(args[1].Value) {
 				return errAt(args[1].Value.tok, "$%s is a %s and stays one: this is a %s", args[0].Value.Text, v.Kind, k)
 			}
@@ -1137,8 +1223,11 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		r.all = r.all || a.All
 		r.asked = r.asked || a.Asked
 		if !a.All {
-			r.rank = min(r.rank, a.Rank)
+			r.does, r.number = a.Name, a.Number
 		}
+	}
+	if len(r.Do) == 0 && len(all) > 0 {
+		return errAt(all[0].tok, "prioritize goes with something to do, as in %s, prioritize(10)", c.place.Default)
 	}
 	return nil
 }
@@ -2187,7 +2276,7 @@ func (c *checker) wordValue(n *Node, words []string) (Value, error) {
 		x.Range, x.To = true, y.Num
 		return x, nil
 	}
-	if v, err := strconv.ParseFloat(s, 64); err == nil && s[0] >= '0' && s[0] <= '9' {
+	if v, err := strconv.ParseFloat(s, 64); err == nil && (s[0] >= '0' && s[0] <= '9' || !c.old && len(s) > 1 && s[0] == '-' && s[1] >= '0' && s[1] <= '9') {
 		return Value{Kind: Number, Num: v}, nil
 	}
 	if m := timeRe.FindStringSubmatch(s); m != nil {

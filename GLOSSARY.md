@@ -218,7 +218,9 @@ With a **path** behind it, as in `a.example/news`, a site is known in the MITM t
 | **Fits** | A rule fits when its trigger happened and its conditions are so. |
 | **Not known yet** | Snake cannot tell a fact at this moment, such as the network. It counts neither as yes nor as no. |
 | **Fails safe** | While something is not known, Snake is careful: a rule that blocks does block. An exclusion leaves nothing out of a policy, and in the MITM tab it keeps the site closed. |
-| **Strength** | Which action counts when several rules fit. In a policy: `!`, then `drop`, `redirect`, `route`. In the MITM tab: `!`, then `drop`, `fake`, `rewrite`; all other actions are done one after the other, from top to bottom. Of several rules with the same action of these the first counts. Else the order of the lines does not matter. |
+| **Strength** | Which line counts when several fit that do not go together. `!` stands above all. In version 2.1 it is the priority, and then the smaller site; the order of the lines does not matter. In version 2 the action tells it, and then the line that stands first. |
+| **Priority** | Two numbers that are compared one after the other, the higher one counts: the one of `prioritize`, and the built-in number of the action. |
+| **Built-in number** | The one that Hiss gives an action, as no other one of them can be done with it. In a policy: `drop` 30, `redirect` 20, `route` 10. In the MITM tab: `drop` 40, `fake` 30, `rewrite` 20. |
 | **Kept decision** | What `for:` makes Snake remember for a site, its address and a device. |
 | **Alias** | Another name that a site's name leads to when it is looked up. |
 | **Open a site** | Take HTTPS apart, so that MITM rules can see what is inside. |
@@ -303,6 +305,7 @@ In policy rules:
 | `redirect` | connects to another site or address | `to` | `a.example -> redirect(b.example)` |
 | `route` | sends it through this policy | `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: 10m, share: global)` |
 | `set` | gives a variable a value | `var`, `to`, `for` | `var open = false`<br>`a.example -> set($open, true, for: 2h)` |
+| `prioritize` | says which line counts where two do not go together: the one with the higher number | `number`, from -1000 to 1000 | `a.example -> route, prioritize(10)` |
 | `turn_on` | turns a policy on, by the clock only | `policy` | `on time(08:00) -> turn_on("Work VPN")` |
 | `turn_off` | turns a policy off, by the clock only | `policy` | `on time(18:00) -> turn_off("Work VPN")` |
 
@@ -329,6 +332,7 @@ In MITM rules:
 | `slow` | delays or slows it | `delay`, `speed`, `in` | `a.example -> slow(delay: 2s, speed: 50KB)` |
 | `run` | lets an extension change it | `extension`, `on_fail`: `drop` blocks if it gives no answer, `in` | `a.example -> run("clean")` |
 | `set` | gives a variable a value | `var`, `to`, `for` | `var n = 0`<br>`a.example -> set($n, 1)` |
+| `prioritize` | says which line counts where two do not go together: the one with the higher number | `number`, from -1000 to 1000 | `a.example -> fake("gone"), prioritize(10)` |
 
 `in` says where:
 

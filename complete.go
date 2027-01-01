@@ -190,7 +190,7 @@ func (c *completer) operators(all bool) {
 
 func (c *completer) actions() {
 	on := c.triggers()
-	for _, a := range c.place.Actions {
+	for _, a := range c.place.actions(versionRe.FindString(headRe.FindString(c.src)) == "2") {
 		if !slices.ContainsFunc(on, func(t Trigger) bool {
 			return t.Actions != nil && !slices.Contains(t.Actions, a.Name) || a.On != nil && !slices.Contains(a.On, t.Name)
 		}) {
@@ -518,6 +518,8 @@ type Info struct {
 	Text       string // what it is, as code
 	Doc        string // and in words
 	Defined    *Definition
+	// Number is the built-in one of an action, 0: it excludes no other.
+	Number int
 }
 
 // At tells of the word at a byte of the text; nil: there is nothing to say.
@@ -558,7 +560,7 @@ func AtWith(src string, at int, place *Place, have Extensions) *Info {
 	case SpanAction:
 		place := placeAt(src, s.Start, place)
 		a := find(place.Actions, word, func(a Action) string { return a.Name })
-		info.Text, info.Doc = a.Name+list(a.Params), a.Doc
+		info.Text, info.Doc, info.Number = a.Name+list(a.Params), a.Doc, a.Number
 	case SpanTrigger:
 		place := placeAt(src, s.Start, place)
 		t := find(place.Triggers, word, func(t Trigger) string { return t.Name })

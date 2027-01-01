@@ -140,8 +140,9 @@ func TestUseAnswers(t *testing.T) {
 func TestUseStarts(t *testing.T) {
 	for _, have := range []Extensions{kids(t), nil} { // a device that does not know it yet
 		s, errs := CompileWith(usesAll+`
-on lesson_done("maths"|"art") -> set($bonus, true, for: 1h)
+on lesson_done("maths"|"art") -> set($bonus, true, for: 1h), prioritize(1)
 on lesson_done -> set($bonus, false)
+on lesson_done("bio") -> set($bonus, false), prioritize(1)
 on bell and network("Home") -> set($bonus, true)
 `, Connections, have)
 		if len(errs)+len(s.OnSave) > 0 {

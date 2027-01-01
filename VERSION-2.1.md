@@ -426,9 +426,12 @@ www.a.example                   -> redirect(y.example)
 | The same destination | They can overlap as they like. |
 | Nothing in common: other sites, `x` and `not x`, `if` and `else`, `port == 80` and `port == 443`, two times that do not meet | fine |
 | They overlap, and none is in the other: `~ads` and `a.example`, the same site with two conditions, a name and an address | **Refused** when you save, and `and not` or `prioritize` is offered: `~ads and not a.example`. |
-| Snake cannot tell whether they overlap, as two regular expressions, or `network("Home")` and `network("Office")` | counts as an overlap |
+| Snake cannot tell whether they overlap, as two regular expressions, `network("Home")` and `network("Office")`, or two names of `device` or `app` | counts as an overlap |
 | `redirect(x.example\|y.example)` | **refused**: that is two destinations |
 | A policy and its rule lists | the same: see 20 |
+| A site with several names, as an alias has | A line for the name that was asked for comes before one for another name of it. |
+| `turn_on` and `turn_off` of the same policy | It is on, as before. A `prioritize` can say it otherwise. |
+| `for:` with two lengths of time | The longer one counts. Without `for:` is the longest. |
 | A connection that not everything is known about | waits as long as a smaller line could still count (standard 8). |
 
 It is the same for `fake` and `rewrite`, and for the value that `set` gives one variable. It
