@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	hiss "github.com/irisariuan/snake-hiss"
 	"github.com/irisariuan/snake-hiss/ruleset"
@@ -131,11 +132,13 @@ func TestForRouterPriority(t *testing.T) {
 		"~ads -> drop\nads.shop.example -> route, prioritize(1)":                                "drop:and:(~ads, not:ads.shop.example)\nads.shop.example",
 		"~ads -> drop\na.test -> route, prioritize(1)":                                          "drop:and:(~ads, not:a.test)\na.test",
 		"x.example -> drop\na.test -> route, prioritize(1)":                                     "drop:x.example\na.test",
-		"a.example -> drop, prioritize(-1)\nwww.a.example -> redirect(b.example)":               "redirect:www.a.example;to:b.example\ndrop:and:(a.example, not:www.a.example)",
+		"a.example -> drop, prioritize(-1)\nwww.a.example -> route":                             "drop:and:(a.example, not:www.a.example)\nwww.a.example",
+		"a.example -> drop, prioritize(-1)\nwww.a.example -> redirect(b.example)":               "!leave the site out of this drop",
 		"a.example -> redirect(x.example)\nwww.a.example -> redirect(y.example)":                "redirect:www.a.example;to:y.example\nredirect:a.example;to:x.example",
 		"a.example -> redirect(x.example), prioritize(1)\nwww.a.example -> redirect(y.example)": "redirect:a.example;to:x.example\nredirect:www.a.example;to:y.example",
 		"a.example -> route(for: 1h)\nwww.a.example -> route(for: 1m)":                          "route[ttl=1m]:www.a.example\nroute[ttl=1h]:a.example",
 		"192.0.2.1 -> redirect(192.0.2.2)\na.example -> redirect(b.example), prioritize(1)":     "redirect:a.example;to:b.example\nredirect:cidr:192.0.2.1;to:192.0.2.2",
+		"~ads and not ads.a.test -> drop\nads.a.test -> route(for: 1h), prioritize(1)":          "drop:and:(~ads, not:ads.a.test)\nroute[ttl=1h]:ads.a.test",
 		"192.0.2.0/24 -> drop\na.example -> route, prioritize(1)":                               "!an address is taken or blocked",
 		"~ads -> drop(for: 1h)\nads.example -> route, prioritize(1)":                            "!with for:",
 		"a.example -> redirect(b.example)\nwww.a.example -> route, prioritize(1)":               "!a redirect comes before",
@@ -158,6 +161,45 @@ func TestForRouterPriority(t *testing.T) {
 		}
 		if g := strings.Join(got, "\n"); g != want || len(bad) > 0 {
 			t.Errorf("%s:\n%s\nwant\n%s\n%v", in, g, want, bad)
+		}
+	}
+}
+
+// Long lists with a few exceptions are quick, and what would make many long rules is refused.
+func TestForRouterUnorderedLong(t *testing.T) {
+	lines := func(n int, form string) string {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString(strings.ReplaceAll(form, "N", strconv.Itoa(i)) + "\n")
+		}
+		return b.String()
+	}
+	for _, x := range []struct {
+		name, own, list string
+		rules           int // 0: refused
+	}{
+		{"exceptions", lines(60, "rN.test -> route, prioritize(1)"), lines(100000, "aN.example -> drop"), 100060},
+		{"one drop above", "~ads -> drop, prioritize(1)\n" + lines(50000, "aN.example -> drop\nbN.example"), "", 100001},
+		{"many of both", lines(1900, "~aN -> drop") + lines(2000, "shopN.example -> route, prioritize(1)"), "", 0},
+		{"one long line", "~s -> drop, prioritize(-1)\n" + lines(100000, "sN.example"), "", 0},
+	} {
+		texts := []string{"@rules 2.1\n" + x.own}
+		if x.list != "" {
+			texts = append(texts, "@rules 2.1\n"+x.list)
+		}
+		set, errs := ruleset.CompileHissAll(texts, nil)
+		if len(errs) > 0 {
+			t.Fatal(x.name, errs[0])
+		}
+		began := time.Now()
+		rules, bad := ForRouter(set.Set())
+		if x.rules > 0 && (len(rules) != x.rules || len(bad) > 0) || x.rules == 0 && len(bad) != 1 {
+			t.Errorf("%s: %d rules, %d mistakes", x.name, len(rules), len(bad))
+		}
+		if d := time.Since(began); d > 4*time.Second {
+			t.Errorf("%s: %v", x.name, d)
+		} else {
+			t.Log(x.name, d)
 		}
 	}
 }

@@ -236,6 +236,7 @@ rule when it is saved, and never leaves a part of one out.
 | `~ads and not ok.example -> drop` | yes |
 | the same with `route` | with `for:`. Without it write `!ok.example` in a line of its own |
 | `connected(a.example)` | yes, if `a.example` has a line of its own, and no `drop` with `connected(...)` can have that site. It holds as long as the sessions of the router when `for:` does not say |
+| `prioritize(N)` | between lines for names: it lifts a `route` above a `drop`, or one `redirect` above another. Where two lines can meet that it cannot decide between, Snake says so: a line for an address, or one with `for:`, `connected(...)` or `extension(...)`; `redirect` above `drop`, or `route` above `redirect`. At most 8192 pairs of lines |
 | `extension("pick") == "work" -> route` | yes, by itself. The answer `block` always blocks |
 | `const`, `fn`, `if` and `else` | yes, around all of these |
 | `port`, `app(...)`, `network(...)` | no: the router does not see it |
@@ -246,12 +247,17 @@ rule when it is saved, and never leaves a part of one out.
 | `*` alone in a policy's rules | no |
 | everything else in the MITM tab, but not `connected(...)` | yes |
 
+Of several `drop` lines for one site a router does not always take the `reply:` and `dns:`
+that [count](#which-rule-wins). The site is blocked in any case.
+
 A device's site can be an alias of another one. There version 1 goes on as it did: in a
 `route` with `for:` or `connected(...)` each name counts by itself, so an alias of what
 `not` leaves out is still taken; and an alias of a site that `connected(...)` asks for is
 not blocked by a `drop` with `connected(...)`. A `drop` with `for:` that asks
 `connected(...)` or is `on lookup(...)` can end earlier when a site has several names
-that different rules are for.
+that different rules are for. In version 2.1 `prioritize` only counts where
+both lines are for the same name: if `shop.example` has the alias `cdn.example`, and there
+are `shop.example -> drop` and `cdn.example -> route, prioritize(1)`, it stays blocked.
 
 ## Sites
 

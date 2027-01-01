@@ -9,24 +9,30 @@ import (
 
 	hiss "github.com/irisariuan/snake-hiss"
 	"github.com/irisariuan/snake-hiss/match"
+	"github.com/irisariuan/snake-hiss/rulefile"
 )
 
 // Rules of version 1 count in this order: drop, redirect, route, and of two redirects the
-// first. Lines in version 2.1 have none, but prioritize and the smaller site. So what a line
-// with a lower number would take from one with a higher one is left out of it, and redirects
-// are sorted:
+// first. Lines in version 2.1 have none, but prioritize and the smaller site. So what a
+// drop with a lower number would take from a route with a higher one is left out of it, and
+// redirects are sorted:
 //
 //	~ads -> drop                            ==>  drop:and:(~ads, not:ads.shop.example)
 //	ads.shop.example -> route, prioritize(1)     ads.shop.example
 
-// maxOrdered is how many pairs of lines are compared for that.
-const maxOrdered = 1 << 26
+const (
+	// maxOrdered is how many pairs of lines are looked at for that.
+	maxOrdered = 1 << 21
+	// maxLeftOut is how many lines are left out of others, and maxOfOne of a single one.
+	maxLeftOut, maxOfOne = 1 << 13, 1 << 9
+)
 
-var errLift = struct{ many, address, lasts, redirect, name string }{
-	many:     "on a router these are too many lines to compare with one that has prioritize",
+var errLift = struct{ many, address, lasts, over, redirect, name string }{
+	many:     "on a router too many lines have a prioritize that lifts them above others: write fewer of them, or for larger sites",
 	address:  "on a router an address is taken or blocked whatever name leads to it: so prioritize only decides between lines for names, and these two can meet",
 	lasts:    "on a router prioritize does not decide about a line with for:, reverse_dns:, connected(...) or extension(...), and these two can meet",
-	redirect: "on a router a redirect comes before all that takes a site: leave the site out of it instead of writing prioritize",
+	over:     "on a router a drop comes before a redirect, whatever prioritize says: leave the site out of this drop, as in ~ads and not ads.example -> drop",
+	redirect: "on a router a redirect comes before all that takes a site, whatever prioritize says, and these two can meet",
 	name:     "on a router a redirect of a name comes before one of an address, whatever prioritize says, and these two can meet",
 }
 
@@ -49,33 +55,28 @@ func inOrder(s *hiss.Set, errs []RouterError) (*hiss.Set, []RouterError) {
 	out := &hiss.Set{}
 	fail := func(r *hiss.Rule, text string) { errs = append(errs, RouterError{r.Pos, r.End, r.Part, text}) }
 	var of [4][]*hiss.Rule
-	numbers := false
 	for _, r := range s.Rules {
 		of[class(r)] = append(of[class(r)], r)
-		numbers = numbers || r.Priority() != 0
 	}
-	left := maxOrdered
-	lift := func(r *hiss.Rule, over []*hiss.Rule) *hiss.Rule {
-		if !numbers {
+	over, much := lifted(s, of)
+	if much != nil {
+		fail(much, errLift.many)
+		return &hiss.Set{}, errs
+	}
+	lift := func(r *hiss.Rule) *hiss.Rule {
+		if over[r] == nil {
 			return r
 		}
-		var not []*hiss.Node
-		for _, o := range over {
-			if left--; s.Over(o, r) <= 0 {
-				continue
-			}
-			if left -= 16; left < 0 {
-				fail(r, errLift.many)
-				return r
-			}
+		not := []*hiss.Node{r.Target}
+		for _, o := range over[r] {
 			why := ""
 			switch {
-			case hiss.Apart(r, o):
-				continue
-			case lasting(r) || lasting(o):
-				why = errLift.lasts
 			case class(r) == 2:
 				why = errLift.redirect
+			case class(o) == 2:
+				why = errLift.over
+			case lasting(r) || lasting(o):
+				why = errLift.lasts
 			case has(r.Target, hiss.OpAddr, hiss.OpNet) || has(o.Target, hiss.OpAddr, hiss.OpNet):
 				why = errLift.address
 			}
@@ -85,17 +86,17 @@ func inOrder(s *hiss.Set, errs []RouterError) (*hiss.Set, []RouterError) {
 			}
 			not = append(not, &hiss.Node{Op: hiss.OpNot, Kids: []*hiss.Node{o.Target}})
 		}
-		if not == nil {
-			return r
-		}
 		x := *r
-		x.Target = &hiss.Node{Op: hiss.OpAnd, Kids: append([]*hiss.Node{r.Target}, not...)}
+		x.Target = &hiss.Node{Op: hiss.OpAnd, Kids: not}
 		return &x
 	}
-	others := slices.Concat(of[1], of[2])
 	var leads []*hiss.Rule
 	for _, r := range of[2] {
-		r = lift(r, of[1])
+		if r.Part > 0 { // no router takes it, and its number would count in its own text only
+			fail(r, rulefile.ErrRedirect)
+			continue
+		}
+		r = lift(r)
 		for _, n := range split(r.Target, hiss.OpOr) { // each by itself, as one can be smaller than another
 			x := *r
 			x.Target = n
@@ -104,19 +105,14 @@ func inOrder(s *hiss.Set, errs []RouterError) (*hiss.Set, []RouterError) {
 	}
 	if !s.InOrder(0) {
 		slices.SortStableFunc(leads, func(a, b *hiss.Rule) int {
-			p, _ := s.Weight(a)
-			q, _ := s.Weight(b)
-			return cmp.Or(cmp.Compare(kind(a.Target), kind(b.Target)), q-p, b.Priority()-a.Priority(), smallerFirst(a.Target, b.Target))
+			return cmp.Or(kind(a.Target)-kind(b.Target), b.Priority()-a.Priority(), smallerFirst(a.Target, b.Target))
 		})
-		low := 0 // the lowest number of a name
-		for i, r := range leads {
-			if p, _ := s.Weight(r); kind(r.Target) == 0 {
-				low = min(p, low)
-				if i == 0 {
-					low = p
+		at := slices.IndexFunc(leads, func(r *hiss.Rule) bool { return kind(r.Target) > 0 })
+		if at > 0 { // names are sorted by their number, so the last one has the lowest
+			for _, r := range leads[at:] {
+				if r.Priority() > leads[at-1].Priority() {
+					fail(r, errLift.name)
 				}
-			} else if i > 0 && kind(leads[0].Target) == 0 && p > low {
-				fail(r, errLift.name)
 			}
 		}
 	}
@@ -125,12 +121,131 @@ func inOrder(s *hiss.Set, errs []RouterError) (*hiss.Set, []RouterError) {
 	for _, r := range s.Rules {
 		switch class(r) {
 		case 3:
-			out.Rules = append(out.Rules, lift(r, others))
+			out.Rules = append(out.Rules, lift(r))
 		case 1:
 			out.Rules = append(out.Rules, r)
 		}
 	}
 	return out, errs
+}
+
+// lifted are for each rule those that come before it, other than in version 1, and can fit
+// at the same time. much: there are too many, as of this one.
+func lifted(s *hiss.Set, of [4][]*hiss.Rule) (out map[*hiss.Rule][]*hiss.Rule, much *hiss.Rule) {
+	out = map[*hiss.Rule][]*hiss.Rule{}
+	left, all := maxOrdered, 0
+	for _, low := range []int{3, 2} { // what version 1 puts first
+		// Most lines have no number of their own, and then there is nothing to do.
+		both := func(r *hiss.Rule) (int, int) {
+			p, q := r.Priority(), 0
+			q, _ = s.Weight(r)
+			return min(p, q), max(p, q)
+		}
+		least, most := hiss.MaxPriority, -hiss.MaxPriority
+		var above, below []*hiss.Rule
+		for _, r := range of[low] {
+			p, _ := both(r)
+			least = min(least, p)
+		}
+		for _, o := range slices.Concat(of[1:low]...) {
+			if _, p := both(o); p > least {
+				above, most = append(above, o), max(most, p)
+			}
+		}
+		for _, r := range of[low] {
+			if p, _ := both(r); p < most && len(above) > 0 {
+				below = append(below, r)
+			}
+		}
+		if len(below) == 0 {
+			continue
+		}
+		at := newNearby(below)
+		for _, o := range above {
+			for _, i := range at.near(o) {
+				r := below[i]
+				if left--; left < 0 {
+					return nil, o
+				}
+				if s.Over(o, r) <= 0 || hiss.Apart(r, o) || !hiss.Meet(r, o) {
+					continue
+				}
+				if all++; all > maxLeftOut || len(out[r]) == maxOfOne {
+					return nil, o
+				}
+				out[r] = append(out[r], o)
+			}
+		}
+	}
+	return out, nil
+}
+
+// nearby finds rules by what they name.
+type nearby struct {
+	all  []int
+	wide []int            // those that can be for any name, as ~word or an address
+	at   map[string][]int // by under
+	in   map[string][]int // by each name that they are at or below
+}
+
+// placed are the names below which all lies that a condition names. nil: that is not known.
+func placed(n *hiss.Node) (out []string) {
+	switch n.Op {
+	case hiss.OpSite:
+		if p, err := match.Parse(n.Text); err == nil && under(p) != "" {
+			return []string{under(p)}
+		}
+	case hiss.OpOr:
+		for _, k := range n.Kids {
+			x := placed(k)
+			if x == nil {
+				return nil
+			}
+			out = append(out, x...)
+		}
+	case hiss.OpAnd: // one of them is enough
+		for _, k := range n.Kids {
+			if x := placed(k); x != nil {
+				return x
+			}
+		}
+	}
+	return out
+}
+
+func newNearby(list []*hiss.Rule) *nearby {
+	p := &nearby{at: map[string][]int{}, in: map[string][]int{}}
+	for i, r := range list {
+		p.all = append(p.all, i)
+		names := placed(r.Target)
+		if names == nil {
+			p.wide = append(p.wide, i)
+		}
+		for _, u := range names {
+			p.at[u] = append(p.at[u], i)
+			for ok := true; ok; _, u, ok = strings.Cut(u, ".") {
+				p.in[u] = append(p.in[u], i)
+			}
+		}
+	}
+	return p
+}
+
+// near are those that can have a name in common with r, each once.
+func (p *nearby) near(r *hiss.Rule) []int {
+	names := placed(r.Target)
+	if names == nil {
+		return p.all
+	}
+	out := slices.Clone(p.wide)
+	for _, u := range names {
+		out = append(out, p.in[u]...)
+		for _, up, ok := strings.Cut(u, "."); ok; _, up, ok = strings.Cut(up, ".") {
+			out = append(out, p.at[up]...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // lasting: what it does can count longer than it fits, or for other names.
