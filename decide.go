@@ -3,6 +3,7 @@ package hiss
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -392,8 +393,8 @@ func (s *Set) fact(n *Node, c *asking) (Value, bool) {
 		}
 		t, had := c.facts[n]
 		if !had {
-			if t.v, t.ok = c.Call(n.m.call); t.v.Kind != n.m.fact.Kind {
-				t = told{} // another type than it declares
+			if t.v, t.ok = c.Call(n.m.call); t.v.Kind != n.m.fact.Kind || math.IsNaN(t.v.Num) {
+				t = told{} // it is no answer of the type it declares
 			}
 			c.keep(n, t)
 		}

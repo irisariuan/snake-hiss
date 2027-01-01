@@ -152,7 +152,7 @@ func lex(s string) (out []token, errs []error) {
 			continue
 		}
 		n := wordEnd(s, i)
-		if len(held) > 0 && begins[s[i:n]] && strings.TrimSpace(s[held[len(held)-1].pos:i]) == "" {
+		if len(held) > 0 && (begins[s[i:n]] || s[i:n] == useWord && bringsIn(s[n:])) && strings.TrimSpace(s[held[len(held)-1].pos:i]) == "" {
 			release()
 		}
 		out = append(out, token{kind: tWord, text: s[i:n], pos: i, end: n, glued: glued})
@@ -173,7 +173,7 @@ func begun(out []token) bool {
 }
 
 // begins are the words that only begin a line.
-var begins = map[string]bool{"if": true, "const": true, "var": true, "fn": true, "on": true, useWord: true, placeWord: true}
+var begins = map[string]bool{"if": true, "const": true, "var": true, "fn": true, "on": true, placeWord: true}
 
 // Headed says whether a text begins with the line that says the version of the
 // language: @rules 2.1. One without it is in version 1. It is true of a version that

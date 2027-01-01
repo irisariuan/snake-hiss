@@ -2,6 +2,7 @@ package hiss
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ func kids(t testing.TB) Extensions {
 	t.Helper()
 	var all []*Declared
 	for _, l := range []string{"f over_limit(minutes: number = 60): boolean", "f risk(level: number[], site: site? = none): number", "f kind_of(a: text[], b: text? = \"x\"): text", "f lucky(): boolean",
-		"f late(at: time, wait: duration = 10m, fast: speed = 1MB, big: boolean = true): boolean", "f port(): number", "t lesson_done(subject: text)", "t bell"} {
+		"f late(at: time, wait: duration = 10m, fast: speed = 1MB, big: boolean = true): boolean", "f port(): number", "f pairs(a: number[], b: number[]): boolean", "t lesson_done(subject: text)", "t bell"} {
 		d, err := Declare(l[2:], l[0] == 't')
 		if err != nil {
 			t.Fatal(l, err)
@@ -33,7 +34,7 @@ func texts(errs []error) string {
 	return strings.Join(out, "\n")
 }
 
-const usesAll = "@rules 2.1\nuse over_limit, risk, kind_of, lucky, late, lesson_done, bell from extension \"kids TIME\"\nvar bonus = false\nconst far = 90\n"
+const usesAll = "@rules 2.1\nuse over_limit, risk, pairs, kind_of, lucky, late, lesson_done, bell from extension \"kids TIME\"\nvar bonus = false\nconst far = 90\n"
 
 func TestUse(t *testing.T) {
 	have := kids(t)
@@ -52,6 +53,8 @@ func TestUse(t *testing.T) {
 		{`a.example and late(22:30) -> drop`, "late 22:30 600 1000000 true"},
 		{`a.example and late(22:30, wait: 1h, fast: 50KB, big: false) -> drop`, "late 22:30 3600 50000 false"},
 		{"fn busy(n: number[]) = over_limit($n)\na.example and busy(1|2) -> drop", "over_limit 1, over_limit 2"},
+		{"fn level(n: number[]) = risk($n)\na.example and level(1|2) > 3 -> drop", "risk 1 -, risk 2 -"},
+		{"a.example and risk(1, =B.example) > 3 -> drop", "risk 1 =b.example"},
 		{"fn busy(n: number[]) = risk($n) > 3\na.example and busy(1|2) -> drop", "risk 1 -, risk 2 -"},
 		{"if over_limit(5) {\n  a.example -> drop\n}", "over_limit 5"},
 		{`a.example and port == 443 and lucky() -> drop`, ""}, // not for that port
@@ -116,6 +119,7 @@ func TestUseAnswers(t *testing.T) {
 		{"risk(5) in 1..7", num(7), true, YesSure},
 		{"risk(5) != 7", Value{}, false, Maybe},
 		{"kind_of(\"a\") matches /^g/", Value{Kind: Text, Text: "game"}, true, YesSure},
+		{"risk(5) != 7", num(math.NaN()), true, Maybe},
 		{"kind_of(\"a\") == \"Game\"", Value{Kind: Text, Text: "game"}, true, No},
 	} {
 		s, errs := CompileWith(usesAll+"a.example and "+x.cond+" -> drop", Connections, have)
@@ -177,6 +181,11 @@ func TestUseMistakes(t *testing.T) {
 		{"@rules 2.1\nuse lucky from extension \"Kids time\"\nuse bell as lucky from extension \"Kids time\"", "as my_bell"},
 		{usesAll + "fn f(lucky: number) = a.example\nf(1)", "already something called lucky"},
 		{usesAll + "a.example and over_limit($none) -> drop", "$none"},
+		{usesAll + "a.example and kind_of(\"a\") matches /(/ -> drop", "missing"},
+		{usesAll + "var n = 1\na.example and risk(5) > $n -> drop", "a value goes here"},
+		{usesAll + "var n = 1\na.example and over_limit($n) -> drop", "a value goes here"},
+		{usesAll + "a.example and kind_of(\"$bonus\") == \"x\" -> drop", "known when saving"},
+		{usesAll + "const x = lucky()\na.example -> redirect($x.example)", "only one name"},
 		{usesAll + "a.example and over_limit(5, on_fail: route) -> drop", "on_fail: drop goes here"},
 		{usesAll + "on lookup(a.example) and lucky() -> drop(for: 1m)", "on lookup nothing is known of lucky"},
 		{usesAll + "on lesson_done and lucky() -> set($bonus, true)", "on lesson_done nothing is known of lucky"},
@@ -203,7 +212,7 @@ func TestUseMistakes(t *testing.T) {
 	if _, errs := CompileWith(usesAll+"on lesson_done -> set($bonus, true)", Interception, kids(t)); !strings.Contains(texts(errs), "rules of a policy") {
 		t.Error("a trigger in the MITM tab:", errs)
 	}
-	for _, s := range []string{"fn use(x: site) = $x\nuse(a.example) -> drop", "const use = a.example\n$use -> drop", "fn use() = a.example\nuse and port == 443 -> drop"} {
+	for _, s := range []string{"fn use(x: site) = $x\nuse(a.example) -> drop", "const use = a.example\n$use -> drop", "fn use() = a.example\nuse and port == 443 -> drop", "fn use(x: site) = $x\n(\nuse(a.example)\nor b.example) -> drop", "fn use() = a.example\n(\nuse or b.example) -> drop"} {
 		must(t, s, Connections)
 		must(t, "@rules 2.1\n"+s, Connections)
 	}
@@ -228,6 +237,7 @@ func TestUseGone(t *testing.T) {
 		{usesAll + "a.example and late(22:30, forever) -> drop", "not forever"},
 		{usesAll + "a.example and late(22:30, big: port) -> drop", "big: a boolean goes here"},
 		{usesAll + "a.example and risk(9007199254741) > 3 -> drop", "too high"},
+		{usesAll + "a.example and pairs(" + strings.Repeat("1|", 60) + "1, " + strings.Repeat("2|", 60) + "2) -> drop", "more than 100"},
 		{usesAll + "a.example and lesson_done(\"a\") -> drop", "write on lesson_done"},
 		{"@rules 2.1\nuse port from extension \"Kids time\"\na.example and port() == 5 -> drop", "as my_port"},
 	} {
@@ -421,6 +431,7 @@ func TestUseDeep(t *testing.T) {
 		"fn c0(a: number[]) = over_limit($a)\n" + calls + "c4(" + ones + ") -> drop",
 		"fn c0(a: number[]) = risk($a)\n" + calls + "if c4(" + ones + ") {\na.example\n}",
 		consts + "$s4 -> drop",
+		"const s0 = risk(5)\nconst s1 = $s0" + strings.Repeat(" or $s0", 110) + "\nconst s2 = $s1" + strings.Repeat(" or $s1", 110) + "\nconst s3 = $s2" + strings.Repeat(" or $s2", 110) + strings.Repeat("\na.example and $s3 -> drop", 50),
 		consts + "a.example -> set($bonus, not $s4)",
 	} {
 		at := time.Now()

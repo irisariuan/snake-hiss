@@ -1,6 +1,7 @@
 package hiss
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -118,16 +119,11 @@ func (p *parser) use() (*stmt, error) {
 
 // onSave tells of what is wrong with a name of an extension, each thing once.
 func (c *checker) onSave(err error) {
-	if !slices.ContainsFunc(c.set.OnSave, func(o error) bool { return o.Error() == err.Error() && place(o) == place(err) }) {
+	k := *err.(*Error)
+	if !c.saved[k] {
+		c.saved[k] = true
 		c.set.OnSave = append(c.set.OnSave, err)
 	}
-}
-
-func place(err error) [2]int {
-	if e, ok := err.(*Error); ok {
-		return [2]int{e.Pos, e.End}
-	}
-	return [2]int{}
 }
 
 // bring takes the names of a use line in.
@@ -185,6 +181,17 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 		if a.Name == onFail.Name && !drops(given[len(given)-1:]) {
 			return nil, errAt(v.tok, "%s: %s goes here", onFail.Name, onFail.Words[0])
 		}
+		of, several := items(v)
+		if !several {
+			of = []*Node{v}
+		}
+		for _, k := range of {
+			if k.Op == OpRef || k.Fills { // wrong whatever the extension takes
+				if _, err := c.value(k, nil); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	node := func(args []Arg, call *Call) *Node {
 		call.Extension, call.Function = u.Extension, u.Of
@@ -232,7 +239,7 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 			return gone(err)
 		}
 		if len(all)*len(of) > maxGroup {
-			return nil, errAt(a.Value.tok, "the parentheses stand for more than %d names: write several lines", maxGroup)
+			return gone(errAt(a.Value.tok, "the parentheses stand for more than %d names: write several lines", maxGroup))
 		}
 		var next []one
 		for _, x := range all {
@@ -244,9 +251,11 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 		}
 		all = next
 	}
-	if err := c.grow((len(all)-1)*(1+len(given)), n.tok); err != nil {
-		return nil, err
+	more := (len(all) - 1) * (1 + len(given))
+	if c.nodes+more > maxNodes {
+		return gone(tooLarge(n.tok))
 	}
+	c.nodes += more
 	out := &Node{Op: OpOr, tok: n.tok, m: &matcher{asks: true}}
 	for _, x := range all {
 		out.Kids = append(out.Kids, node(x.args, x.call))
@@ -291,7 +300,7 @@ func (c *checker) toScript(n *Node, q DeclaredParam) ([]forScript, error) {
 			if err != nil {
 				return nil, err
 			}
-			v = Value{Kind: Site, Text: x.Text}
+			v = Value{Kind: Site, Text: strings.ToLower(x.Text)} // as names of connections are written
 		} else {
 			var err error
 			if v, err = c.value(n, nil); err != nil {
@@ -396,21 +405,30 @@ func isAnswer(n *Node) error {
 // alone finds numbers and texts of extensions that stand where a yes or no goes. They
 // have no answer. n is no larger than what can be asked (size).
 func (c *checker) alone(n *Node) *Node {
+	if len(c.uses) == 0 {
+		return n
+	}
+	if out := c.lone[n]; out != nil {
+		return out
+	}
+	out := n
 	switch {
-	case len(c.uses) == 0:
 	case n.Op == OpCall && n.m.fact != nil && n.m.fact.Kind != Bool:
 		c.onSave(isBare(n))
-		return n.gone()
+		out = n.gone()
 	case n.Op == OpAnd || n.Op == OpOr || n.Op == OpNot:
 		for i, k := range n.Kids {
-			if x := c.alone(k); x != k {
-				out := *n
-				out.Kids, out.m = slices.Clone(n.Kids), &matcher{}
-				out.Kids[i], n = x, &out
+			x := c.alone(k)
+			if x != k && out == n {
+				one := *n
+				one.Kids, one.m = slices.Clone(n.Kids), &matcher{}
+				out = &one
 			}
+			out.Kids[i] = x
 		}
 	}
-	return n
+	c.lone[n] = out
+	return out
 }
 
 // gone is the question without an answer.
@@ -478,4 +496,13 @@ func (d *Declared) as(name string) string {
 		out += ": " + Param{Kind: d.Result, Must: true}.Type()
 	}
 	return out
+}
+
+var nameRestRe = regexp.MustCompile(`^[ \t]+([a-z][a-z0-9_]*)(?:[ \t,]|$)`)
+
+// bringsIn: behind the word use goes a name, in the rest of the text.
+func bringsIn(rest string) bool {
+	rest, _, _ = strings.Cut(rest, "\n")
+	m := nameRestRe.FindStringSubmatch(rest)
+	return m != nil && !reserved[m[1]]
 }

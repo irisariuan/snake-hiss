@@ -150,7 +150,7 @@ type matcher struct {
 	value Value
 	fact  *Fact
 	call  *Call // of an OpCall
-	asks  bool  // an or of the same question with several values
+	asks  bool  // an or of one fact or question with several values: each can be compared
 }
 
 // Rule is a rule ready for use.
@@ -236,7 +236,9 @@ type checker struct {
 	old    bool                        // the text is in version 2
 	uses   map[string]*used
 	have   Extensions
-	late   bool // the arguments of an action: a text can wait for the request
+	saved  map[Error]bool  // is in Set.OnSave
+	lone   map[*Node]*Node // what alone made
+	late   bool            // the arguments of an action: a text can wait for the request
 }
 
 // Compile reads a text. A line that cannot be right is left out, with what
@@ -254,7 +256,7 @@ func CompileWith(src string, place *Place, have Extensions) (*Set, []error) {
 // compile is Compile. for_ is what @place has to say; nil: it does not matter.
 func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	stmts, outs, old, errs := parse(src, for_)
-	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, errs: errs, old: old, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
+	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, errs: errs, old: old, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
@@ -805,7 +807,7 @@ func (s *so) add(n *Node) bool {
 	}
 	s.yes[k] = true
 	switch {
-	case n.Op == OpCompare && n.Text == "==" && n.Kids[0].Text != "request_header" && n.Kids[0].Text != "response_header" && n.Kids[0].Text != "param":
+	case n.Op == OpCompare && n.Text == "==" && n.Kids[0].Op != OpCall && n.Kids[0].Text != "request_header" && n.Kids[0].Text != "response_header" && n.Kids[0].Text != "param":
 		k, v := key(n.Kids[0]), n.m.value
 		if s.has(func(s *so) bool { w, ok := s.is[k]; return ok && (v.Text != w.Text || v.Num != w.Num) }) {
 			return true
@@ -1390,7 +1392,7 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 		return nil, errAt(t, "$%s is none here, so it cannot stand inside a text or a name", name)
 	case n.Op == OpRef:
 		return c.named(n.Text, at, t, depth+1)
-	case n.Op == OpText || n.Op == OpWord || n.Op == OpSite || n.Op == OpAddr || n.Op == OpFact && len(n.Args) == 0:
+	case n.Op == OpText || n.Op == OpWord || n.Op == OpSite || n.Op == OpAddr || n.Op == OpFact && len(n.Args) == 0 && !(n.called && c.uses[n.Text] != nil):
 		return n, nil
 	}
 	return nil, errAt(t, "$%s cannot stand inside a text or a name: only one name, word or text can", name)
@@ -1480,9 +1482,13 @@ func (c *checker) fixed(n *Node) bool {
 // grow counts what names stand for.
 func (c *checker) grow(n int, t token) error {
 	if c.nodes += n; c.nodes > maxNodes {
-		return errAt(t, "the rules are too large once their names are filled in")
+		return tooLarge(t)
 	}
 	return nil
+}
+
+func tooLarge(t token) error {
+	return errAt(t, "the rules are too large once their names are filled in")
 }
 
 type made struct {
@@ -1603,45 +1609,53 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if l.m.asks || l.Op == OpCall {
-		return c.compareAsked(n, l, in, depth)
+	if !l.m.asks && l.Op != OpCall {
+		return c.compared(n, l, nil, in, depth)
 	}
-	return c.compared(n, l, in, depth)
+	// What is wrong with the value is so whatever the extension answers.
+	right, err := c.expandValue(n.Kids[1], in, depth)
+	if err != nil {
+		return nil, err
+	}
+	k := listed{right, left.Text}
+	if _, had := c.lists[k]; !had {
+		if c.lists[k], err = c.value(right, nil); err != nil {
+			return nil, err
+		}
+	}
+	return c.compareAsked(n, l, right, in, depth)
 }
 
 // compareAsked is compare for what an extension answers: of several questions each is
 // compared by itself. What does not go with its answer leaves the rule without one.
-func (c *checker) compareAsked(n, l *Node, in *scope, depth int) (*Node, error) {
-	if l.Op == OpOr {
+func (c *checker) compareAsked(n, l, right *Node, in *scope, depth int) (*Node, error) {
+	switch {
+	case l.Op == OpOr:
 		out := &Node{Op: OpOr, tok: n.tok, m: &matcher{}}
 		for _, k := range l.Kids {
-			k, err := c.compareAsked(n, k, in, depth)
+			k, err := c.compareAsked(n, k, right, in, depth)
 			if err != nil {
 				return nil, err
 			}
 			out.Kids = append(out.Kids, k)
 		}
 		return out, nil
-	}
-	if l.m.fact != nil {
-		out, err := c.compared(n, l, in, depth)
+	case l.Op != OpCall:
+		return c.compared(n, l, right, in, depth)
+	case l.m.fact != nil:
+		out, err := c.compared(n, l, right, in, depth)
 		if err == nil {
 			return out, nil
 		}
 		c.onSave(err)
-	}
-	right, err := c.expandValue(n.Kids[1], in, depth)
-	if err != nil {
-		return nil, err
-	}
-	if l.m.fact != nil {
 		l = l.gone()
 	}
 	return &Node{Op: OpCompare, Text: n.Text, Kids: []*Node{l, right}, tok: n.tok, m: &matcher{}}, nil
 }
 
-// compared is compare with what stands on the left, worked out.
-func (c *checker) compared(n, l *Node, in *scope, depth int) (*Node, error) {
+// compared is compare with what stands on the left, worked out, and on the right; nil:
+// not yet.
+func (c *checker) compared(n, l, right *Node, in *scope, depth int) (*Node, error) {
 	left := n.Kids[0]
 	var err error
 	var words []string
@@ -1651,9 +1665,10 @@ func (c *checker) compared(n, l *Node, in *scope, depth int) (*Node, error) {
 	if l.m.fact != nil {
 		words = l.m.fact.Words
 	}
-	right := n.Kids[1]
-	if right, err = c.expandValue(right, in, depth); err != nil {
-		return nil, err
+	if right == nil {
+		if right, err = c.expandValue(n.Kids[1], in, depth); err != nil {
+			return nil, err
+		}
 	}
 	v, ok := c.lists[listed{right, left.Text}]
 	if !ok {

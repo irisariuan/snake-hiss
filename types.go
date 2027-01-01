@@ -241,12 +241,13 @@ func (c *checker) share(n *Node, fn *stmt, in *scope, depth int) (*Node, error) 
 	if len(calls) == 1 {
 		return c.expand(fn.target, calls[0], depth+1)
 	}
-	out := &Node{Op: OpOr, tok: n.tok, m: &matcher{}}
+	out := &Node{Op: OpOr, tok: n.tok, m: &matcher{asks: true}}
 	for _, one := range calls {
 		k, err := c.expand(fn.target, one, depth+1)
 		if err != nil {
 			return nil, err
 		}
+		out.m.asks = out.m.asks && (k.Op == OpCall || k.Op == OpFact || k.m.asks)
 		out.Kids = append(out.Kids, k)
 	}
 	return out, nil
