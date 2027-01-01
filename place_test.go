@@ -28,6 +28,12 @@ func TestPlace(t *testing.T) {
 		}
 		for p, word := range both {
 			s, errs := Compile(src, p)
+			if Whole(src) { // it says itself what goes where
+				if len(errs) > 0 || want != "" && want != word && len(s.Rules) > 0 {
+					t.Errorf("%q in %s: %v", src, word, errs)
+				}
+				continue
+			}
 			if ok := want == "" || want == word; ok != (len(errs) == 0) || !ok && (len(errs) != 1 || len(s.Rules) > 0) {
 				t.Errorf("%q in %s: %v", src, word, errs)
 			}
@@ -40,7 +46,6 @@ func TestPlace(t *testing.T) {
 		"@rules 2.1\n@place MITM\na.example":                  "write @place policy",
 		"@place\na.example":                                   "write @place policy",
 		"@place mitm a.example":                               "write @place policy",
-		"@place mitm {\na.example\n}":                         "write @place policy",
 		"a.example\n@place mitm":                              "stands once",
 		"@place policy\n@place policy":                        "stands once",
 		"if port == 1 {\n@place policy\na.example\n}":         "stands once",

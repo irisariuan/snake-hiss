@@ -49,7 +49,10 @@ fact, an action or a type is missing here.
 | **Block** | The rules between `{` and `}` behind an `if` or an `else`. | `if network("Home") {`<br>`nas.example`<br>`}` |
 | **Comment** | Text for people, from `#` to the end of the line. | `a.example # my own site` |
 | **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2.1` |
-| **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. In another place the rules are refused. | `@place mitm` |
+| **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. | `@place mitm` |
+| **Place block** | Rules with a place of their own: those between `{` and `}` go there, and all others are policy rules. | `@place mitm {`<br>`a.example`<br>`}` |
+| **Global name** | A name that counts in the whole text. Every name is one, also without the word. | `global const nas = nas.example`<br>`$nas` |
+| **Local name** | A name that counts only in its place block. | `@place mitm {`<br>`local const ads = "/ads/"`<br>`a.example and request_url contains $ads -> drop`<br>`}` |
 
 In a comparison stands one of these:
 

@@ -95,7 +95,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			_, errs := hiss.Compile(src, place(name, src))
+			errs := hiss.Check(src, place(name, src))
 			at := where(src)
 			for _, e := range errs {
 				fmt.Fprintf(out, "%s:%s: %v\n", name, at(e), e)

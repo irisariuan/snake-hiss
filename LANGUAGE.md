@@ -560,22 +560,43 @@ one of them fits; for `redirect` it is the name that was asked for.
 ## Where the rules go
 
 The same line can mean two things: `a.example` is routed in a policy and opened in the
-MITM tab. Below `@rules 2.1` a text can say what it is for, so that rules that are copied
-or shared do not end up in the wrong place:
+MITM tab. From `@rules 2.1` on one text has both kinds of rules, and says what goes where.
+A rule is a policy rule, unless it stands in a **place block**:
 
-<!-- check: interception -->
+<!-- check: both -->
 
 ```
+@rules 2.1
+const shops = (shop.example|store.example)
+var seen = false
+
+$shops and $seen -> drop
+
+@place mitm {
+  local const ads = "/ads/"
+  $shops and request_url contains $ads -> set($seen, true)
+}
+```
+
+- There can be as many blocks as you like, `@place policy { ... }` too, so a long text can
+  have sections. All blocks for one place count together.
+- A name that a text gives counts in the whole text, also above its line and in all blocks:
+  it is **global**. `global const` says so, and changes nothing. With `local` in front it
+  counts only in its block, and another block can have another one with the same name. A
+  local name cannot be a global one too.
+- A `var` is one value for the policy rules and the MITM rules of the text.
+- A block stands by itself: not in an `if` or in another block.
+
+If all rules go to one place, a **place line** does without the { }. It stands once, below the
+version and above all rules; comments may stand above it:
+
+<!-- check: both -->
+
+```
+@rules 2.1
 @place mitm
 a.example/ads -> drop
 ```
 
-| The text says | In a policy's rules, or a rule list | In the MITM tab |
-|---|---|---|
-| nothing | works | works |
-| `@place policy` | works | refused |
-| `@place mitm` | refused | works |
-
-- It stands once, above all rules, and counts for all of them. Comments may stand above it.
-- With it `hiss check` and the language server know what a file is for.
-- Snake Apps up to 0.10.0 do not know this line and refuse it.
+A text in version 2 is for the place where it stands, and has no `@place`. With a file name
+`NAME.mitm.hiss`, `hiss check` and the language server take it for MITM rules.

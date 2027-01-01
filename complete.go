@@ -38,7 +38,7 @@ func Complete(src string, cursor int, place *Place, k Known) *suggest.Completion
 		}
 		w.pass(t)
 	}
-	c := completer{w: w, src: src, place: place, known: k, names: definitions(src)}
+	c := completer{w: w, src: src, place: w.place, known: k, names: definitions(src), whole: Whole(src)}
 	c.top = !slices.ContainsFunc(toks, func(t token) bool {
 		return t.kind != tHead && t.kind != tNewline && t.kind != tEOF && t.end < cursor
 	})
@@ -91,6 +91,7 @@ type completer struct {
 	names []Definition
 	items []suggest.Item
 	top   bool // no rule stands above
+	whole bool // the text has the rules of both places
 }
 
 func (c *completer) add(kind, text, detail string) {
@@ -116,6 +117,10 @@ func (c *completer) all() {
 	case w.begun && is("on"):
 		for _, t := range c.place.Triggers {
 			c.add("keyword", t.Name, t.Doc)
+		}
+	case !w.begun && (is("global") || is("local")):
+		for _, k := range definers {
+			c.add("keyword", k[0], k[1])
 		}
 	case is("const"), is("var"), is("fn"):
 	case w.compared():
@@ -190,6 +195,9 @@ func (c *completer) triggers() (out []Trigger) {
 	return out
 }
 
+// definers are the words that give a name to something.
+var definers = [][2]string{{"const", "a name for what is used more than once"}, {"var", "remembers a value for each device"}, {"fn", "a name with parameters"}}
+
 func (c *completer) conditions(begin bool) {
 	if n := len(c.w.calls); n > 0 && c.w.prev.text == "(" {
 		if t := find(c.place.Triggers, c.w.calls[n-1].text, func(t Trigger) string { return t.Name }); t != nil && t.Of == Time {
@@ -203,11 +211,20 @@ func (c *completer) conditions(begin bool) {
 		}
 	}
 	if begin {
-		for _, k := range [][2]string{{"on", "what starts the rule"}, {"if", "rules that count only while something is so"}, {"const", "a name for what is used more than once"}, {"var", "remembers a value for each device"}, {"fn", "a name with parameters"}} {
+		for _, k := range [][2]string{{"on", "what starts the rule"}, {"if", "rules that count only while something is so"}} {
 			c.add("keyword", k[0], k[1])
 		}
-		if c.top {
+		for _, k := range definers {
+			c.add("keyword", k[0], k[1])
+		}
+		if c.top || c.whole && c.w.braces == 0 {
 			c.add("keyword", placeWord, "where these rules go")
+		}
+		if c.whole {
+			c.add("keyword", "global", "the name counts in the whole text")
+			if c.w.braces > 0 {
+				c.add("keyword", "local", "the name counts only in this block")
+			}
 		}
 	} else {
 		c.add("keyword", "not", "everything but")
@@ -371,7 +388,7 @@ func definitions(src string) (out []Definition) {
 	toks, _ := lex(src)
 	for i := 0; i+1 < len(toks); i++ {
 		t, n := toks[i], toks[i+1]
-		if t.kind != tWord || t.text != "const" && t.text != "var" && t.text != "fn" || i > 0 && toks[i-1].kind != tNewline || n.kind != tWord || !nameRe.MatchString(n.text) {
+		if t.kind != tWord || t.text != "const" && t.text != "var" && t.text != "fn" || i > 0 && toks[i-1].kind != tNewline && !slices.Contains([]string{"global", "local", "{"}, toks[i-1].text) || n.kind != tWord || !nameRe.MatchString(n.text) {
 			continue
 		}
 		d := Definition{Name: n.text, Kind: t.text, Start: n.pos, End: n.end}
@@ -408,12 +425,15 @@ func At(src string, at int, place *Place) *Info {
 	info := &Info{Start: s.Start, End: s.End}
 	switch s.Kind {
 	case SpanFact:
+		place := placeAt(src, s.Start, place)
 		f := find(place.Facts, word, func(f Fact) string { return f.Name })
 		info.Text, info.Doc = f.Name+list(f.Params)+": "+Param{Kind: f.Kind, Words: f.Words, Must: true}.Type(), f.Doc
 	case SpanAction:
+		place := placeAt(src, s.Start, place)
 		a := find(place.Actions, word, func(a Action) string { return a.Name })
 		info.Text, info.Doc = a.Name+list(a.Params), a.Doc
 	case SpanTrigger:
+		place := placeAt(src, s.Start, place)
 		t := find(place.Triggers, word, func(t Trigger) string { return t.Name })
 		if t == nil {
 			return nil
@@ -452,8 +472,8 @@ func At(src string, at int, place *Place) *Info {
 	return info
 }
 
-// argument finds the parameter behind NAME: at a place in a text.
-func argument(src string, at int, name string, place *Place) *Param {
+// wordsAt are the words of the line up to a byte of the text.
+func wordsAt(src string, at int, place *Place) words {
 	toks, _ := lex(src)
 	w := words{place: place}
 	for _, t := range toks {
@@ -462,7 +482,16 @@ func argument(src string, at int, name string, place *Place) *Param {
 		}
 		w.pass(t)
 	}
-	c := completer{w: w, place: place}
+	return w
+}
+
+// placeAt is the place that the line at a byte of the text is for.
+func placeAt(src string, at int, place *Place) *Place { return wordsAt(src, at, place).place }
+
+// argument finds the parameter behind NAME: at a place in a text.
+func argument(src string, at int, name string, place *Place) *Param {
+	w := wordsAt(src, at, place)
+	c := completer{w: w, place: w.place}
 	return find(c.call(), name, func(q Param) string { return q.Name })
 }
 

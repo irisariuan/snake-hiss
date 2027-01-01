@@ -57,7 +57,7 @@ type Do struct {
 
 // stmt is what one line (or block) says.
 type stmt struct {
-	what   string // rule, if, const, var, fn
+	what   string // rule, if, const, var, fn, place
 	target *Node
 	parts  []part // of a rule: each starts it
 	out    bool   // !TARGET
@@ -66,6 +66,8 @@ type stmt struct {
 	params []param
 	body   []*stmt // of if
 	other  []*stmt // of else
+	place  *Place  // of a place block
+	local  bool    // a name that counts only in its place block
 	pos    int
 	end    int
 }
@@ -84,6 +86,8 @@ type parser struct {
 	deep   int
 	unsure int  // where a block around ends is not certain: so many { may be lost in it
 	old    bool // the text is in version 2, without what 2.1 brought
+	placed bool // a place line stands above
+	inside bool // in the { } of a place block or an if
 }
 
 // newer refuses what the version of the text does not have yet.
@@ -128,7 +132,7 @@ func (p *parser) eat(text string) bool {
 // The result is how many { may have been lost: what follows, up to as many },
 // can be in a block of which the condition is not known.
 func (p *parser) leave(first int) (lost int) {
-	depth, block := 0, p.toks[first].text == "if" || p.toks[first].text == "else"
+	depth, block := 0, slices.Contains([]string{"if", "else", placeWord}, p.toks[first].text)
 	head := false // behind an if or else, before its {
 	for i := first; ; i++ {
 		switch t := p.toks[i]; {
@@ -139,7 +143,7 @@ func (p *parser) leave(first int) (lost int) {
 				lost++
 			}
 			return lost
-		case t.kind == tWord && block && depth == 0 && (t.text == "if" || t.text == "else"):
+		case t.kind == tWord && block && depth == 0 && (t.text == "if" || t.text == "else" || t.text == placeWord && p.toks[min(i+2, len(p.toks)-1)].text == "{"):
 			head = true
 		case t.kind == tPunct && t.text == "{":
 			depth++
@@ -185,7 +189,11 @@ func (p *parser) nested(t token) error {
 // parse reads the lines. outs is how many ! it saw, each of which is to be a
 // line that leaves something out. Of a text for another place it only says so: most
 // of its rules would be a mistake here.
-func parse(src string, place *Place) (out []*stmt, outs int, old bool, errs []error) {
+//
+// A text that says @rules 2.1 is for both places, and says itself what goes where:
+// main is the place of its rules outside of blocks. nil: that is the place it is read
+// for.
+func parse(src string, place *Place) (out []*stmt, outs int, old bool, main *Place, errs []error) {
 	toks, errs := lex(src)
 	for _, t := range toks {
 		if t.kind == tPunct && t.text == "!" || t.kind == tBad && strings.Contains(src[t.pos:t.end], "!") {
@@ -198,33 +206,37 @@ func parse(src string, place *Place) (out []*stmt, outs int, old bool, errs []er
 		case "2":
 			p.old = true
 		case "2.1":
+			main = Connections
 		case "1":
-			return nil, outs, false, append(errs, errAt(t, "rules in version 1 begin without this line: take it out, or write @rules 2.1"))
+			return nil, outs, false, nil, append(errs, errAt(t, "rules in version 1 begin without this line: take it out, or write @rules 2.1"))
 		default:
-			return nil, outs, false, append(errs, errAt(t, "these rules are for a newer version of Snake"))
+			return nil, outs, false, nil, append(errs, errAt(t, "these rules are for a newer version of Snake"))
 		}
 	}
 	if at, value, end := placeLine(toks); end > 0 {
 		if err := newer(p.old, at); err != nil {
-			return nil, outs, p.old, append(errs, err)
+			return nil, outs, p.old, main, append(errs, err)
 		}
 		to := goesIn(value)
+		if main != nil && to != nil {
+			main, place = to, to
+		}
 		if place == nil {
 			to = nil
 		}
 		switch to {
 		case place:
-			p.i = end
+			p.i, p.placed = end, true
 		case Interception:
-			return nil, outs, p.old, append(errs, errAt(at, "these rules are for the MITM tab, as @place mitm says: put them there"))
+			return nil, outs, p.old, main, append(errs, errAt(at, "these rules are for the MITM tab, as @place mitm says: put them there"))
 		case Connections:
-			return nil, outs, p.old, append(errs, errAt(at, "these rules are for a policy, as @place policy says: put them in its rules, not in the MITM tab"))
+			return nil, outs, p.old, main, append(errs, errAt(at, "these rules are for a policy, as @place policy says: put them in its rules, not in the MITM tab"))
 		default:
-			return nil, outs, p.old, append(errs, errAt(at, "write @place policy or @place mitm, with nothing else in that line"))
+			return nil, outs, p.old, main, append(errs, errAt(at, "write @place policy or @place mitm, with nothing else in that line"))
 		}
 	}
 	out = p.lines(false, &errs)
-	return out, outs, p.old, errs
+	return out, outs, p.old, main, errs
 }
 
 func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
@@ -305,8 +317,21 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 		case "const", "var", "fn":
 			p.next()
 			return p.define(t.text)
+		case "global", "local":
+			if w := p.toks[p.i+1]; w.kind == tWord && (w.text == "const" || w.text == "var" || w.text == "fn") {
+				if err := newer(p.old, t); err != nil {
+					return nil, err
+				}
+				p.next()
+				p.next()
+				st, err := p.define(w.text)
+				if err == nil {
+					st.local = t.text == "local"
+				}
+				return st, err
+			}
 		case placeWord:
-			return nil, errAt(t, "@place stands once, below @rules 2.1 and above all rules: it says where all of them go")
+			return p.block(errs)
 		}
 	}
 	st := &stmt{what: "rule"}
@@ -336,6 +361,33 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 	var err error
 	st.do, err = p.actions()
 	return st, err
+}
+
+// block reads @place mitm { ... }.
+func (p *parser) block(errs *[]error) (*stmt, error) {
+	at := p.next()
+	if err := newer(p.old, at); err != nil {
+		return nil, err
+	}
+	to := goesIn(p.cur())
+	if p.toks[min(p.i+1, len(p.toks)-1)].text != "{" {
+		return nil, errAt(at, "@place stands once, below @rules 2.1 and above all rules, or has { } with its rules behind it: @place mitm { ... }")
+	}
+	if to == nil {
+		return nil, errAt(at, "write @place policy { ... } or @place mitm { ... }")
+	}
+	switch {
+	case p.placed:
+		return nil, errAt(at, "the line @place above says where all rules go: take it out to use blocks")
+	case p.inside:
+		return nil, errAt(at, "a place block stands by itself, not in other { }")
+	}
+	p.next()
+	p.next()
+	p.inside = true
+	st := &stmt{what: "place", place: to, body: p.lines(true, errs)}
+	p.inside = false
+	return st, nil
 }
 
 // trigger is what starts a rule: on NAME(OF).
@@ -411,6 +463,8 @@ func (p *parser) ifs(errs *[]error) (*stmt, error) {
 	if !p.eat("{") {
 		return nil, errAt(p.cur(), "a { goes behind the condition, as in if $away { ... }")
 	}
+	defer func(was bool) { p.inside = was }(p.inside)
+	p.inside = true
 	st.body = p.lines(true, errs)
 	if !p.eat("else") {
 		return st, nil

@@ -276,7 +276,7 @@ func about() any {
 
 func (s *server) check(uri string) error {
 	src := s.docs[uri]
-	_, errs := hiss.Compile(src, PlaceOf(uri, src))
+	errs := hiss.Check(src, PlaceOf(uri, src))
 	l, out := newLines(src), []any{}
 	for _, err := range errs {
 		d := map[string]any{"severity": 1, "source": "hiss", "message": err.Error(), "range": l.area(0, 0)}

@@ -18,6 +18,9 @@ func placeLine(toks []token) (word, value token, end int) {
 	word = toks[i]
 	for end = i + 1; toks[end].kind != tNewline && toks[end].kind != tEOF; end++ {
 	}
+	if end > i+2 && toks[i+2].kind == tPunct && toks[i+2].text == "{" { // a block
+		return token{}, token{}, 0
+	}
 	if end == i+2 {
 		value = toks[i+1]
 	}

@@ -138,11 +138,27 @@ type words struct {
 	begun bool
 	equal bool    // behind the = of a definition
 	calls []token // the name in front of each ( that is open
+	// In a place block: where the lines outside of it go, and how many { are open.
+	main   *Place
+	braces int
 }
+
+// next begins a new line.
+func (w *words) next() { *w = words{place: w.place, main: w.main, braces: w.braces} }
 
 func (w *words) pass(t token) {
 	if t.kind == tNewline || t.kind == tHead {
-		*w = words{place: w.place}
+		if t.kind == tHead && versionRe.FindString(t.text) != "2" {
+			w.place = Connections // the text says itself what goes where
+		}
+		if to := goesIn(w.prev); w.first.text == placeWord && to != nil {
+			w.place = to
+		}
+		w.next()
+		return
+	}
+	if !w.begun && t.kind == tWord && (t.text == "global" || t.text == "local") {
+		w.prev = t // what it stands in front of is what the line is
 		return
 	}
 	if !w.begun {
@@ -170,8 +186,22 @@ func (w *words) pass(t token) {
 			w.do = true
 		case "=":
 			w.equal = w.equal || w.depth == 0
-		case "{", "}":
-			*w = words{place: w.place}
+		case "{":
+			if to := goesIn(w.prev); w.first.text == placeWord && to != nil && w.braces == 0 {
+				w.main, w.place = w.place, to
+				w.braces = 1
+			} else if w.braces > 0 {
+				w.braces++
+			}
+			w.next()
+			return
+		case "}":
+			if w.braces > 0 {
+				if w.braces--; w.braces == 0 {
+					w.place = w.main
+				}
+			}
+			w.next()
 			return
 		}
 	}
@@ -210,7 +240,7 @@ func (w *words) kind(toks []token, i int, text string) string {
 	name := nameRe.MatchString(text)
 	_, addr := isAddress(text)
 	switch {
-	case text == placeWord && !w.begun:
+	case text == placeWord && !w.begun, !w.begun && (text == "global" || text == "local") && next.kind == tWord:
 		return SpanKeyword
 	case w.first.text == placeWord:
 		return SpanValue
