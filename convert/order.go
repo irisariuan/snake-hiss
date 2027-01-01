@@ -174,7 +174,7 @@ func lifted(s *hiss.Set, of [4][]*hiss.Rule, left *int) (out map[*hiss.Rule][]*h
 				if all++; all > maxLeftOut || len(out[r]) == maxOfOne {
 					return nil, o
 				}
-				*left -= 32 // it is written out, which takes longer
+				*left -= max(32, 4*(weigh(r.Target)+weigh(o.Target))) // it is written out, which takes longer
 				out[r] = append(out[r], o)
 			}
 		}

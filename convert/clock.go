@@ -282,11 +282,11 @@ func ForRouterAll(s *hiss.Set) (rules []RouterRule, times *Times, errs []RouterE
 	}
 	had, failed := map[said]bool{}, map[RouterError]bool{}
 	c := &toRouter{ports: map[string]int{}}
-	pairs := 2 * maxOrdered // for all ways
+	pairs, read := 2*maxOrdered, map[string]error{} // for all ways
 	write := func(s *hiss.Set, way string) (list []RouterRule, wrong []RouterError) {
 		left := min(maxOrdered, pairs)
 		pairs -= left
-		list, wrong = forRouterUpTo(times.Rules(s, way), &left)
+		list, wrong = forRouterUpTo(times.Rules(s, way), &left, read)
 		pairs += max(0, left)
 		return list, wrong
 	}
@@ -359,6 +359,9 @@ func (t *Times) near(s *hiss.Set) *hiss.Set {
 		}
 	}
 	for _, r := range other {
+		if placed(r.Target) == nil {
+			return s // it can be for any name
+		}
 		find(r.Target)
 	}
 	if len(leave) == 0 {
@@ -373,24 +376,24 @@ func onlySites(n *hiss.Node) bool {
 
 // size is how much there is to look at.
 func size(s *hiss.Set) (n int) {
-	var count func(x *hiss.Node)
-	count = func(x *hiss.Node) {
-		if x == nil {
-			return
-		}
-		n++
-		for _, k := range x.Kids {
-			count(k)
-		}
-		for _, a := range x.Args {
-			count(a.Value)
-		}
-	}
 	for _, r := range s.Rules {
-		n++
-		count(r.Target)
+		n += 1 + weigh(r.Target)
 	}
 	return n
+}
+
+func weigh(n *hiss.Node) int {
+	if n == nil {
+		return 0
+	}
+	out := 1
+	for _, k := range n.Kids {
+		out += weigh(k)
+	}
+	for _, a := range n.Args {
+		out += weigh(a.Value)
+	}
+	return out
 }
 
 func asksTime(n *hiss.Node) bool {

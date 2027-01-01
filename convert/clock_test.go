@@ -166,11 +166,11 @@ func TestTimesAsApps(t *testing.T) {
 func TestTimesWithList(t *testing.T) {
 	r := rand.New(rand.NewPCG(3, 4))
 	conds := []string{"", " and time < 09:30", " and time >= 12:00", " and weekday == sun", " and not time in 08:00..10:00"}
-	sites := []string{"a.example", "b.example", "~x", "x.c.example", "c.example", "d.example", "x.d.example", "a.example or e.example", "a.example and not x.a.example", "connected(d.example) and b.example", "192.0.2.0/24"}
+	sites := []string{"a.example", "b.example", "~x", "x.c.example", "c.example", "d.example", "x.d.example", "a.example or e.example", "a.example and not x.a.example", "connected(d.example) and b.example", "192.0.2.0/24", "extension('pick') == 'yes'", "not a.example"}
 	does := []string{" -> drop", " -> drop", "", "", " -> route, prioritize(1)", " -> drop, prioritize(-2)", " -> route(for: 1h)", " -> redirect(f.example)", " -> drop(for: 1d)"}
 	pick := func(list []string) string { return list[r.IntN(len(list))] }
 	tried, listed := 0, 0
-	for range 3000 {
+	for range 6000 {
 		var sets []*hiss.Set
 		var texts []string
 		for range 1 + r.IntN(2) {
@@ -261,6 +261,9 @@ func TestTimesLong(t *testing.T) {
 		"many sites":   lines(700, func(i int) string { return fmt.Sprintf("t%d.example and time == %s -> drop", i, clock(i)) }) + "(" + strings.TrimSuffix(strings.ReplaceAll(lines(20000, func(i int) string { return fmt.Sprintf("s%d.example or", i) })[11:], "\n", " "), " or ") + ") and time < 12:00\n",
 		"many that lift": lines(800, func(i int) string {
 			return fmt.Sprintf([]string{"~a%d and time != %s -> drop", "~b%d and time != %s -> route, prioritize(1)"}[i%2], i, clock(i/2%99))
+		}),
+		"long that lift": lines(72, func(i int) string {
+			return fmt.Sprintf([]string{"(%s) and time != %s -> drop", "(%s) and time != %s -> route, prioritize(1)"}[i%2], strings.TrimSuffix(strings.ReplaceAll(lines(32, func(j int) string { return fmt.Sprintf("~w%dx%d or", i, j) })[11:], "\n", " "), " or "), clock(i))
 		}),
 	} {
 		s := compiled(t, text)

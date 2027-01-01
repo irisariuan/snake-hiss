@@ -39,11 +39,12 @@ type RouterRule struct {
 // used: what is missing may be a site that was left out.
 func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 	left := maxOrdered
-	return forRouterUpTo(s, &left)
+	return forRouterUpTo(s, &left, map[string]error{})
 }
 
-// forRouterUpTo is ForRouter with a limit, see inOrder.
-func forRouterUpTo(s *hiss.Set, left *int) (rules []RouterRule, errs []RouterError) {
+// forRouterUpTo is ForRouter with a limit, see inOrder. had are the lines that reads has
+// seen.
+func forRouterUpTo(s *hiss.Set, left *int, had map[string]error) (rules []RouterRule, errs []RouterError) {
 	if s.Lost {
 		errs = append(errs, RouterError{Text: "a line that says what to leave out cannot be read"})
 	}
@@ -85,7 +86,12 @@ func forRouterUpTo(s *hiss.Set, left *int) (rules []RouterRule, errs []RouterErr
 			continue
 		}
 		for _, l := range lines {
-			if err := reads(l); err != nil {
+			err, ok := had[l]
+			if !ok {
+				err = reads(l)
+				had[l] = err
+			}
+			if err != nil {
 				fail(r, err.Error())
 				break
 			}
