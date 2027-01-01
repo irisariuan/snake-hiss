@@ -98,3 +98,17 @@ func TestUpgradeMeansTheSame(t *testing.T) {
 		t.Error(taken, all)
 	}
 }
+
+// A rewrite excludes others and changes what a replace looks at.
+func TestUpgradeRewrite(t *testing.T) {
+	for _, x := range [][2]string{
+		{"~exam -> rewrite('/x')\na.example -> rewrite('/b'), replace('q', 'a', in: request_url)",
+			"  sequence {\n    ~exam     -> rewrite('/x')\n    a.example -> replace('q', 'a', in: request_url)\n  }\n# never counted: a.example -> rewrite('/b')\n"},
+		{"~a -> rewrite('/x')\n~b -> rewrite('/b'), replace('q', 'a', in: request_url)",
+			"  sequence {\n    ~a              -> rewrite('/x')\n    ~b and not (~a) -> rewrite('/b')\n    ~b              -> replace('q', 'a', in: request_url)\n  }\n"},
+	} {
+		if u := hiss.Upgrade("", "@rules 2\n"+x[0]); u.Text != "@rules 2.1\n\n@place mitm {\n"+x[1]+"}\n" {
+			t.Errorf("%s\n%v", u.Text, u.Notes)
+		}
+	}
+}

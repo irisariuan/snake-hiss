@@ -1128,7 +1128,7 @@ func (c *comparing) meet(r, o *Rule) bool {
 		return false
 	}
 	for _, both := range [][2]*Node{{r.Target, o.Target}, {o.Target, r.Target}} {
-		c.left -= (len(x.sites) + 1) * (len(y.sites) + 1)
+		c.left -= (len(x.sites)+1)*(len(y.sites)+1) + size(r.Target)*size(o.Target)/4
 		x := holding(r, o)
 		if x.add(both[0]) || x.add(both[1]) {
 			return false

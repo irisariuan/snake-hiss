@@ -855,11 +855,13 @@ func (u *upgrade) rule(st *stmt, p *plan, split, inside, function bool) (out []s
 		}
 		return strings.Join(parts, ", ")
 	}
+	never := len(p.gone) == len(st.parts)
 	var main, rest []string
 	for i, d := range st.do {
 		text := u.bare(d.tok.pos, d.end)
-		if s := u.seqOf[action{st, i}]; split && s != nil {
-			s.text = append(s.text, stepped{u.steps[action{st, i}], head(false) + " -> " + text})
+		alone := u.excludes(d) // as rewrite, which changes something too
+		if s := u.seqOf[action{st, i}]; split && s != nil && !(alone && never) {
+			s.text = append(s.text, stepped{u.steps[action{st, i}], head(alone) + " -> " + text})
 		} else if len(p.nots)+len(p.gone) > 0 && (u.excludes(d) || function) {
 			main = append(main, text)
 		} else {
@@ -874,7 +876,7 @@ func (u *upgrade) rule(st *stmt, p *plan, split, inside, function bool) (out []s
 	if p.alias {
 		u.note(st, true, "a line above counted first for a part of this. That is written down now, but where a site is an alias of another one, the line above can count in one version and not in the other")
 	}
-	switch never := len(p.gone) == len(st.parts); {
+	switch {
 	case never:
 		u.note(st, false, "a line above is for all of this too and stands first, so this one never counted: it is a comment now")
 		text := u.bare(st.pos, st.end)
@@ -886,8 +888,10 @@ func (u *upgrade) rule(st *stmt, p *plan, split, inside, function bool) (out []s
 		if !p.alias {
 			u.note(st, false, "a line above counted first for a part of this: that is written down now")
 		}
-		if out = append(out, head(true)); len(main) > 0 {
-			out[0] += " -> " + strings.Join(main, ", ")
+		if len(main) > 0 {
+			out = append(out, head(true)+" -> "+strings.Join(main, ", "))
+		} else if len(st.do) == 0 {
+			out = append(out, head(true))
 		}
 	}
 	if inside {
