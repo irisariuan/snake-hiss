@@ -1090,8 +1090,11 @@ func (p *program) refusesLookup(policy int, f Flow) (string, bool) {
 	if left, _ := a.leaves(f.Names); left {
 		return "", false
 	}
+	x := p.set.Decide(&a.c)
+	if x.One != nil && what(x.One) != "drop" {
+		return "", false // it comes before all that block
+	}
 	if !p.set.OldPolicy() {
-		x := p.set.Decide(&a.c)
 		if what(x.One) == "drop" && yes(x.Arg("dns")) {
 			return p.text(x.One), true
 		}

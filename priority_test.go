@@ -261,6 +261,7 @@ func TestPriorityOfLists(t *testing.T) {
 		{[]string{"a.example -> redirect(z.test), prioritize(10)", "a.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=z.test", false},
 		{[]string{"a.example -> redirect(x.test)", "a.example -> redirect(y.test)", "a.example -> drop\n=a.example -> route, prioritize(10)"}, "against", true},
 		{[]string{"a.example -> redirect(x.test)", "a.example -> redirect(y.test)", "a.example -> drop\nb.example -> route, prioritize(10)"}, "drop", true},
+		{[]string{"a.example -> drop\nb.example -> route, prioritize(10)", "a.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "drop", false},
 		{[]string{"b.example", "a.example -> redirect(x.test)\na.example -> redirect(q.test), prioritize(1)", "a.example -> redirect(q.test)"}, "redirect to=q.test", false},
 		{[]string{"@rules 2\na.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=x.test", false},
 		{[]string{"b.example", "@rules 2\na.example -> redirect(x.test)\n~a -> redirect(y.test)"}, "redirect to=x.test", false},

@@ -559,7 +559,7 @@ func (s *Set) waits(r *Rule, d *Decision, ask *asking) bool {
 		return true
 	}
 	said := claims(r)
-	if len(said) == 1 { // of those that say the same one for a smaller site is enough
+	if len(said) == 1 && !slices.ContainsFunc(d.With, func(o *Rule) bool { return s.over(r, o) > 0 }) { // of those that say the same one for a smaller site is enough
 		could := s.could(r, ask)
 		if slices.ContainsFunc(d.With, func(o *Rule) bool {
 			at := s.here(o, ask)

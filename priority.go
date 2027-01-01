@@ -1028,7 +1028,7 @@ func (c *comparing) lost(r *Rule) bool {
 				k := relate(a, b)
 				return (k == relIn || k == relSame) && !slices.ContainsFunc(b, func(n *Node) bool { return n.Op == OpSite && n.m.named != nil })
 			})
-		}) && (o.Part == r.Part || c.leads(o))
+		}) && (o.Part == 0 || o.Part == r.Part || c.leads(o)) // the numbers of the policy count outside of it too
 	})
 	c.gone[r] = is
 	return is

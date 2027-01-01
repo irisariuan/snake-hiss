@@ -742,6 +742,10 @@ func TestHissUnorderedKept(t *testing.T) {
 			t.Error("with lists: looked up")
 		}
 	}
+	lifted, _ := CompileHissAll([]string{"@rules 2\nb.example", "~ads -> drop(dns: true)\nads.shop.example -> route, prioritize(10)"}, nil)
+	if _, refused := lifted.RefusesLookup(1, Flow{Names: []string{"ads.shop.example"}, Sessions: NewSessions()}); refused {
+		t.Error("the list lifts it above its drop")
+	}
 	// What the reverse name routes is kept.
 	s := NewSessions()
 	d := inHiss(t, "a.example -> route(reverse_dns: true, for: 1h)")
