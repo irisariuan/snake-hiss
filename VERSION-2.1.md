@@ -17,13 +17,15 @@ does not change in 2.1. Once it is agreed, [LANGUAGE.md](LANGUAGE.md),
 | 7 | Functions and triggers of extensions | `use over_limit from extension "Kids time"` | chosen on a card |
 | 8 | One tab for policy rules and MITM rules | | chosen on a card |
 | 9 | Rule lists with MITM rules | | chosen on a card |
-| 10 | Redirects that cover each other are refused | | **open** |
+| 10 | Of two redirects the more exact site wins, whatever the order of the lines | | asked; the way is **open** |
 | 11 | The next action only if the one before it succeeded | `run("Check order") then set($paid, true)` | asked; the word `then` is **open** |
 | 12 | Names count in the whole text, or only in their block | `global const` `local const` | asked |
 | 13 | Turn a policy on or off when the network changes | `on join("Home") -> turn_off("Work VPN")` | asked; the limit is **open** |
 | 14 | A night belongs to the day on which it began | `night == fri` | asked; the word `night` is **open** |
 | 15 | Redirect to another port | `redirect(b.example, port: 8443)` | asked |
 | 16 | Time and variables in the policy rules of a router | | asked |
+| 17 | Parallel and sequence: every collection and every list of actions is one of the two | | asked |
+| 18 | A comma and an `and` without brackets are refused | `a.example, (b.example and port == 443)` | **open**, found while testing |
 
 ```
 @rules 2.1                                         1  version line
@@ -60,7 +62,7 @@ the **lines at the top of an extension**, as `// @storage` and `// @timer` are t
 | | |
 |---|---|
 | **Form** | `@rules 2.1` as the first line. Comments can stand above it. The word stays `@rules`. |
-| **Means** | The text can use what is in this list. All else means exactly the same as in version 2. |
+| **Means** | The text can use what is in this list. All else means exactly the same as in version 2, but for what 10, 14 and 18 change or refuse. |
 | **A text with `@rules 2`** | keeps working, without any change, for ever. If it uses something of this list, it is refused, and the message says: write `@rules 2.1`. |
 | **Refused** | any other number, as `@rules 2.2`: "these rules are for a newer version of Snake". |
 | **An older Snake** | refuses a 2.1 text as a whole, so nothing of it is half done. Its message is unclear (`unexpected "2.1"`), which cannot be changed any more. |
@@ -282,22 +284,50 @@ games.example and over_limit(60, on_fail: drop) and not $bonus -> drop
 | **Refused** | `turn_on` and `turn_off` in a list, as today. |
 | **Today's MITM rule lists** | stay, for policies in version 1. |
 
-## 10. Redirects that cover each other (open)
+## 10. Two redirects for one site (open)
 
-`a.example` takes `www.a.example` too, so of these two lines the second never counts.
-Nothing says so today:
+`a.example` takes `www.a.example` too. Today the first line wins, so here the second never
+counts, and nothing says so:
 
 ```
 a.example     -> redirect(x.example)
 www.a.example -> redirect(y.example)
 ```
 
-Actions side by side cannot solve this: one connection can only go to one place, so one
-of the two has to win.
+**Suggestion:** lines are parallel, so their order must not matter. The **more exact site
+wins**: `www.a.example` goes to `y.example`, all else below `a.example` to `x.example`,
+whichever line stands first.
 
-**Suggestion:** a 2.1 text refuses the second line: "this line never counts, as line 1
-redirects it already". With `www.a.example` first both lines count, and that is the only order
-that is accepted. So the order never changes silently what happens. Version 2 stays as it is.
+**What is more exact**, from the top:
+
+| | Form | Among these |
+|---|---|---|
+| 1 | one name: `=www.a.example` | |
+| 2 | a name and what is below it: `www.a.example`, `.a.example` | the longer name |
+| 3 | a star in a name: `*.a.example`, `cdn*.a.example` | the longer fixed end |
+| 4 | a part of a name: `~ads`, `/regex/` | none |
+| 5 | `*` and `**`, or no site at all: `port == 443 -> ...` | none |
+| 6 | addresses, if no line with a name fits | the smaller network; `AS13335` last |
+
+A group or an `or` counts as one line for each site in it. In MITM rules a longer path is
+more exact, after the site.
+
+| Case | What happens |
+|---|---|
+| The more exact line has a condition that is not true | It does not fit, so the next one counts. |
+| It is not known yet whether its condition is true | The connection waits, as today (standard 8). |
+| Neither line is more exact, and both can be true at once | **Refused** when you save, with both lines. So are `~ads` and `/shop/` with different targets, and the same site twice with different conditions. |
+| The conditions exclude each other, as with `if` and `else`, or `x` and `not x` | Both are fine. |
+| `redirect(x.example\|y.example)` | **Refused**: one connection has one destination. |
+| A policy and its rule lists | The policy's own lines come first, as today. |
+
+It holds for `redirect`, and for `fake` and `rewrite`, which have the same gap. `!` and
+`drop` still come before all of them, and the tunnel and the kill switch are those of the
+policy in any case, so it costs no protection. It is decided when you save, not while
+traffic runs.
+
+**What changes for a version 2 text:** nothing, until its first line says 2.1. Then a line
+that never counted can count. The app names such lines before it saves.
 
 ## 11. then: one action after another succeeded
 
@@ -460,13 +490,46 @@ nas.example and port == 443 -> redirect(192.0.2.10, port: 8443)
 **Stays refused there, with the reason:** `port`, `app`, `network`, `on join`, `on leave`
 (the router does not see them), `device` and `group` (chosen in the policy).
 
+## 17. Parallel and sequence
+
+Two words for what is there, so that each place says which one it is.
+
+| | **Parallel** | **Sequence** |
+|---|---|---|
+| Means | The order does not matter. | One after the other; the next one depends on the one before. |
+| Collections | all: groups `(a\|b)`, choices `or`, lists `[80, 443]`, one-of values `"A"\|"B"` | none |
+| Lines | all rules, with 10 | |
+| Actions | `,`: all are done | `then`: the next one only after success (11) |
+| The one exception | Changes of the same part of a request (`replace` twice) are done from top to bottom, as the second sees what the first made. | |
+
+- For a question with yes or no, as `network("Home"\|"Office")`, order changes nothing. So
+  there is no sequence for it.
+- Snake may do parallel things at the same time where that is faster. It never changes the
+  result, so there is no sign for it.
+
+## 18. A comma with and (open)
+
+In `a.example, b.example and port == 443` the port counts for `b.example` only. That is
+easy to read wrong, and `a.example or b.example and port == 443` is refused for that
+reason already.
+
+**Suggestion:** 2.1 refuses it, and the message shows both ways. What stands outside of the
+brackets counts for everything in them.
+
+| You write | Today | In 2.1 |
+|---|---|---|
+| `a.example, b.example and port == 443` | the port for `b.example` only | refused |
+| `(a.example\|b.example) and port == 443` | the port for both | the same |
+| `a.example, (b.example and port == 443)` | the port for `b.example` only | the same |
+| `a.example, on lookup(b.example) and $x` | `$x` for `b.example` only | refused: write two lines |
+
 ## Corrections to the documents
 
 Nothing changes in what rules do.
 
 | Where | What was wrong | Suggestion |
 |---|---|---|
-| LANGUAGE.md, "Which rule wins" | It says "whatever the order of the lines", and then "the first counts". | Say where the order counts: between redirects, and between MITM rules that change contents. |
+| LANGUAGE.md, "Which rule wins" | It says "whatever the order of the lines", and then "the first counts". | Goes away with 10. Order counts only between changes of the same part of a request. |
 | STANDARDS.md, 4 | It forbids abbreviations, but `fn`, `var`, `const`, `param`, `id`, `pid`, `tcp`, `mon` and the units exist. | Write these down as the exception, as you agreed. New ones need a yes. |
 | STANDARDS.md, 1 | It allows no new signs. | Write `...` in types, the markers, `use` and `then` down as exceptions. |
 | GLOSSARY.md | `connected(SITE)` "takes no group and no choice". | Changes with section 4. |
@@ -475,11 +538,20 @@ Nothing changes in what rules do.
 
 ## Not in 2.1
 
-Parallel actions. What was missing before is now in sections 13 to 16.
+**A second destination if the first fails**, as `redirect(x.example else y.example)`. It is
+the one sequence of values that would make sense. In the apps it can be done: Snake opens
+the connection itself, and the second try would use the same tunnel and kill switch. But:
+
+- "Failed" could only mean: no address, or no connection. Not a wrong certificate or an
+  error page, which come later. With UDP and QUIC nothing says that it failed.
+- Each try can take up to 10 seconds, so Snake has to remember what failed.
+- A router only says where a name leads and does not open the connection, so it cannot do it.
+
+`else` is kept free for it. It should get a version of its own.
 
 ## Order of the work
 
-1. Sections 1 to 6, 10 to 12, 14, and the forms of 13 and 15 in this repository
+1. Sections 1 to 6, 10 to 12, 14, 17, 18, and the forms of 13 and 15 in this repository
 2. Section 7 here and in the apps' core
 3. Sections 8, 9, 13 and 15 in the core, and 8, 9, 15 and 16 on the router
 4. Section 8 in the four apps and on the router's page
