@@ -190,7 +190,7 @@ func (p *program) ask(policy int, f Flow) *asked {
 	if f.Sessions != nil {
 		a.now = f.Sessions.Now()
 		if len(p.set.Vars) > 0 {
-			a.vars = f.Sessions.varsOf(varKey{policy: policy, device: f.Device}, p.set.Vars)
+			a.vars = f.Sessions.varsOf(varKey{policy: policy, device: f.Device}, p.set)
 		}
 	}
 	// A network whose list is not there has no address, for all but the lines
@@ -788,7 +788,7 @@ func (s *Sessions) Vars(policy int, device, place string, rules *hiss.Set) *Vars
 
 // Now tells them as they are now, for Case.Var.
 func (v *Vars) Now() func(name string) (hiss.Value, bool) {
-	now := v.s.varsOf(v.key, v.set.Vars)
+	now := v.s.varsOf(v.key, v.set)
 	return func(name string) (hiss.Value, bool) { x, ok := now[name]; return x, ok }
 }
 
@@ -1040,6 +1040,15 @@ type varValue struct {
 	until time.Time // zero: as long as Snake runs
 }
 
+// of is the key of one variable of the rules. One that the policy's connections have too
+// is kept as theirs.
+func (k varKey) of(rules *hiss.Set, name string) varKey {
+	if k.name = name; rules.Shares(name) {
+		k.place = ""
+	}
+	return k
+}
+
 type varSet struct {
 	name string
 	v    hiss.Value
@@ -1049,7 +1058,7 @@ type varSet struct {
 
 // varsOf are the variables that were set and still hold. One that the rules now
 // have with another kind of value is as it was written.
-func (s *Sessions) varsOf(k varKey, vars map[string]hiss.Value) map[string]hiss.Value {
+func (s *Sessions) varsOf(k varKey, rules *hiss.Set) map[string]hiss.Value {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.vars) == 0 {
@@ -1057,8 +1066,8 @@ func (s *Sessions) varsOf(k varKey, vars map[string]hiss.Value) map[string]hiss.
 	}
 	now := s.Now()
 	out := map[string]hiss.Value{}
-	for name, was := range vars {
-		if v, ok := s.held(k, name, was.Kind, now); ok {
+	for name, was := range rules.Vars {
+		if v, ok := s.held(k.of(rules, name), was.Kind, now); ok {
 			out[name] = v
 		}
 	}
@@ -1071,8 +1080,7 @@ const clockSets = "\x00"
 
 // held is what a variable was set to and still holds: the newer of what the device
 // set and what the clock did.
-func (s *Sessions) held(k varKey, name string, kind hiss.Kind, now time.Time) (v hiss.Value, ok bool) {
-	k.name = name
+func (s *Sessions) held(k varKey, kind hiss.Kind, now time.Time) (v hiss.Value, ok bool) {
 	var at time.Time
 	for _, k.device = range []string{k.device, clockSets} {
 		x, had := s.vars[k]
@@ -1111,7 +1119,7 @@ func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set, now time.Tim
 	}
 	was := map[string]hiss.Value{}
 	for name, w := range rules.Vars {
-		if v, ok := s.held(k, name, w.Kind, now); ok {
+		if v, ok := s.held(k.of(rules, name), w.Kind, now); ok {
 			was[name] = v
 		}
 	}
@@ -1123,8 +1131,7 @@ func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set, now time.Tim
 		if x.long > 0 {
 			v.until = now.Add(x.long)
 		}
-		k.name = x.name
-		s.vars[k] = v
+		s.vars[k.of(rules, x.name)] = v
 	}
 }
 

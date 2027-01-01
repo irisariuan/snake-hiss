@@ -38,7 +38,7 @@ func Complete(src string, cursor int, place *Place, k Known) *suggest.Completion
 		}
 		w.pass(t)
 	}
-	c := completer{w: w, src: src, place: w.place, known: k, names: definitions(src), whole: Whole(src)}
+	c := completer{w: w, src: src, place: w.place, known: k, names: visible(definitions(src), w.block), whole: Whole(src)}
 	c.top = !slices.ContainsFunc(toks, func(t token) bool {
 		return t.kind != tHead && t.kind != tNewline && t.kind != tEOF && t.end < cursor
 	})
@@ -382,16 +382,21 @@ type Definition struct {
 	End   int
 	Line  string // as it is written
 	does  bool   // a fn that is an action
+	block int    // that it is local to, 0: none
 }
 
 func definitions(src string) (out []Definition) {
 	toks, _ := lex(src)
+	in := blocksOf(toks)
 	for i := 0; i+1 < len(toks); i++ {
 		t, n := toks[i], toks[i+1]
 		if t.kind != tWord || t.text != "const" && t.text != "var" && t.text != "fn" || i > 0 && toks[i-1].kind != tNewline && !slices.Contains([]string{"global", "local", "{"}, toks[i-1].text) || n.kind != tWord || !nameRe.MatchString(n.text) {
 			continue
 		}
 		d := Definition{Name: n.text, Kind: t.text, Start: n.pos, End: n.end}
+		if i > 0 && toks[i-1].text == "local" {
+			d.block = in[i]
+		}
 		j := i
 		for ; toks[j].kind != tNewline && toks[j].kind != tEOF; j++ {
 			d.does = d.does || toks[j].kind == tPunct && toks[j].text == "->"
@@ -400,6 +405,21 @@ func definitions(src string) (out []Definition) {
 		out = append(out, d)
 	}
 	return out
+}
+
+// blocksOf are the numbers of the place blocks that the tokens stand in, 0: in none.
+func blocksOf(toks []token) []int {
+	w, out := words{place: Connections}, make([]int, len(toks))
+	for i, t := range toks {
+		w.pass(t)
+		out[i] = w.block
+	}
+	return out
+}
+
+// visible are the names that count in a place block.
+func visible(list []Definition, block int) []Definition {
+	return slices.DeleteFunc(list, func(d Definition) bool { return d.block != 0 && d.block != block })
 }
 
 // Definitions are the names a text defines, in order.
@@ -447,7 +467,7 @@ func At(src string, at int, place *Place) *Info {
 		info.Text, info.Doc = q.Name+": "+q.Type(), q.Doc
 	case SpanName, SpanFunction:
 		name := strings.Trim(word, "${}")
-		for _, d := range definitions(src) {
+		for _, d := range visible(definitions(src), wordsAt(src, s.Start, place).block) {
 			if d.Name == name && (d.Kind == "fn") == (s.Kind == SpanFunction) {
 				info.Text, info.Defined = d.Line, &d
 				return info

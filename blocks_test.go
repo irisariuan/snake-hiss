@@ -3,6 +3,7 @@ package hiss
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func lines(s *Set) string {
@@ -105,5 +106,72 @@ func TestEditBlocks(t *testing.T) {
 		if kinds[w] != want {
 			t.Errorf("%s is a %s", w, kinds[w])
 		}
+	}
+}
+
+// What the review of the blocks found.
+func TestBlockNames(t *testing.T) {
+	both := func(src string) (*Set, *Set) {
+		t.Helper()
+		p, m, errs := CompileBoth("@rules 2.1\n" + src)
+		if len(errs) > 0 {
+			t.Fatalf("%s\n%v", src, errs)
+		}
+		return p, m
+	}
+	// A word that is also a local name stays a word.
+	_, m := both("var mode = slow\n@place mitm {\nlocal const games = a.example\n$games/on -> set($mode, games)\n}")
+	if s := m.Rules[0].Do[0].String(); s != "set($mode, games)" {
+		t.Error(s)
+	}
+	both("@place policy {\nlocal const pretend = b.example\n$pretend -> drop(reply: pretend)\n}")
+	both("@place policy {\nlocal const steam = steam\nwww.$steam.example -> drop\n}")
+	both("var mode = slow\n@place policy {\nlocal fn quiet() = port == 443\na.example and quiet() -> drop\non join(\"Home\") -> set($mode, quiet)\n}")
+
+	// A local var is another one in each text, also where the block is the same.
+	block := "@place policy {\nlocal var n = false\na.example -> set($n, true)\n}\n"
+	one, _ := both(block)
+	two, _ := both("# moved\n" + block)
+	for name := range one.Vars {
+		if _, had := two.Vars[name]; had || Shown(name) != "n" {
+			t.Errorf("%q", name)
+		}
+	}
+	if _, err := Join(one, two); err != nil {
+		t.Error(err)
+	}
+
+	// Where a block ends is not certain: nothing is known to be left out.
+	for _, src := range []string{"@place mitm {\n**\nif port == 443 {\na.example/x -> drop } }\n!bank.example\n}", "@place mitm {\n**\n@place policy {\n!bank.example\n}"} {
+		for _, place := range []*Place{Connections, Interception} {
+			if set, _ := Compile("@rules 2.1\n"+src, place); !set.Lost {
+				t.Errorf("%s: %s", place.Name, src)
+			}
+		}
+	}
+
+	for _, src := range []string{"@place mitm {\na.example/x -> drop\n}", "@rules 2.1\n@place policy {\nlocal const x = a.example\n}\n${x\x001} -> route"} {
+		if errs := Check(src, Connections); len(errs) == 0 {
+			t.Errorf("%q is taken", src)
+		}
+	}
+
+	src := "@rules 2.1\n@place policy {\nlocal const e = a.example\n$e -> drop\n}\n@place policy {\nlocal const e = b.example\n$e -> drop\n}"
+	if d := At(src, strings.LastIndex(src, "$e"), Connections).Defined; d == nil || d.Start != strings.LastIndex(src, "e = b") {
+		t.Error(d)
+	}
+
+	src = "@rules 2.1\nglobal fn ask(n: text) = extension($n) == 'x'\n@place policy {\nlocal const e = 'A'\nlocal const n = 'Q'\na.example and extension($e) == 'x' -> drop\n}\n@place mitm {\nlocal const e = 'B'\nb.example and extension($e) == 'y' -> drop\n}\na.example and ask('A') -> drop"
+	out := RenameExtensions(src, func(name string) string { return name + "-R" })
+	for _, want := range []string{`a.example and extension("A-R") == 'x'`, `b.example and extension("B-R") == 'y'`, `extension("-R") == 'x'`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in\n%s", want, out)
+		}
+	}
+
+	began := time.Now()
+	Check("@rules 2.1\n"+strings.Repeat("}\n", 50_000), Connections)
+	if took := time.Since(began); took > 2*time.Second {
+		t.Error(took)
 	}
 }

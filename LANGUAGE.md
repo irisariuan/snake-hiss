@@ -584,6 +584,8 @@ $shops and $seen -> drop
   it is **global**. `global const` says so, and changes nothing. With `local` in front it
   counts only in its block, and another block can have another one with the same name. A
   local name cannot be a global one too.
+- When the text is changed, a local `var` is again as it is written. A global one keeps
+  what it was set to.
 - A `var` is one value for the policy rules and the MITM rules of the text.
 - A block stands by itself: not in an `if` or in another block.
 

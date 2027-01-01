@@ -137,11 +137,7 @@ type conn struct {
 func (d *Rules) of(c Conn) *conn {
 	x := &conn{Rules: d, Conn: c}
 	if c.Sessions != nil && len(d.set.Vars) > 0 {
-		place := hiss.Interception.Name
-		if d.set.Whole() {
-			place = "" // its variables are those of the policy's other rules too
-		}
-		x.vars = c.Sessions.Vars(c.Policy, c.Device, place, d.set)
+		x.vars = c.Sessions.Vars(c.Policy, c.Device, hiss.Interception.Name, d.set)
 	}
 	return x
 }

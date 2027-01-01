@@ -171,8 +171,8 @@ type Rule struct {
 type Set struct {
 	Rules []*Rule
 	Vars  map[string]Value
-	// Lost: a line with ! could not be read, or it is in an if and it is not
-	// certain where that ends. So it is not known what is left out.
+	// Lost: a line with ! could not be read, or it is in an if or in a text with place
+	// blocks and it is not certain where those end. So it is not known what is left out.
 	Lost  bool
 	place *Place
 	index index
@@ -181,7 +181,8 @@ type Set struct {
 	outside index
 	// whole is the set that these rules were joined to.
 	whole *Set
-	both  bool // Whole
+	// shared are the vars that the rules of the other place have too.
+	shared map[string]bool
 	// Also are the policy's other rules, those of its other places: * has the
 	// sites that they name too. Set it before the first Decide.
 	Also  []*Set
@@ -229,6 +230,7 @@ type checker struct {
 	more   func(s *Set, r *Rule) error // Place.Check
 	old    bool                        // the text is in version 2
 	whole  bool                        // it has the rules of both places
+	placed bool                        // it has place blocks
 	outs   int                         // lines with ! for another place
 	late   bool                        // the arguments of an action: a text can wait for the request
 }
@@ -252,10 +254,15 @@ func compile(src string, place, for_ *Place) (*Set, []error) {
 	}
 	broken := len(errs) > 0
 	// Names first: a rule can stand above what it uses.
-	c.set.both = whole
 	stmts, names := c.blocks(stmts, main)
 	c.names(names, true)
 	c.defined(names)
+	if whole {
+		c.set.shared = map[string]bool{}
+		for name := range c.set.Vars {
+			c.set.shared[name] = true
+		}
+	}
 	c.rules(stmts, nil, nil)
 	c.set.index = newIndex(c.set.Rules)
 	for _, r := range c.set.Rules {
@@ -264,7 +271,7 @@ func compile(src string, place, for_ *Place) (*Set, []error) {
 		}
 	}
 	c.set.outside = newIndex(c.set.leaving)
-	c.set.Lost = outs > len(c.set.leaving)+c.outs || broken && c.outIf
+	c.set.Lost = outs > len(c.set.leaving)+c.outs || broken && (c.outIf || c.placed && outs > 0)
 	for _, e := range c.errs {
 		if e, ok := e.(*Error); ok {
 			e.Text = shown(e.Text)
@@ -283,19 +290,19 @@ func Join(sets ...*Set) (*Set, error) {
 	if len(sets) == 1 {
 		return sets[0], nil
 	}
-	out := &Set{Vars: map[string]Value{}}
+	out := &Set{Vars: map[string]Value{}, shared: map[string]bool{}}
 	var err error
 	for i, s := range sets {
-		out.place, out.Lost, out.both = s.place, out.Lost || s.Lost, out.both || i == 0 && s.both
+		out.place, out.Lost = s.place, out.Lost || s.Lost
 		for _, r := range s.Rules {
 			r.Part = i
 		}
 		out.Rules, out.leaving = append(out.Rules, s.Rules...), append(out.leaving, s.leaving...)
 		for name, v := range s.Vars {
 			if _, had := out.Vars[name]; had && err == nil {
-				err = fmt.Errorf("two of the texts have a var %s: give one of them another name", name)
+				err = fmt.Errorf("two of the texts have a var %s: give one of them another name", shown(name))
 			}
-			out.Vars[name] = v
+			out.Vars[name], out.shared[name] = v, s.shared[name]
 		}
 		s.whole = out
 	}
@@ -1108,8 +1115,8 @@ func (c *checker) args(name string, params []Param, args []Arg, t token, fact bo
 	for i, a := range args {
 		q, n := to[i], a.Value
 		seen[q.Name] = true
-		if q.Kind == Word && n.Op == OpFact && len(n.Args) == 0 && slices.Contains(q.Words, n.Text) { // in: response_body
-			n = &Node{Op: OpWord, Text: n.Text, tok: n.tok}
+		if q.Kind == Word && n.Op == OpFact && len(n.Args) == 0 && slices.Contains(q.Words, shown(n.Text)) { // in: response_body
+			n = &Node{Op: OpWord, Text: shown(n.Text), tok: n.tok}
 		}
 		if q.Kind != Var && n.m == nil {
 			if n, err = c.expandValue(n, c.consts, 0); err != nil {
@@ -1293,7 +1300,7 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 	return in, nil
 }
 
-var insideRe = regexp.MustCompile(`\$\$|\$(?:\{([a-z][a-z0-9_]*(?:\x00[0-9]+)?)\}|([a-z][a-z0-9_]*))`)
+var insideRe = regexp.MustCompile(`\$\$|\$(?:\{([a-z][a-z0-9_]*(?:\x00[0-9a-f]{16})?)\}|([a-z][a-z0-9_]*))`)
 
 // inside puts the values in place of $name in a site.
 func (c *checker) inside(text string, in *scope, t token, depth int) (string, error) {
@@ -1385,7 +1392,7 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 	case n.Op == OpRef:
 		return c.named(n.Text, at, t, depth+1)
 	case n.Op == OpText || n.Op == OpWord || n.Op == OpSite || n.Op == OpAddr || n.Op == OpFact && len(n.Args) == 0:
-		return n, nil
+		return word(n), nil
 	}
 	return nil, errAt(t, "$%s cannot stand inside a text or a name: only one name, word or text can", name)
 }
@@ -1422,7 +1429,7 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 		}
 		return &out, nil
 	case n.Op == OpFact && len(n.Args) == 0 && c.fact(n.Text) == nil:
-		return n, nil // a word
+		return word(n), nil
 	case n.Op == OpRef:
 		if v, at, ok := in.get(n.Text); ok {
 			if depth > maxDepth {

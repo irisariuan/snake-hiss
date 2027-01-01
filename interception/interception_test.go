@@ -512,3 +512,29 @@ func TestForOtherApps(t *testing.T) {
 		}
 	}
 }
+
+// A var of a list with rules for both places is one value for them, also in a policy of
+// which the own rules are in version 2. Those have one for each place.
+func TestVarsOfLists(t *testing.T) {
+	texts := []string{"@rules 2\nvar own = false\na.example/on -> set($own, true)", "@rules 2.1\nvar seen = false\n$seen and c.example -> drop\n@place mitm {\na.example/on -> set($seen, true)\n}"}
+	d, errs := CompileAll(texts, nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	texts[0] = "@rules 2\nvar own = false\n$own and d.example -> drop"
+	p, errs := ruleset.CompileHissAll(texts, nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	s := ruleset.NewSessions()
+	blocked := func(site string) bool {
+		return ruleset.Match(1, []*ruleset.Rules{p}, ruleset.Flow{Names: []string{site}, Device: "d", Sessions: s}).What == ruleset.Drop
+	}
+	if blocked("c.example") {
+		t.Error("blocked before")
+	}
+	exchange{method: "GET", url: "https://a.example/on", status: 200, got: "e"}.run(t, d.For(Conn{Site: "a.example", Device: "d", Policy: 1, Sessions: s}))
+	if !blocked("c.example") || blocked("d.example") {
+		t.Error(blocked("c.example"), blocked("d.example"))
+	}
+}

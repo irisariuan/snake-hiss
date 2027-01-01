@@ -141,10 +141,14 @@ type words struct {
 	// In a place block: where the lines outside of it go, and how many { are open.
 	main   *Place
 	braces int
+	// block is its number, 0: outside of all. blocks is how many there were.
+	block, blocks int
 }
 
 // next begins a new line.
-func (w *words) next() { *w = words{place: w.place, main: w.main, braces: w.braces} }
+func (w *words) next() {
+	*w = words{place: w.place, main: w.main, braces: w.braces, block: w.block, blocks: w.blocks}
+}
 
 func (w *words) pass(t token) {
 	if t.kind == tNewline || t.kind == tHead {
@@ -189,7 +193,8 @@ func (w *words) pass(t token) {
 		case "{":
 			if to := goesIn(w.prev); w.first.text == placeWord && to != nil && w.braces == 0 {
 				w.main, w.place = w.place, to
-				w.braces = 1
+				w.braces, w.blocks = 1, w.blocks+1
+				w.block = w.blocks
 			} else if w.braces > 0 {
 				w.braces++
 			}
@@ -198,7 +203,7 @@ func (w *words) pass(t token) {
 		case "}":
 			if w.braces > 0 {
 				if w.braces--; w.braces == 0 {
-					w.place = w.main
+					w.place, w.block = w.main, 0
 				}
 			}
 			w.next()

@@ -1,6 +1,8 @@
 package hiss
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,9 +17,9 @@ func Whole(src string) bool {
 	return m != "" && versionRe.FindString(m) != "2"
 }
 
-// Whole is Whole of the text, for a policy with lists of its own one: a var is then the
-// same one in the rules of both places.
-func (s *Set) Whole() bool { return s.both }
+// Shares reports whether a var is the same one in the policy's rules for the other
+// place: it comes from a text that has those of both.
+func (s *Set) Shares(name string) bool { return s.shared[name] }
 
 var versionRe = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?`)
 
@@ -26,8 +28,12 @@ var versionRe = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?`)
 func CompileBoth(src string) (policy, mitm *Set, errs []error) {
 	policy, errs = Compile(src, Connections)
 	mitm, more := Compile(src, Interception)
+	had := map[Error]bool{}
+	for _, e := range errs {
+		had[*e.(*Error)] = true
+	}
 	for _, e := range more {
-		if !slices.ContainsFunc(errs, func(o error) bool { return *o.(*Error) == *e.(*Error) }) {
+		if !had[*e.(*Error)] {
 			errs = append(errs, e)
 		}
 	}
@@ -46,14 +52,39 @@ func Check(src string, place *Place) []error {
 	return errs
 }
 
-// A local name is another one in each block: with this sign and the number of the
-// block behind it, which no text can have.
+// A local name is another one in each block and each text: with this sign behind it,
+// which a text with blocks cannot have, and what tells the block from all others. What a
+// var was set to is kept by its name, so a changed text begins anew with its local ones:
+// its blocks can have moved.
 const ofBlock = "\x00"
 
-var ofBlockRe = regexp.MustCompile(ofBlock + `[0-9]+`)
+var ofBlockRe = regexp.MustCompile(ofBlock + `[0-9a-f]{16}`)
+
+func signOf(src string, block int) string {
+	sum := sha256.Sum256([]byte(strconv.Itoa(block) + "\n" + src))
+	return ofBlock + hex.EncodeToString(sum[:8])
+}
 
 // shown is a text with local names as they are written.
-func shown(s string) string { return ofBlockRe.ReplaceAllString(s, "") }
+func shown(s string) string {
+	if !strings.Contains(s, ofBlock) {
+		return s
+	}
+	return ofBlockRe.ReplaceAllString(s, "")
+}
+
+// Shown is the name of a var of a set as it is written: a local one has more behind it.
+func Shown(name string) string { return shown(name) }
+
+// word is a node that is only a word, where a local function has the same name.
+func word(n *Node) *Node {
+	if !strings.Contains(n.Text, ofBlock) {
+		return n
+	}
+	out := *n
+	out.Text = shown(n.Text)
+	return &out
+}
 
 // blocks takes the place blocks apart. rules are those of the checker's place, and
 // names all that the text gives a name to. main is where the rules outside of blocks
@@ -90,7 +121,8 @@ func (c *checker) blocks(list []*stmt, main *Place) (rules, names []*stmt) {
 			}
 		default:
 			n++
-			c.locals(st.body, global, ofBlock+strconv.Itoa(n))
+			c.placed = true
+			c.locals(st.body, global, n)
 			for _, in := range st.body {
 				if in.name != "" || in.what == "if" {
 					names = append(names, in)
@@ -122,8 +154,9 @@ func (c *checker) elsewhere(st *stmt) {
 
 // locals gives the local names of a block the sign of that block, where they are made
 // and where they are used.
-func (c *checker) locals(list []*stmt, global map[string]bool, sign string) {
+func (c *checker) locals(list []*stmt, global map[string]bool, block int) {
 	own := map[string]bool{}
+	fns := map[string]bool{} // of these, what a name without $ can mean
 	for _, st := range list {
 		if !st.local {
 			continue
@@ -131,11 +164,12 @@ func (c *checker) locals(list []*stmt, global map[string]bool, sign string) {
 		if global[st.name] { // twice in the block: names tells of it
 			c.fail(errAt(token{pos: st.pos, end: st.end}, "there is already something called %s", st.name))
 		}
-		own[st.name] = true
+		own[st.name], fns[st.name] = true, st.what == "fn"
 	}
 	if len(own) == 0 {
 		return
 	}
+	sign := signOf(c.src, block)
 	name := func(s string) string {
 		if own[s] {
 			return s + sign
@@ -156,7 +190,7 @@ func (c *checker) locals(list []*stmt, global map[string]bool, sign string) {
 			return
 		}
 		switch {
-		case n.Op == OpRef, n.Op == OpFact:
+		case n.Op == OpRef, n.Op == OpFact && fns[n.Text]:
 			n.Text = name(n.Text)
 		case n.Op == OpSite, n.Op == OpText && n.Fills:
 			n.Text = in(n.Text)
@@ -187,7 +221,9 @@ func (c *checker) locals(list []*stmt, global map[string]bool, sign string) {
 				}
 			}
 			for _, d := range st.do {
-				d.Name = name(d.Name)
+				if fns[d.Name] {
+					d.Name += sign
+				}
 				for _, a := range d.Args {
 					node(a.Value)
 				}

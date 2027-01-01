@@ -85,6 +85,9 @@ func TestGlossary(t *testing.T) {
 			}
 			for _, place := range strings.Fields(m[2]) {
 				p := placeOf[place]
+				if strings.Contains(rule, "{") && strings.HasPrefix(rule, "@place") {
+					rule = "@rules 2.1\n" + rule
+				}
 				if said := Placed(rule); said != nil {
 					p = said
 				}

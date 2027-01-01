@@ -86,6 +86,7 @@ type parser struct {
 	deep   int
 	unsure int  // where a block around ends is not certain: so many { may be lost in it
 	old    bool // the text is in version 2, without what 2.1 brought
+	whole  bool // it says @rules 2.1, so it has the rules of both places
 	placed bool // a place line stands above
 	inside bool // in the { } of a place block or an if
 }
@@ -206,7 +207,10 @@ func parse(src string, place *Place) (out []*stmt, outs int, old bool, main *Pla
 		case "2":
 			p.old = true
 		case "2.1":
-			main = Connections
+			main, p.whole = Connections, true
+			if at := strings.Index(src, ofBlock); at >= 0 {
+				return nil, outs, false, main, append(errs, &Error{at, at + 1, "this is no text: it has bytes that are no characters"})
+			}
 		case "1":
 			return nil, outs, false, nil, append(errs, errAt(t, "rules in version 1 begin without this line: take it out, or write @rules 2.1"))
 		default:
@@ -381,6 +385,8 @@ func (p *parser) block(errs *[]error) (*stmt, error) {
 		return nil, errAt(at, "the line @place above says where all rules go: take it out to use blocks")
 	case p.inside:
 		return nil, errAt(at, "a place block stands by itself, not in other { }")
+	case !p.whole:
+		return nil, newer(true, at)
 	}
 	p.next()
 	p.next()
