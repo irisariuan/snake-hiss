@@ -181,6 +181,9 @@ func TestChangesFound(t *testing.T) {
 		{[]string{"a.example -> rewrite('/n')\na.example/shop -> rewrite('/n')"}, "/n?q", ""},
 		{[]string{"a.example/shop -> rewrite('/n')\na.example -> rewrite('/n')"}, "/n?q", ""},
 		{[]string{"(a.example/shop or b.example/shop) -> rewrite('/n')", "(a.example/shop or c.example/shop or d.example/shop) -> rewrite('/n')"}, "/n?q", "drop"},
+		{[]string{"a.example and status == 200 -> replace('a', 'x', in: response_body)", "a.example -> replace('a', 'y', in: response_body)"}, "drop answer", ""},
+		{[]string{"b.example", "@rules 2\nvar v = '0'\na.example -> set($v, '1')\na.example -> set($v, '2')\na.example -> set_header('X-V', \"$v\", in: response)"}, "x-v: 2", ""},
+		{[]string{"b.example", "@rules 2\nvar v = '0'\na.example -> set($v, '1')\na.example and request_header('X-Foo') -> set($v, '2')\na.example -> set_header('X-V', \"$v\", in: response)"}, "x-v: 2", ""},
 		// What is added is not searched, also if it stands in a list.
 		{[]string{"a.example -> replace('zz', 'X', in: response_body)", "@rules 2\na.example -> append('zz', in: response_body)"}, "adszz", ""},
 		// What cannot be made takes nothing else away.
@@ -197,7 +200,7 @@ func TestChangesFound(t *testing.T) {
 			t.Errorf("%q: %v", x.texts, errs)
 			continue
 		}
-		if got := get.run(t, d.For(Conn{Site: "a.example"})); !strings.Contains(got, x.has) || x.not_ != "" && strings.Contains(got, x.not_) {
+		if got := get.run(t, d.For(Conn{Site: "a.example", Sessions: ruleset.NewSessions()})); !strings.Contains(got, x.has) || x.not_ != "" && strings.Contains(got, x.not_) {
 			t.Errorf("%q: %s", x.texts, got)
 		}
 	}
@@ -315,6 +318,19 @@ func TestSequence(t *testing.T) {
 
 // What an extension answers says which changes are made, too.
 func TestChangesAndExtensions(t *testing.T) {
+	// What clashes only once the answer or a message comes is blocked then.
+	{
+		n := 0
+		d, errs := CompileWith([]string{"@rules 2.1\n@place mitm\nuse good from extension \"Kids\"\na.example and good() -> replace('a', 'x', in: messages)\na.example -> replace('a', 'y', in: messages)"}, nil, declared(t))
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		c := Conn{Site: "a.example", Call: func(*hiss.Call) ruleset.Told { n++; return ruleset.Told{Value: hiss.Yes(n > 1)} }}
+		e := exchange{method: "GET", url: "https://a.example/", status: 101, msgSent: "a", msgGot: "a"}
+		if got := e.run(t, d.For(c)); strings.Count(got, "dropped") != 2 {
+			t.Error(got)
+		}
+	}
 	yes, no, failed := ruleset.Told{Value: hiss.Yes(true)}, ruleset.Told{Value: hiss.Yes(false)}, ruleset.Told{Failed: true}
 	for _, x := range []struct {
 		rules string
@@ -328,6 +344,8 @@ func TestChangesAndExtensions(t *testing.T) {
 		{"a.example and good() -> replace('a', 'x', in: response_body)\na.example -> replace('a', 'y', in: response_body)", yes, "drop request", true},
 		{"a.example and good() -> replace('a', 'x', in: response_body)\na.example -> replace('a', 'y', in: response_body)", no, ";y", true},
 		{"a.example and good(on_fail: drop) -> run('guard', on_fail: drop)\na.example, ~exam -> append('x', in: response_body)", failed, "drop request", false},
+		{"a.example and status == 200 and good() -> replace('a', 'x', in: response_body)\na.example -> replace('a', 'y', in: response_body)", yes, "drop answer", true},
+		{"a.example and good(on_fail: drop) -> drop\na.example -> rewrite('/m'), prioritize(1)", failed, "drop request", false},
 		{"sequence {\na.example and good() -> replace('a', 'b', in: response_body)\na.example -> replace('b', 'c', in: response_body)\n}", yes, ";c", false},
 	} {
 		d, errs := CompileWith([]string{"@rules 2.1\n@place mitm\nuse good from extension \"Kids\"\n" + x.rules}, nil, declared(t))

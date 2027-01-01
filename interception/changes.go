@@ -442,13 +442,17 @@ func tooLate(was, now []int) bool {
 }
 
 // kept are those of the changes that are made, for the rules that fit. against: two of
-// different texts do not go together, and nothing tells which one counts.
-func (d *changes) kept(fits func(*hiss.Rule) bool) (out bits, one, against *hiss.Rule) {
+// different texts do not go together, and nothing tells which one counts. messages: only
+// those of messages.
+func (d *changes) kept(messages bool, fits func(*hiss.Rule) bool) (out bits, one, against *hiss.Rule) {
 	n := len(d.all)
 	left := make(bits, (n+63)/64)
 	var was *hiss.Rule
 	yes := false
 	for i, c := range d.all {
+		if messages && c.w.Where != content.InMessage {
+			continue
+		}
 		if c.rule != was {
 			was, yes = c.rule, fits(c.rule)
 		}

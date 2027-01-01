@@ -125,7 +125,18 @@ func CompileWith(texts []string, policy *hiss.Set, have hiss.Extensions) (*Rules
 	// In one text such lines are refused, but for those that ask an extension: that is
 	// so on saving alone.
 	if len(texts) > 1 || slices.ContainsFunc(d.compared, (*hiss.Rule).Calls) || slices.ContainsFunc(d.changes.all, func(c *change) bool { return c.rule.Calls() }) {
-		d.torn, _, _ = (&part{do: &hiss.Do{Name: "drop"}}).make(s, nil)
+		at := []part{{}}
+		if d.changes.tangled { // what goes together can differ once the answer or a message comes
+			at = append(at, part{after: true, in: content.Download})
+			if slices.ContainsFunc(d.changes.all, func(c *change) bool { return c.w.Where == content.InMessage && c.against != nil }) {
+				at = append(at, part{atom: &atom{node: anyText, at: content.InMessage}})
+			}
+		}
+		for _, p := range at {
+			p.do = &hiss.Do{Name: "drop"}
+			made, _, _ := p.make(s, nil)
+			d.torn = append(d.torn, made...)
+		}
 	}
 	return d, errs
 }
@@ -592,7 +603,7 @@ type keeping struct {
 
 func (c *conn) keeps(x *hiss.Case, a *answers, w *content.Rule, q content.Request) keeping {
 	get := func() any {
-		is, one, against := c.changes.kept(func(r *hiss.Rule) bool { return c.fits(r, x, a, q) })
+		is, one, against := c.changes.kept(w.Where == content.InMessage, func(r *hiss.Rule) bool { return c.fits(r, x, a, q) })
 		return keeping{is, one, against}
 	}
 	type at struct {
@@ -619,7 +630,10 @@ func (c *conn) blocksTorn(w *content.Rule, q content.Request) *content.Rule {
 			return nil
 		}
 	}
-	_, one, against := c.set.Counts(c.fitting(x, a, w, q), x)
+	var one, against *hiss.Rule
+	if w.Where != content.InMessage {
+		_, one, against = c.set.Counts(c.fitting(x, a, w, q), x)
+	}
 	if against == nil && c.changes.tangled {
 		k := c.keeps(x, a, w, q)
 		one, against = k.one, k.against
@@ -696,7 +710,8 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 	// does finds what counts of those that fit and those of which a text was found.
 	var does func(found []*hiss.Rule) func(*hiss.Rule, *hiss.Do) bool
 	one := r.Rule
-	if c.counts[r.Rule] && (p.do.Name == "set" || p.do.Name == "drop" || p.do.Name == "fake" || p.do.Name == "rewrite") {
+	// An extension that fails with on_fail: drop blocks whatever other lines say.
+	if c.counts[r.Rule] && !p.failed && (p.do.Name == "set" || p.do.Name == "drop" || p.do.Name == "fake" || p.do.Name == "rewrite") {
 		list := c.fitting(x, a, w, q)
 		own := !slices.Contains(list, r.Rule)
 		if own { // with the text that was found, so that is asked no more
@@ -758,6 +773,9 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 			done = &content.Done{}
 		}
 		sets := now(w, q).First(setsOf{c}, func() any { return &setting{} }).(*setting)
+		if c.set.InOrder(r.Part) { // the last one stays
+			does = nil
+		}
 		out.Did = func() {
 			if !done.Add(p.do) || out.Action != Set || c.vars == nil {
 				return
