@@ -311,8 +311,8 @@ In policy rules:
 | `route` | sends it through this policy | `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: 10m, share: global)` |
 | `set` | gives a variable a value | `var`, `to`, `for` | `var open = false`<br>`a.example -> set($open, true, for: 2h)` |
 | `prioritize` | says which line counts where two do not go together: the one with the higher number | `number`, from -1000 to 1000 | `a.example -> route, prioritize(10)` |
-| `turn_on` | turns a policy on, by the clock only | `policy` | `on time(08:00) -> turn_on("Work VPN")` |
-| `turn_off` | turns a policy off, by the clock only | `policy` | `on time(18:00) -> turn_off("Work VPN")` |
+| `turn_on` | turns a policy on, by the clock or a change of the network | `policy` | `on time(08:00) -> turn_on("Work VPN")` |
+| `turn_off` | turns a policy off, by the clock or on a network that the device joins | `policy` | `on time(18:00) -> turn_off("Work VPN")` |
 
 In MITM rules:
 

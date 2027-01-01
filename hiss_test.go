@@ -616,10 +616,21 @@ func TestClock(t *testing.T) {
 		`on time(22:00) -> turn_on`:                                                      "policy",
 		`on time(22:00) and connected(a.example) -> turn_on("a")`:                        "nothing is known of connected",
 		`on time(22:00) -> turn_on("a"), turn_off("a")`:                                  "on and off",
-		`a.example -> turn_on("a")`:                                                      "only the clock",
-		`on lookup(a.example) -> turn_off("a")`:                                          "nothing to turn_off",
-		`on join("Home") -> turn_off("a")`:                                               "nothing to turn_off",
-		"fn off(p: text) = -> turn_off($p)\na.example -> off(\"a\")":                     "only the clock",
+		`a.example -> turn_on("a")`:                                                      "a connection does not turn_on",
+		"@rules 2\na.example -> turn_on('a')":                                            "only the clock",
+		"@rules 2\non join('Home') -> turn_on('a')":                                      "came with version 2.1",
+		"@rules 2\non join('Home') -> turn_off('a')":                                     "came with version 2.1",
+		"@rules 2\non leave('Home') -> turn_on('a')":                                     "came with version 2.1",
+		"@rules 2\non leave('Home') -> turn_off('a')":                                    "nothing to turn_off",
+		"on join -> turn_off('a')":                                                       "say on which network",
+		"on join and network('Home') -> turn_off('a')":                                   "say on which network",
+		"on leave('Home') -> turn_off('a')":                                              "on leave turns no policy off",
+		"fn off() = -> turn_off('a')\non leave -> off()":                                 "on leave turns no policy off",
+		"on leave('Home'), on join('Home') -> turn_off('a')":                             "on leave turns no policy off",
+		"on join('Home') -> turn_off('a')\non join('Home') -> turn_on('a')":              "an earlier line",
+
+		`on lookup(a.example) -> turn_off("a")`:                      "nothing to turn_off",
+		"fn off(p: text) = -> turn_off($p)\na.example -> off(\"a\")": "a connection does not turn_off",
 	} {
 		if _, errs := Compile(text, Connections); len(errs) == 0 || !strings.Contains(errs[0].Error(), want) {
 			t.Errorf("%s: %v", text, errs)

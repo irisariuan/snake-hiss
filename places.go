@@ -40,10 +40,10 @@ func lasting(more ...Param) []Param {
 		Param{Name: "share", Doc: "who else it holds for", Kind: Any, Named: true})
 }
 
-// turns are the actions that only the clock starts: simple ones, that a person
+// turns are the actions that no connection starts: simple ones, that a person
 // does with one tap and can take back.
 func turns(name, doc string) Action {
-	return Action{Name: name, Doc: doc, All: true, On: []string{"time"}, Params: []Param{{Name: "policy", Doc: "the name of the policy", Kind: Text, Must: true}}}
+	return Action{Name: name, Doc: doc, All: true, On: []string{"time", "join", "leave"}, Params: []Param{{Name: "policy", Doc: "the name of the policy", Kind: Text, Must: true}}}
 }
 
 // noConnection are the facts that only a connection has.
@@ -56,8 +56,8 @@ var Connections = &Place{
 	Triggers: []Trigger{
 		{Name: "connect", Doc: "an app connects", Of: Target},
 		{Name: "lookup", Doc: "an app looks the name up", Of: Site, Actions: []string{"route", "drop", "set"}, Lasting: []string{"route", "drop"}, Without: []string{"port", "protocol", "extension"}},
-		{Name: "join", Doc: "the device comes onto a network", Of: Text, Fact: "network", Actions: []string{"set"}, Without: noConnection},
-		{Name: "leave", Doc: "the device leaves a network", Of: Text, Fact: "network", Actions: []string{"set"}, Without: noConnection},
+		{Name: "join", Doc: "the device comes onto a network", Of: Text, Fact: "network", Actions: []string{"set", "turn_on", "turn_off"}, Old: []string{"set"}, Without: noConnection},
+		{Name: "leave", Doc: "the device leaves a network", Of: Text, Fact: "network", Actions: []string{"set", "turn_on"}, Old: []string{"set"}, Without: noConnection},
 		{Name: "time", Doc: "the clock comes to a time of day, as 22:00", Of: Time, Fact: "time", Actions: []string{"set", "turn_on", "turn_off"}, Without: append([]string{"connected"}, noConnection...)},
 	},
 	Facts: append([]Fact{{Name: "extension", Doc: "what an extension answers", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}}}, connectionFacts...),

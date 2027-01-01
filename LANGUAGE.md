@@ -32,7 +32,7 @@ MITM tab opens it. `!` in front of a line leaves the site out, for every trigger
 | `on connect(SITE)` | an app connects; meant when a policy rule names none | everything but `turn_on` and `turn_off` |
 | `on lookup(SITE)` | an app looks the name up | `set`; `route` and `drop` with `for:` |
 | `on time(22:00)` | the clock comes to this time of day | `set`, `turn_on` and `turn_off` |
-| `on join("NAME")`, `on leave("NAME")` | the device changes its network; without a name: any network | `set` |
+| `on join("NAME")`, `on leave("NAME")` | the device changes its network; without a name: any network | `set`; from version 2.1 on also `turn_on`, and with `on join("NAME")` also `turn_off` |
 | `on request(SITE)` | a request is sent; meant when a MITM rule names none | everything in the MITM tab |
 
 An answer has no trigger of its own: a rule that asks for `status` or
@@ -65,9 +65,10 @@ $night and games.example -> drop
 ```
 
 - `turn_on("NAME")` and `turn_off("NAME")` do what the switch of a policy in the app
-  does, and it stays so until someone or another rule changes it. Only the clock can
-  start them, and they stand in a policy's own rules: Snake refuses them in a rule
-  list. If two lines for the same minute do both, the policy is on.
+  does, and it stays so until someone or another rule changes it. Only the clock and,
+  from version 2.1 on, [a change of the network](#when-the-network-changes) can start
+  them, and they stand in a policy's own rules: Snake refuses them in a rule list. If two
+  lines for the same minute do both, the policy is on.
 - The rules of a policy that is off do nothing, so a policy cannot turn itself on
   again. Put such lines in another one that stays on.
 - To have rules count at some times only, `time in 22:00..07:00` is simpler: it needs
@@ -84,6 +85,35 @@ $night and games.example -> drop
 - What `set` changes by the clock counts for every device, until one of them sets the
   variable itself.
 - Nothing repeats every few minutes: write each time down.
+
+### When the network changes
+
+From version 2.1 on a policy can be turned on and off where the device comes onto a network
+or leaves it. In another policy than "Work VPN":
+
+<!-- check: connections -->
+
+```
+@rules 2.1
+on join("Home")  -> turn_off("Work VPN")
+on leave("Home") -> turn_on("Work VPN")
+```
+
+- `"Home"` is the name that you gave a router with Snake that is saved in the app, not the
+  name of a Wi-Fi. The app knows it by its key, so another network called "Home" is not
+  "Home".
+- From one network to another `leave` comes first, then `join`. If both are about the same
+  policy, it is on.
+- While it is not known yet where the device is, as after a start, a policy that such a line
+  could turn on counts as on.
+- If Snake was not running, it remembers the last network, and `leave` and `join` start when
+  it runs again.
+- `turn_off` needs the name of the network, and does not go with `on leave`: to be on a
+  network has to be proven, but to leave it takes only silence, and whoever keeps your router
+  from answering could turn your VPN off. For the same reason `on leave` does not turn on a
+  policy that goes out directly.
+- A policy does not turn itself off, as it could not turn itself on again.
+- A router joins no network, so it refuses such lines.
 
 ### Several triggers, several actions
 

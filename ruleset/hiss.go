@@ -1087,10 +1087,11 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 	p.do(a, steps)
 }
 
-// Joined tells rules in Hiss that this device came onto a network, or left it.
-func (d *Rules) Joined(s *Sessions, policy int, network string, on bool) {
+// Joined tells rules in Hiss that this device came onto a network, or left it, and
+// gives back what they turn on or off, as Clock does.
+func (d *Rules) Joined(s *Sessions, policy int, network string, on bool) []Turn {
 	if d.hiss == nil {
-		return
+		return nil
 	}
 	a := d.hiss.ask(policy, Flow{Sessions: s})
 	a.c.Trigger = "leave"
@@ -1101,7 +1102,37 @@ func (d *Rules) Joined(s *Sessions, policy int, network string, on bool) {
 		return hiss.Yes(in["name"].Value().Text == network), fact == "network"
 	}
 	x := d.hiss.set.Decide(&a.c)
-	d.hiss.do(a, d.hiss.set.Steps(&x))
+	steps := d.hiss.set.Steps(&x)
+	d.hiss.do(a, steps)
+	return switched(steps)
+}
+
+// Switch is what a rule with on join(...) or on leave(...) does to a policy.
+type Switch struct {
+	Turn
+	Leave bool // with on leave
+}
+
+// Switches are what the rules can turn on or off when the network changes, each once.
+// While it is not known where the device is, a policy that one of them could turn on
+// has to count as on.
+func (d *Rules) Switches() (out []Switch) {
+	if d == nil || d.hiss == nil {
+		return nil
+	}
+	for _, r := range d.hiss.set.Rules {
+		if r.Trigger != "join" && r.Trigger != "leave" {
+			continue
+		}
+		for _, do := range r.Do {
+			if on := do.Name == "turn_on"; on || do.Name == "turn_off" {
+				if x := (Switch{Turn{do.Arg("policy").Text, on}, r.Trigger == "leave"}); !slices.Contains(out, x) {
+					out = append(out, x)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Started tells rules in Hiss that an extension started one of its triggers, with a
@@ -1117,7 +1148,7 @@ func (d *Rules) Started(policy int, f Flow, extension, trigger, text string) {
 	d.hiss.do(a, d.hiss.set.Steps(&x))
 }
 
-// Turn is a policy, by its name, that the clock turns on or off.
+// Turn is a policy, by its name, that a rule turns on or off.
 type Turn struct {
 	Policy string
 	On     bool
@@ -1170,7 +1201,7 @@ func (d *Rules) Timed() bool { return d != nil && d.hiss != nil && len(d.hiss.mi
 // Clock tells rules in Hiss that a moment of Due is there: they set their
 // variables, and what they turn on or off is given back, each policy once. If one
 // line turns it on and another one off, it is on, whatever their order.
-func (d *Rules) Clock(s *Sessions, policy int, at Moment, facts func(fact string, in map[string]*hiss.Node) (hiss.Value, bool)) (out []Turn) {
+func (d *Rules) Clock(s *Sessions, policy int, at Moment, facts func(fact string, in map[string]*hiss.Node) (hiss.Value, bool)) []Turn {
 	if !d.Timed() {
 		return nil
 	}
@@ -1193,6 +1224,11 @@ func (d *Rules) Clock(s *Sessions, policy int, at Moment, facts func(fact string
 	x := p.set.Decide(&a.c)
 	steps := p.set.Steps(&x)
 	p.do(a, steps)
+	return switched(steps)
+}
+
+// switched are what steps turn on or off, each policy once.
+func switched(steps []hiss.Step) (out []Turn) {
 	for _, st := range steps {
 		on := st.Do.Name == "turn_on"
 		if !on && st.Do.Name != "turn_off" {

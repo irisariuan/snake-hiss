@@ -207,7 +207,8 @@ func (c *completer) actions() {
 	on := c.triggers()
 	for _, a := range c.place.actions(c.old()) {
 		if !slices.ContainsFunc(on, func(t Trigger) bool {
-			return t.Actions != nil && !slices.Contains(t.Actions, a.Name) || a.On != nil && !slices.Contains(a.On, t.Name)
+			can := t.actions(c.old())
+			return can != nil && !slices.Contains(can, a.Name) || a.On != nil && !slices.Contains(a.On, t.Name)
 		}) {
 			c.add("keyword", a.Name, a.Doc)
 		}
