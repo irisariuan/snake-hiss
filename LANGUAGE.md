@@ -231,7 +231,7 @@ rule when it is saved, and never leaves a part of one out.
 |---|---|
 | sites, addresses, `AS13335`, `!SITE`, `drop`, `redirect` | yes |
 | `redirect` with `else` | no: a router only says where a name leads, so it does not learn that a connection failed |
-| `redirect` with `port:` | not yet |
+| `redirect` with `port:` | yes: it moves every port, UDP too. The router goes by the address: while a device is led there, it goes to the new port for every site at that address. All redirects to one place need the same port |
 | `for:`, `share:`, `reply:`, `dns:`, `reverse_dns:`, `on lookup(...)` | yes; `for:` with names only |
 | `~ads and not ok.example -> drop` | yes |
 | the same with `route` | with `for:`. Without it write `!ok.example` in a line of its own |

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
@@ -21,6 +22,8 @@ type RouterRule struct {
 	// Line of a policy's rules, or cidr:192.0.2.0/24 and asn:13335 for what stands
 	// in lists of its own there (match.Parse does not read these two).
 	Line string
+	// Port is where a redirect leads, if it is another port; version 1 has no word for it.
+	Port int
 }
 
 // ForRouter writes the rules of a policy in Hiss as rules of version 1. A router
@@ -42,7 +45,7 @@ func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 	if !old {
 		s, errs = inOrder(s, errs)
 	}
-	c := &toRouter{plain: map[string]bool{}, asks: map[string]bool{}, fails: map[string]bool{}, read: map[string]*match.Pattern{}}
+	c := &toRouter{ports: map[string]int{}, plain: map[string]bool{}, asks: map[string]bool{}, fails: map[string]bool{}, read: map[string]*match.Pattern{}}
 	byName := -1                // the last rule that leads a name elsewhere
 	for i, r := range s.Rules { // what others of them need
 		for _, n := range split(r.Target, hiss.OpOr) {
@@ -80,7 +83,10 @@ func ForRouter(s *hiss.Set) (rules []RouterRule, errs []RouterError) {
 				fail(r, err.Error())
 				break
 			}
-			x := RouterRule{r.Pos, r.End, r.Part, l}
+			x := RouterRule{Pos: r.Pos, End: r.End, Part: r.Part, Line: l}
+			if do := r.Does("redirect"); do != nil {
+				_, x.Port = do.Leads()
+			}
 			if blocks {
 				last = append(last, x)
 			} else {
@@ -120,6 +126,7 @@ type RouterError struct {
 func (e RouterError) Error() string { return e.Text }
 
 type toRouter struct {
+	ports map[string]int  // where redirects lead, and to which port (0: it stays)
 	plain map[string]bool // sites with a line of their own
 	asks  map[string]bool // extensions that a line routes by
 	fails map[string]bool // those that block when they give no answer
@@ -439,8 +446,8 @@ func (c *toRouter) redirect(r *hiss.Rule, do *hiss.Do) (lines []string, _ bool, 
 	if len(to) > 1 {
 		return nil, false, errors.New("on a router redirect takes one destination, without else: a router only says where a name leads, so it does not learn that a connection failed")
 	}
-	if port > 0 {
-		return nil, false, errors.New("a router cannot lead to another port yet: write redirect without port:")
+	if why := c.samePort(do.Arg("to").Text, port); why != "" {
+		return nil, false, errors.New(why)
 	}
 	for _, n := range split(r.Target, hiss.OpOr) {
 		from := n.Text
@@ -454,6 +461,20 @@ func (c *toRouter) redirect(r *hiss.Rule, do *hiss.Do) (lines []string, _ bool, 
 		lines = append(lines, "redirect:"+from+";to:"+do.Arg("to").Text)
 	}
 	return lines, false, nil
+}
+
+// samePort says why a redirect cannot lead to this port: a router goes by the address that
+// a device was led to, so there is one port for it.
+func (c *toRouter) samePort(to string, port int) string {
+	to = strings.ToLower(strings.TrimSuffix(to, "."))
+	if a, err := netip.ParseAddr(strings.Trim(to, "[]")); err == nil {
+		to = a.Unmap().String()
+	}
+	if was, ok := c.ports[to]; ok && was != port {
+		return "on a router all redirects to one place lead to the same port: it only sees the address that a device goes to, not which rule led it there"
+	}
+	c.ports[to] = port
+	return ""
 }
 
 func (c *toRouter) extension(p match.Pattern, do *hiss.Do) ([]string, bool, error) {
