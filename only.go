@@ -61,6 +61,11 @@ func withoutOthers(src string, place *Place) string {
 			need = append(need, name)
 		}
 	}
+	made := definitions(src)
+	called := map[string]bool{}
+	for _, d := range made {
+		called[d.Name] = called[d.Name] || d.Kind == "fn" || d.Kind == useWord
+	}
 	note := func(i int) {
 		t := toks[i]
 		if t.kind == tWord || t.fills {
@@ -68,7 +73,7 @@ func withoutOthers(src string, place *Place) string {
 				ask(m[1])
 			}
 		}
-		if n := i + 1; t.kind == tWord && n < len(toks) && toks[n].kind == tPunct && toks[n].text == "(" && toks[n].glued {
+		if t.kind == tWord && called[t.text] { // also without ( )
 			ask(t.text)
 		}
 	}
@@ -91,7 +96,6 @@ func withoutOthers(src string, place *Place) string {
 	// The lines that make names there.
 	type line struct{ from, to int }
 	lines := map[string][]line{}
-	made := definitions(src)
 	for i, d := 0, 0; i < len(toks); i++ {
 		j := i
 		for j < len(toks) && toks[j].kind != tNewline && toks[j].kind != tEOF && away[j] {

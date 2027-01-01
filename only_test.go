@@ -49,6 +49,7 @@ func TestOnlyMeansTheSame(t *testing.T) {
 		"@rules 2.1\n@place mitm {\nlocal const x = a.example\nlocal fn f(y: site) = $y and connected(${x})\nlocal fn g() = -> drop\nf(b.example) -> g()\n}\n@place policy {\nlocal const x = c.example\non connect($x) and app(\"$x\") -> drop\nwww.$x\n}",
 		"@rules 2.1\n$seen and a.example -> drop\n@place mitm {\nvar seen = false\nlocal var n = \"1\"\na.example -> set($seen, true), set($n, \"2\"), replace(\"a\", \"$n\")\n}",
 		"@rules 2.1\n@place mitm {\n!a.example\n}\nb.example",
+		"@rules 2.1\na.example and web -> drop\n/re{1}/ -> f ()\n@place mitm {\nfn web() = not b.a.example\nfn f() = -> drop\nc.example/y and web() -> drop\n}",
 	} {
 		want, errs := Compile(src, Connections)
 		if len(errs) > 0 {
@@ -73,7 +74,7 @@ func TestOnlyMeansTheSame(t *testing.T) {
 		}
 		n++
 	}
-	if n < 7 {
+	if n < 8 {
 		t.Error("only", n, "texts")
 	}
 }
