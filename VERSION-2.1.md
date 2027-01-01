@@ -94,8 +94,37 @@ connections**: all those that it fits.
 | *(A ∪ B)ᶜ = Aᶜ ∩ Bᶜ* | `not (a.example or b.example)` | `not a.example and not b.example` |
 | Order does not matter: *A ∪ B = B ∪ A* | `a.example or b.example` | `b.example or a.example` |
 
-All short forms stay. A random test compares 13 such laws with the real engine: about 4,000
-pairs of rules, each for 20 connections. All hold.
+All short forms stay.
+
+**The ten rules of replacement**
+
+What stands on the left can be written as on the right, and the other way round. `p`, `q`
+and `r` are any sites or conditions.
+
+| Rule | In logic | In Hiss |
+|---|---|---|
+| De Morgan | *¬(p ∧ q) ≡ ¬p ∨ ¬q* | `not (p and q)` is `not p or not q` |
+| | *¬(p ∨ q) ≡ ¬p ∧ ¬q* | `not (p or q)` is `not p and not q` |
+| Commutation | *p ∨ q ≡ q ∨ p* | `p or q` is `q or p` |
+| | *p ∧ q ≡ q ∧ p* | `p and q` is `q and p` |
+| Association | *(p ∨ q) ∨ r ≡ p ∨ (q ∨ r)* | `p or q or r` needs no brackets |
+| | *(p ∧ q) ∧ r ≡ p ∧ (q ∧ r)* | `p and q and r` needs no brackets |
+| Distribution | *p ∧ (q ∨ r) ≡ (p ∧ q) ∨ (p ∧ r)* | `p and (q or r)` is `(p and q) or (p and r)` |
+| | *p ∨ (q ∧ r) ≡ (p ∨ q) ∧ (p ∨ r)* | `p or (q and r)` is `(p or q) and (p or r)` |
+| Double negation | *p ≡ ¬¬p* | `not (not p)` is `p` |
+| Transposition | *p → q ≡ ¬q → ¬p* | no sign for →; written out, `not p or q` is `not (not q) or not p` |
+| Material implication | *p → q ≡ ¬p ∨ q* | no sign for →: "if p, then q" as a condition is `not p or q` |
+| Material equivalence | *p ↔ q ≡ (p ∧ q) ∨ (¬p ∧ ¬q)* | no sign for ↔: "both or neither" is `(p and q) or (not p and not q)`, or `(not p or q) and (not q or p)` |
+| Exportation | *(p ∧ q) → r ≡ p → (q → r)* | `if p {` `if q {` `r -> drop` `} }` is `p and q and r -> drop` |
+| Tautology | *p ≡ p ∨ p*, *p ≡ p ∧ p* | `p or p` and `p and p` are `p` |
+
+The arrow `->` of a rule is not the → of logic. It says what to do with what is in the set,
+and nothing about all else.
+
+A random test compares these and the short forms with the real engine: 20 laws, about 7,700
+pairs of rules, each for 20 connections, half of the facts not known. All hold, also with
+"not known". Material implication is a way to write something and has no second form to
+compare; its written form is tested with transposition and equivalence.
 
 **Where they do not hold, and why**
 
