@@ -35,10 +35,14 @@ fact, action or type gets its line there.
 - `@place policy` and `@place mitm` say where the rules of a text go (2027-01-01). The
   line can be left out, and never changes what a rule means: it only refuses rules in
   the wrong place (2, 6).
+- `|` stands between several values of a fact too, and is shared out: `FUNC("A"|"B")` is
+  `FUNC("A") or FUNC("B")` (2027-01-01). A type says whether it takes several, or none
+  (5), and `none` never makes a rule count for more (6, 8).
 
 ## Exceptions
 
-None yet.
+- 1: `|...` and `?` in types are signs of their own (2027-01-01). They say at a glance
+  how many values go there.
 
 ## Memory
 

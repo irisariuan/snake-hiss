@@ -317,6 +317,54 @@ if $guests {
 }
 ```
 
+### One of several values
+
+`FUNC("A"|"B")` is `FUNC("A") or FUNC("B")`, so `not FUNC("A"|"B")` is neither of them.
+`app`, `device`, `group`, `network`, `connected`, `on join` and `on leave` take several:
+
+<!-- check: connections -->
+
+```
+const shops = (a.example|b.example)
+var safe = false
+
+on join("Home"|"Office") -> set($safe, true)
+bank.example and not network("Home"|"Office") -> drop
+games.example and app("Steam"|"Epic Games") and connected($shops) -> drop
+```
+
+With several arguments each goes with each: `app("A"|"B", folder: "/x"|"/y")` are four.
+One fact stands for 100 at most. What gives a value to compare (`param`,
+`request_header`, `response_header`, `extension`), an action and `on time` take one.
+
+A parameter of a `fn` takes what its type says:
+
+| Type | It takes | |
+|---|---|---|
+| `text` | one | `f("A")` |
+| `text?` | one, or nothing | `f("A")`, `f(none)`, `f()` |
+| `text\|...` | one or more | `f("A"\|"B")` |
+| `text\|...?` | one or more, or nothing | `f("A"\|"B")`, `f(none)`, `f()` |
+| `text?\|...` | one or more, each of which can be nothing | `f("A"\|none)` |
+| `text?\|...?` | the same, and it can be left out | `f("A"\|none)`, `f()` |
+
+<!-- check: connections -->
+
+```
+fn busy(sites: site|...) = connected($sites)
+fn either(a: text, b: text? = none) = app($a|$b)
+
+x.example and busy(a.example|b.example) -> drop
+y.example and either("Steam") -> drop
+```
+
+- This goes for every type but `condition`: several of them are one, joined with `or`.
+- What can be left out says what it then is: `b: text? = none`.
+- Of several values, those that are `none` are left out. A fact that has none left is
+  refused: `app(none)` is never any app, and `not network(none)` is never always so.
+- An argument of an action that is `none` counts as left out: `drop(for: none)`.
+- `none` is refused in a comparison, inside a text or a name, and as a site.
+
 ## Texts
 
 | Text | What it is |

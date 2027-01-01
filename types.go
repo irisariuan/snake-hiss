@@ -67,8 +67,8 @@ func (q Param) Type() string {
 }
 
 const (
-	opSome Op = "one of" // "A"|"B" as an argument; gone once it is checked
-	opNone Op = "none"   // nothing, where something can be left out
+	opSome Op = "|"    // "A"|"B" as an argument; gone once it is checked
+	opNone Op = "none" // nothing, where something can be left out
 )
 
 // some reads what follows a value of an argument: |, and another one.
