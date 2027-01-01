@@ -14,13 +14,20 @@ func TestNotes(t *testing.T) {
 	}{
 		// What a comma shares out, and what not.
 		{"a.example, b.example and port == 443 -> route", []string{"1: only for b.example,"}},
-		{"a.example, c.example, (b.example|c.example) and port == 443 -> route", []string{"1: only for (b.example|c.example),"}},
-		{"var v = ''\non join('Home'), on leave('Work') and weekday == fri -> set($v, '')", []string{"2: only for on leave('Work'),"}},
+		{"a.example, c.example, (b.example|c.example) and port == 443 -> route", []string{"1: only for b.example or c.example,"}},
+		{"var v = ''\non join('Home'), on leave('Work') and weekday == fri -> set($v, '')", []string{`2: only for on leave("Work"),`}},
 		{"a.example, (b.example and port == 443) -> route", nil},
 		{"a.example, b.example -> route", nil},
 		{"a.example and port == 443, b.example and port == 443 -> route", nil},
 		{"(a.example|b.example) and port == 443 -> route", nil},
-		// What never counts.
+		{"a.example, (b.example and port == 1) and weekday == fri -> route", []string{"1: only for b.example and port == 1,"}},
+		{"a.example, app('x and y') and port == 1 -> route", []string{`1: only for app("x and y"),`}},
+		{"a.example, b.example and(port == 1) -> route", []string{"1: only for b.example,"}},
+		// What never counts, and in a line with commas only if it is so of all.
+		{"www.a.example, c.example -> route\na.example -> drop", nil},
+		{"www.a.example, c.a.example -> route\na.example -> drop", []string{"1: route never counts here"}},
+		{"var m = 'a'\na.example and $m == 'x', b.example -> drop", nil},
+		{"www.a.example -> route(reverse_dns: true)\na.example -> drop", []string{"1: line 2 can block a part of this"}},
 		{"var mode = 'a'\na.example and $mode == 'x' -> drop\nb.example -> set($mode, 'b')", []string{`2: as $mode == "x" is never so`}},
 		{"var mode = 'a'\na.example and $mode == 'x' -> drop\nb.example -> set($mode, 'x')", nil},
 		{"www.a.example -> route\na.example -> drop", []string{"1: route never counts here: line 2 is for all of this too, and drop comes before it"}},
@@ -73,18 +80,21 @@ func TestNotesLong(t *testing.T) {
 		return b.String()
 	}
 	for name, src := range map[string]string{
-		"all":   "** -> route\n" + many("a%d.example -> drop", 100_000),
-		"words": many("~a%d -> route", 2000) + many("b%d.example -> drop", 20_000),
-		"each":  many("a%d.example -> route", 30_000) + many("x.a%d.example and port == 1 -> drop", 30_000),
-		"ports": many("port == %d -> route", 3000) + many("port in 1..%d -> drop", 3000)[len("port in 1..0 -> drop\n"):],
+		"all":        "** -> route\n" + many("a%d.example -> drop", 100_000),
+		"words":      many("~a%d -> route", 2000) + many("b%d.example -> drop", 20_000),
+		"each":       many("a%d.example -> route", 30_000) + many("x.a%d.example and port == 1 -> drop", 30_000),
+		"ports":      many("port == %d -> route", 3000) + many("port in 1..%d -> drop", 3000)[len("port in 1..0 -> drop\n"):],
+		"more words": many("~a%d -> route", 50_000) + many("b%d.example -> drop", 50_000),
+		"one site":   many("a.example and port == %d -> route", 20_000) + "a.example -> drop",
+		"long":       many("~a%d and ~b and ~c and ~d and ~e and ~f and ~g and ~h -> route", 3000) + many("~a%d and ~b and ~c and ~d and ~e and ~f and ~g and ~i -> drop", 3000),
 	} {
 		s, _ := Compile(src, Connections)
 		began := time.Now()
 		got := s.Notes(src)
-		if took := time.Since(began); took > 3*time.Second || len(got) == 0 {
+		if took := time.Since(began); took > 3*time.Second || len(got) == 0 && name != "more words" { // there are too many of those
 			t.Errorf("%s: %v, %d", name, took, len(got))
 		} else {
-			t.Log(name, took, got[0].Text)
+			t.Log(name, took, len(got))
 		}
 	}
 }

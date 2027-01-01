@@ -49,18 +49,27 @@ func (s *Set) Notes(src string) []Note {
 	c := &comparing{Set: s, made: map[*Rule]*lying{}, left: maxNoted}
 	type noted struct {
 		r             *Rule
-		never         bool
 		behind        *Rule   // a line that comes before it wherever it fits
 		drops, lifted []*Rule // those that take a part of it, and those that it takes a part of
 	}
 	var list []*noted
 	var rules []*Rule
+	// What a line never does is so of each part between its commas.
+	parts, dead := map[int]int{}, map[int]int{}
+	never := func(r *Rule, text string) {
+		if dead[r.Pos]++; dead[r.Pos] == parts[r.Pos] {
+			add(r, text)
+		}
+	}
+	for _, r := range s.Rules {
+		parts[r.Pos]++
+	}
 	for _, r := range s.Rules {
 		if r.Out {
 			continue
 		}
 		if k := c.why(r); k != nil {
-			add(r, fmt.Sprintf("this line never counts, as %s is never so here", short(k.String())))
+			never(r, fmt.Sprintf("this line never counts, as %s is never so here", short(k.String())))
 			continue
 		}
 		if r.number > 0 {
@@ -75,7 +84,7 @@ func (s *Set) Notes(src string) []Note {
 		r, d := x.r, o.r
 		drop := d.Does("drop") != nil && r.Does("drop") == nil
 		switch over := c.over(d, r); {
-		case over > 0 && c.covers(d, r):
+		case over > 0 && !byOwnName(r) && c.covers(d, r):
 			x.behind = d
 		case over > 0 && drop && c.touch(r, d):
 			x.drops = append(x.drops, d)
@@ -87,13 +96,14 @@ func (s *Set) Notes(src string) []Note {
 	seen := map[[2]int32]bool{}
 	much := false
 	for i, x := range list {
-		for _, j := range near.near(namesOf(x.r)) {
+		others := near.near(namesOf(x.r))
+		c.left -= len(others) / 8
+		for _, j := range others {
 			o := list[j]
 			if int(j) == i || x.r.Trigger != o.r.Trigger || c.over(x.r, o.r) == 0 {
 				continue
 			}
-			if c.left--; c.left < 0 {
-				much = true
+			if c.left -= c.of(x.r).weight() * c.of(o.r).weight(); c.left < 0 {
 				break
 			}
 			// Each pair comes once from the line with the smaller site, and where both are as
@@ -105,6 +115,10 @@ func (s *Set) Notes(src string) []Note {
 			seen[k] = true
 			one(x, o)
 			one(o, x)
+		}
+		if c.left < 0 {
+			much = true
+			break
 		}
 	}
 	examples := func(list []*Rule) string {
@@ -122,9 +136,9 @@ func (s *Set) Notes(src string) []Note {
 	for _, x := range list {
 		if o := x.behind; o != nil {
 			if o.priority != x.r.priority {
-				add(x.r, fmt.Sprintf("%s never counts here: line %d is for all of this too, and has the higher number", x.r.does, line(o)))
+				never(x.r, fmt.Sprintf("%s never counts here: line %d is for all of this too, and has the higher number", x.r.does, line(o)))
 			} else {
-				add(x.r, fmt.Sprintf("%s never counts here: line %d is for all of this too, and %s comes before it", x.r.does, line(o), o.does))
+				never(x.r, fmt.Sprintf("%s never counts here: line %d is for all of this too, and %s comes before it", x.r.does, line(o), o.does))
 			}
 			continue
 		}
@@ -181,6 +195,20 @@ func namesOf(r *Rule) (names []string) {
 	return names
 }
 
+// weight is how long it takes to compare the sites.
+func (l *lying) weight() int {
+	n := 1
+	for _, x := range l.sites {
+		n += len(x)
+	}
+	return n
+}
+
+// byOwnName: it also goes by the name that an address gives itself, which others do not.
+func byOwnName(r *Rule) bool {
+	return slices.ContainsFunc(r.Do, func(d *Do) bool { n := d.Arg("reverse_dns"); return n != nil && n.Value().Num != 0 })
+}
+
 // why is the condition because of which the line never counts, as a variable is never what
 // it asks for; nil: it can count.
 func (c *comparing) why(r *Rule) *Node {
@@ -215,7 +243,7 @@ func (c *comparing) touch(r, o *Rule) bool {
 	return !facts.add(r.Target) && !facts.add(o.Target)
 }
 
-var andRe = regexp.MustCompile(`\sand\s`)
+var andRe = regexp.MustCompile(`^\s*and\b`)
 
 // commas tells of a, b and c -> ...: what stands behind "and" is not for a.
 func (c *checker) commas(st *stmt) {
@@ -228,31 +256,32 @@ func (c *checker) commas(st *stmt) {
 	if bare(last) || slices.ContainsFunc(st.parts[:n-1], func(q part) bool { return !bare(q) }) {
 		return
 	}
-	text := c.src[last.tok.pos:st.end]
-	if text[0] == '(' { // (b.example and port == 443)
-		depth := 0
-		for i := range len(text) {
-			if text[i] == '(' {
-				depth++
-			} else if text[i] == ')' {
-				if depth--; depth == 0 {
-					if !andRe.MatchString(" " + firstWords(text[i+1:])) {
-						return
-					}
-					break
-				}
-			}
+	name := ""
+	if last.on == nil {
+		if closes(c.src[last.tok.pos:st.end]) { // (b.example and port == 443)
+			return
 		}
-	}
-	name := text
-	if i := andRe.FindStringIndex(text); i != nil {
-		name = text[:i[0]]
+		name = last.cond.Kids[0].String()
+	} else if name = "on " + last.on.name; last.on.of != nil {
+		name += "(" + last.on.of.String() + ")"
 	}
 	c.set.notes = append(c.set.notes, Note{st.pos, st.end, fmt.Sprintf(`what stands behind "and" counts only for %s, not for what is in front of the comma. To have it for all, write a line for each, or (a.example|b.example) and ...`, short(name))})
 }
 
-// firstWords is the beginning of a text, as far as it takes to see an "and" there.
-func firstWords(s string) string {
-	s = strings.TrimLeft(s, " \t\r\n")
-	return s[:min(len(s), 4)]
+// closes: the text is in parentheses up to where the conditions end.
+func closes(text string) bool {
+	if text[0] != '(' {
+		return false
+	}
+	depth := 0
+	for i := range len(text) {
+		if text[i] == '(' {
+			depth++
+		} else if text[i] == ')' {
+			if depth--; depth == 0 {
+				return !andRe.MatchString(text[i+1:])
+			}
+		}
+	}
+	return false
 }
