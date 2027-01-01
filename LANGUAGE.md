@@ -714,7 +714,8 @@ a.example -> replace("$v", "x", in: response_body), replace("$w", "y", in: respo
   them. Neither does `append`.
 - What to look for goes by the variables as they were when the request began, as conditions do,
   and so does what a `set` gives: with `a.example -> set($v, "x")` and `a.example -> set($w, $v)`
-  the second one gives `$w` what `$v` was before.
+  the second one gives `$w` what `$v` was before. Only
+  `set($m, not $m)` turns what `$m` is at that moment, so two requests at once turn it twice.
 - What a variable was set to before the rules were changed no longer counts if the new rules
   cannot give it: it starts anew.
 

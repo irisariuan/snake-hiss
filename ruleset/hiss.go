@@ -970,8 +970,7 @@ func (v *Vars) Now() func(name string) (hiss.Value, bool) {
 
 // Do carries out a set(...). value works the new value out.
 //
-// was: value knows "not $n" too, as the same request has set $n already, which does not
-// count for it.
+// was: "not $n" goes by value too, not by what $n is now.
 func (v *Vars) Do(do *hiss.Do, was bool, value func(n *hiss.Node) (hiss.Value, bool)) {
 	if x, ok := newVar(v.set, do, value); ok {
 		if was && x.turn != nil {

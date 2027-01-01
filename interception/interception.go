@@ -891,7 +891,7 @@ type given struct {
 	rule  *hiss.Rule
 	found bool
 	do    *hiss.Do
-	set   func(was bool) // was: see Vars.Do
+	set   func(was bool) // see Vars.Do
 }
 
 // add gives the variable the value of the one that counts, of those that were added. One
@@ -921,7 +921,8 @@ func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do
 			for n.Op == hiss.OpNot {
 				n = n.Kids[0]
 			}
-			x.set(s.last[n.Text] != nil)
+			// Only what turns itself goes by what is now, so two requests at once turn it twice.
+			x.set(n.Text != name || s.last[name] != nil)
 			if s.last == nil {
 				s.last = map[string]*hiss.Do{}
 			}
