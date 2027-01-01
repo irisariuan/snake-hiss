@@ -20,9 +20,9 @@ import (
 
 // change is something that a rule changes at one place of a request or an answer.
 type change struct {
-	rule *hiss.Rule
-	part *part
-	w    *content.Rule
+	rule  *hiss.Rule
+	part  *part
+	w     *content.Rule
 	stage int
 	// fills: something in it is known only when a request comes.
 	fills bool
