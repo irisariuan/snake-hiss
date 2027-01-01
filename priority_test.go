@@ -260,6 +260,7 @@ func TestPriorityOfLists(t *testing.T) {
 		{[]string{"b.example", "a.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "against", true},
 		{[]string{"a.example -> redirect(z.test), prioritize(10)", "a.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=z.test", false},
 		{[]string{"a.example -> redirect(x.test)", "a.example -> redirect(y.test)", "a.example -> drop\n=a.example -> route, prioritize(10)"}, "against", true},
+		{[]string{"a.example -> redirect(x.test)", "a.example -> redirect(y.test)", "a.example -> drop\nb.example -> route, prioritize(10)"}, "drop", true},
 		{[]string{"b.example", "a.example -> redirect(x.test)\na.example -> redirect(q.test), prioritize(1)", "a.example -> redirect(q.test)"}, "redirect to=q.test", false},
 		{[]string{"@rules 2\na.example -> redirect(x.test)", "a.example -> redirect(y.test)"}, "redirect to=x.test", false},
 		{[]string{"b.example", "@rules 2\na.example -> redirect(x.test)\n~a -> redirect(y.test)"}, "redirect to=x.test", false},
@@ -302,7 +303,7 @@ func TestPriorityIsQuick(t *testing.T) {
 	for range 50000 {
 		same.WriteString("ads.example -> drop\n")
 	}
-	var words, all, each strings.Builder
+	var words, all, each, ranges strings.Builder
 	for i := range 1500 {
 		fmt.Fprintf(&words, "~x%d -> redirect(b%d.test)\n", i, i)
 	}
@@ -314,7 +315,10 @@ func TestPriorityIsQuick(t *testing.T) {
 	for i := range 20000 {
 		fmt.Fprintf(&each, "a.example and port == %d -> redirect(b%d.test)\n", i+1, i)
 	}
-	for _, src := range []string{ports.String(), plain.String(), same.String(), words.String(), all.String(), each.String()} {
+	for i := range 4000 {
+		fmt.Fprintf(&ranges, "a.example and port in %d..%d -> redirect(b%d.test)\n", i*10, i*10+9, i)
+	}
+	for _, src := range []string{ranges.String(), ports.String(), plain.String(), same.String(), words.String(), all.String(), each.String()} {
 		began := time.Now()
 		s := must(t, src, Connections)
 		for range 10 {
@@ -391,5 +395,17 @@ func TestGlobIn(t *testing.T) {
 	}
 	if in < 500 {
 		t.Error(in)
+	}
+}
+
+// What is certain is done at once.
+func TestPrioritySure(t *testing.T) {
+	s := must(t, "www.a.example -> redirect(x.test)\n~a -> redirect(x.test)\na.example and port == 443 -> redirect(y.test)\nvar v = 0\nwww.a.example -> set($v, 1)", Connections)
+	d := s.Decide(&Case{Names: []string{"www.a.example"}})
+	if !d.Sure() || len(s.Steps(&d)) != 2 {
+		t.Error(d.Waiting())
+	}
+	if d = s.Decide(&Case{Names: []string{"b.a.example"}}); d.Sure() {
+		t.Error("the port can change it")
 	}
 }

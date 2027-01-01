@@ -405,6 +405,9 @@ func (s *Set) Counts(fitting []*Rule, c *Case) (does func(r *Rule, do *Do) bool,
 // Excludes: no other action that excludes others can be done with what r does.
 func (r *Rule) Excludes() bool { return r.number > 0 }
 
+// OldPolicy: the policy's own text is in version 2.
+func (s *Set) OldPolicy() bool { return s.ordered(0) }
+
 // Ordered reports whether all lines have an order, as in version 2.
 func (s *Set) Ordered() bool { return !slices.Contains(s.old, false) }
 
@@ -751,6 +754,9 @@ func valuesOf(n *Node) (of string, v values, ok bool) {
 		}
 		return of, v, len(n.Kids) > 0
 	}
+	if n.Op == OpStart {
+		return "on", values{texts: []string{n.m.value.Text}}, true
+	}
 	if n.Op != OpCompare || n.Kids[0].Op != OpFact && n.Kids[0].Op != OpRef || slices.Contains(severalOf, n.Kids[0].Text) {
 		return "", v, false
 	}
@@ -948,9 +954,10 @@ type comparing struct {
 }
 
 // skips counts what takes next to no time.
-func (c *comparing) skips() {
-	if c.quick++; c.quick&31 == 0 {
+func (c *comparing) skips(n int) {
+	if c.quick += n; c.quick >= 32 {
 		c.left--
+		c.quick -= 32
 	}
 }
 
@@ -980,10 +987,9 @@ func (c *comparing) meet(r, o *Rule) bool {
 	if x.never || y.never {
 		return false
 	}
-	c.left -= 2
+	c.skips(8)
 	for of, v := range x.facts.can { // the quick way
 		if w, had := y.facts.can[of]; had && v.number == w.number && v.and(w).none() {
-			c.left--
 			return false
 		}
 	}
@@ -1009,7 +1015,7 @@ func (c *comparing) lost(r *Rule) bool {
 	}
 	x := c.of(r)
 	is = slices.ContainsFunc(c.strong, func(o *Rule) bool {
-		if c.skips(); c.left < 0 || o == r || o.Trigger != r.Trigger || o.asked && !r.asked || c.over(o, r) <= 0 {
+		if c.skips(1); c.left < 0 || o == r || o.Trigger != r.Trigger || o.asked && !r.asked || c.over(o, r) <= 0 {
 			return false
 		}
 		y := c.of(o)
@@ -1028,19 +1034,14 @@ func (c *comparing) lost(r *Rule) bool {
 	return is
 }
 
-// leads: no other line of its own text can come before it. Else it may not be what its
-// text says, and so not come before one of another text.
+// leads: no other line of its own text comes before it. Else it may not be what its text
+// says, and so not come before one of another text. (Two sites can be names of one.)
 func (c *comparing) leads(r *Rule) bool {
 	is, had := c.first[r]
 	if !had {
 		is = !slices.ContainsFunc(c.strong, func(o *Rule) bool {
-			if c.skips(); o.Part != r.Part || o.Trigger != r.Trigger || c.over(o, r) <= 0 {
-				return false
-			}
-			x, y := c.of(r), c.of(o)
-			apart := true
-			ok := c.relations(x, y, func(k rel) bool { apart = k == relNone; return !apart })
-			return !ok || !apart
+			c.skips(1)
+			return o.Part == r.Part && o.Trigger == r.Trigger && c.over(o, r) > 0
 		})
 		c.first[r] = is
 	}
@@ -1140,7 +1141,7 @@ func (s *Set) clashes(outside bool) (out []Clash, much *Rule) {
 			}
 			for _, j := range others {
 				y := list[j]
-				if c.skips(); of[i] > 0 && of[j] > 0 && of[i] != of[j] {
+				if c.skips(1); of[i] > 0 && of[j] > 0 && of[i] != of[j] {
 					continue
 				}
 				if int(j) == i || x.value == y.value || outside == (x.r.Part == y.r.Part) || len(keys) == 0 && int(j) > i {
@@ -1177,11 +1178,15 @@ func (c *checker) collide() {
 		if at.order(line) < 0 {
 			at, line = line, at
 		}
+		tell := c.fail
+		if c.asksCall(at.Target) || c.asksCall(line.Target) { // see wrong
+			tell = c.onSave
+		}
 		if at.order(line) == 0 {
-			c.fail(&Error{at.Pos, at.End, "this line says two different things for the same"})
+			tell(&Error{at.Pos, at.End, "this line says two different things for the same"})
 			continue
 		}
-		c.fail(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d can both fit, and they say different things. Write a condition that only one of them has, or prioritize(10) behind the one that counts", 1+strings.Count(c.src[:line.Pos], "\n"))})
+		tell(&Error{at.Pos, at.End, fmt.Sprintf("this line and line %d can both fit, and they say different things. Write a condition that only one of them has, or prioritize(10) behind the one that counts", 1+strings.Count(c.src[:line.Pos], "\n"))})
 	}
 }
 

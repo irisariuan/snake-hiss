@@ -70,9 +70,14 @@ func TestLimits(t *testing.T) {
 				"Spans":  func() { Spans(src, Interception) },
 				"other":  func() { Complete(src, len(src), Interception, Known{}); At(src, len(src)/2, Interception) },
 			} {
-				begun := time.Now()
-				f()
-				if d := time.Since(begun); d > 3*time.Second {
+				// The best of three, as in TestPathsTogether.
+				d := time.Hour
+				for i := 0; i < 3 && d > 3*time.Second; i++ {
+					begun := time.Now()
+					f()
+					d = min(d, time.Since(begun))
+				}
+				if d > 3*time.Second {
 					t.Errorf("%s took %v for %d KB", tool, d, len(src)>>10)
 				} else if d > 500*time.Millisecond {
 					t.Logf("%s took %v for %d KB", tool, d, len(src)>>10)

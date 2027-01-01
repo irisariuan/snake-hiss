@@ -727,18 +727,20 @@ func TestHissUnorderedKept(t *testing.T) {
 			t.Errorf("%s: %s", x, got)
 		}
 	}
-	// A policy in version 2 whose lists are too has the order of its lines.
-	lists, errs := CompileHissAll([]string{"@rules 2\n~a -> drop\na.example -> drop(for: 1h)\nx.example", "@rules 2\nb.example -> route\n~x.ex -> drop(dns: true)"}, nil)
-	if len(errs) > 0 {
-		t.Fatal(errs)
-	}
-	kept := NewSessions()
-	Match(1, []*Rules{lists}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: kept, Opening: true})
-	if got := Match(1, []*Rules{lists}, Flow{Dst: at, Sessions: kept}).short(); got != "drop" {
-		t.Error("with lists:", got)
-	}
-	if _, refused := lists.RefusesLookup(1, Flow{Names: []string{"x.example"}, Sessions: kept}); !refused {
-		t.Error("with lists: looked up")
+	// A policy in version 2 has the order of its lines, whatever its lists are in.
+	for _, version := range []string{"2", "2.1"} {
+		lists, errs := CompileHissAll([]string{"@rules 2\n~a -> drop\na.example -> drop(for: 1h)\n~x.ex -> drop\nx.example -> drop(dns: true)", "@rules " + version + "\nb.example -> route"}, nil)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		kept := NewSessions()
+		Match(1, []*Rules{lists}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: kept, Opening: true})
+		if got := Match(1, []*Rules{lists}, Flow{Dst: at, Sessions: kept}).short(); got != "drop" {
+			t.Error("with lists:", got)
+		}
+		if _, refused := lists.RefusesLookup(1, Flow{Names: []string{"x.example"}, Sessions: kept}); !refused {
+			t.Error("with lists: looked up")
+		}
 	}
 	// What the reverse name routes is kept.
 	s := NewSessions()

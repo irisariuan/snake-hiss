@@ -733,7 +733,7 @@ func (p *program) lasting(a *asked, d *hiss.Decision) (out []action) {
 		return nil
 	}
 	longer := func(x, y action) bool { return y.opts.TTL >= 0 && (x.opts.TTL < 0 || x.opts.TTL > y.opts.TTL) }
-	if p.set.Ordered() {
+	if p.set.OldPolicy() {
 		for _, r := range p.set.Fitting(&a.c, w) {
 			if x, lasts := p.kept(r, w); lasts && (len(out) == 0 || longer(x, out[0])) {
 				out = []action{x}
@@ -1090,7 +1090,7 @@ func (p *program) refusesLookup(policy int, f Flow) (string, bool) {
 	if left, _ := a.leaves(f.Names); left {
 		return "", false
 	}
-	if !p.set.Ordered() {
+	if !p.set.OldPolicy() {
 		x := p.set.Decide(&a.c)
 		if what(x.One) == "drop" && yes(x.Arg("dns")) {
 			return p.text(x.One), true
