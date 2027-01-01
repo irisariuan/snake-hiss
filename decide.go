@@ -25,6 +25,8 @@ const (
 type Case struct {
 	// Trigger is what happened; "": what the place's rules mean without one.
 	Trigger string
+	// With is the text that a trigger of an extension came with.
+	With string
 	// Names of the destination: the one asked for, then those it is an alias of.
 	// In small letters, others than a to z as xn--.
 	Names []string
@@ -45,6 +47,9 @@ type Case struct {
 	// that there is none, as of a header that was not sent. It says the same
 	// for as long as one Decide takes.
 	Ask func(fact string, in map[string]*Node) (v Value, ok bool)
+	// Call tells what an extension answers; ok false: not known yet, or it does not
+	// answer. nil: none does.
+	Call func(q *Call) (v Value, ok bool)
 	// Var tells a variable that was set; ok false: it is as it was written.
 	Var func(name string) (v Value, ok bool)
 	// Network: the address belongs to AS13335. ok false: that is not known.
@@ -96,7 +101,7 @@ func (s *Set) Text(n *Node, c *Case, part func(name string) (string, bool)) (out
 // String is the value as it stands in a text.
 func (v Value) String() string {
 	switch v.Kind {
-	case Text, Word:
+	case Text, Word, Site:
 		return v.Text
 	case Bool:
 		return strconv.FormatBool(v.Num != 0)
@@ -243,7 +248,9 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 			return Maybe
 		}
 		return sure(in)
-	case OpFact, OpRef:
+	case OpStart:
+		return sure(c.With == n.m.value.Text)
+	case OpFact, OpRef, OpCall:
 		v, ok := s.fact(n, c)
 		if !ok {
 			return Maybe
@@ -379,6 +386,19 @@ func (s *Set) fact(n *Node, c *asking) (Value, bool) {
 		}
 		return s.Vars[n.Text], true
 	}
+	if n.Op == OpCall {
+		if c.Call == nil || n.m.call.Gone || n.m.fact == nil {
+			return Value{}, false
+		}
+		t, had := c.facts[n]
+		if !had {
+			if t.v, t.ok = c.Call(n.m.call); t.v.Kind != n.m.fact.Kind {
+				t = told{} // another type than it declares
+			}
+			c.keep(n, t)
+		}
+		return t.v, t.ok
+	}
 	if c.Ask == nil {
 		return Value{}, false
 	}
@@ -388,12 +408,16 @@ func (s *Set) fact(n *Node, c *asking) (Value, bool) {
 	t, had := c.facts[n]
 	if !had {
 		t.v, t.ok = c.Ask(n.Text, named(n.Args))
-		if c.facts == nil {
-			c.facts = map[*Node]told{}
-		}
-		c.facts[n] = t
+		c.keep(n, t)
 	}
 	return t.v, t.ok
+}
+
+func (c *asking) keep(n *Node, t told) {
+	if c.facts == nil {
+		c.facts = map[*Node]told{}
+	}
+	c.facts[n] = t
 }
 
 func named(args []Arg) map[string]*Node {

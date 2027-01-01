@@ -371,7 +371,11 @@ func FuzzCompile(f *testing.F) {
 	for _, p := range append(pairs, inside...) {
 		f.Add(p[1])
 	}
+	f.Add(usesAll + "fn f(n: number[]) = risk($n) > 3\nif f(1|2) {\na.example and not over_limit(on_fail: drop) -> drop\n}\non lesson_done(\"a\"|\"b\") -> set($bonus, true)")
+	have := kids(f)
 	f.Fuzz(func(t *testing.T, src string) {
+		with, _ := CompileWith(src, Connections, have)
+		with.Decide(&Case{Names: []string{"a.example"}})
 		s, _ := Compile(src, Interception)
 		s.Decide(&Case{Names: []string{"a.example"}, Path: "/x"})
 	})

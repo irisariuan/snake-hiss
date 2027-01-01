@@ -233,7 +233,7 @@ func (s *server) take(m message) error {
 	case "textDocument/documentSymbol":
 		l, out := newLines(src), []any{}
 		for _, d := range hiss.Definitions(src) {
-			kind := map[string]int{"const": 14, "var": 13, "fn": 12}[d.Kind]
+			kind := map[string]int{"const": 14, "var": 13, "fn": 12, "use": 12}[d.Kind]
 			out = append(out, map[string]any{"name": d.Name, "detail": d.Line, "kind": kind, "range": l.area(d.Start, d.End), "selectionRange": l.area(d.Start, d.End)})
 		}
 		return s.answer(m.ID, out)

@@ -32,7 +32,10 @@ func RenameExtensions(src string, to func(name string) string) string {
 }
 
 func asksExtensions(src string) (names []string) {
-	set, _ := compile(src, Connections, nil) // also of a text for elsewhere: it can be corrected
+	set, _ := compile(src, Connections, nil, nil) // also of a text for elsewhere: it can be corrected
+	for _, u := range set.Uses {
+		names = append(names, u.Extension)
+	}
 	set.Walk(func(n *Node) {
 		if n.Op == OpFact && n.Text == "extension" {
 			names = append(names, n.Args[0].Value.Value().Text)
@@ -66,6 +69,13 @@ func renameExtensions(src string, to func(name string) string) string {
 					params = append(params, name)
 				}
 			}
+		}
+		if t.kind == tWord && t.text == "from" && i+2 < len(toks) && toks[i+1].text == "extension" && toks[i+2].kind == tString && !toks[i+2].fills {
+			if name := toks[i+2]; to(name.text) != name.text {
+				b.WriteString(src[at:name.pos] + quote(to(name.text), false))
+				at = name.end
+			}
+			continue
 		}
 		if t.kind != tWord || t.text != "extension" || i+1 == len(toks) || toks[i+1].text != "(" || toks[i+1].kind != tPunct {
 			continue

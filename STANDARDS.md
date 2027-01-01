@@ -40,6 +40,10 @@ fact, action or type gets its line there.
 - `|` stands between several values of a fact too, and is shared out: `FUNC("A"|"B")` is
   `FUNC("A") or FUNC("B")` (2027-01-01). A type says whether it takes several, or none
   (5), and `none` never makes a rule count for more (6, 8).
+- An extension can add functions and triggers (2027-01-01). They are in no table of Hiss, so
+  a text says with `use ... from extension "NAME"` which ones it means (2, 14): a name
+  never gets a meaning that the text does not show. An extension still never chooses where
+  traffic goes, and its triggers start only while it looks at a device's traffic (15).
 
 ## Exceptions
 

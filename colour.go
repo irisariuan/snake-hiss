@@ -137,6 +137,7 @@ type words struct {
 	do    bool // behind ->
 	begun bool
 	equal bool    // behind the = of a definition
+	use   bool    // it is a line that brings names of an extension in
 	calls []token // the name in front of each ( that is open
 }
 
@@ -148,6 +149,7 @@ func (w *words) pass(t token) {
 	if !w.begun {
 		w.begun, w.first = true, t
 	}
+	w.use = w.use || w.brings(t)
 	if w.defines(t) {
 		w.equal = true
 		t.kind = tPunct
@@ -176,6 +178,11 @@ func (w *words) pass(t token) {
 		}
 	}
 	w.prev = t
+}
+
+// brings: t is in a use line, behind its first word.
+func (w *words) brings(t token) bool {
+	return w.use || w.first.text == useWord && w.prev == w.first && w.prev.kind == tWord && t.kind == tWord && !reserved[t.text]
 }
 
 // header: between the parentheses of fn name( ).
@@ -212,6 +219,13 @@ func (w *words) kind(toks []token, i int, text string) string {
 	switch {
 	case text == placeWord && !w.begun:
 		return SpanKeyword
+	case text == useWord && !w.begun && next.kind == tWord && !reserved[next.text]:
+		return SpanKeyword
+	case w.brings(toks[i]):
+		if (text == "as" || text == "from" || text == "extension") && w.prev.kind == tWord && w.prev != w.first {
+			return SpanKeyword
+		}
+		return SpanFunction
 	case w.first.text == placeWord:
 		return SpanValue
 	case w.inName():

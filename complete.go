@@ -1,6 +1,7 @@
 package hiss
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -14,6 +15,9 @@ type Known struct {
 	Networks   []string
 	Policies   []string // for turn_on and turn_off
 	Devices    []string
+	// Declares tells what the extensions add to the rules. nil: names of extensions
+	// are not suggested at all.
+	Declares Extensions
 }
 
 const maxItems = 50
@@ -21,6 +25,7 @@ const maxItems = 50
 // Complete is what can go at the cursor, a byte of the text.
 func Complete(src string, cursor int, place *Place, k Known) *suggest.Completion {
 	cursor = max(0, min(cursor, len(src)))
+	all, _ := lex(src)
 	toks, _ := lex(src[:cursor])
 	w := words{place: place}
 	start, last, text := cursor, token{}, false
@@ -39,6 +44,14 @@ func Complete(src string, cursor int, place *Place, k Known) *suggest.Completion
 		w.pass(t)
 	}
 	c := completer{w: w, src: src, place: place, known: k, names: definitions(src)}
+	if k.Declares != nil {
+		for _, u := range usesIn(all) {
+			if d := u.declared(k.Declares); d != nil {
+				c.uses = append(c.uses, known{u, d})
+			}
+		}
+		c.newer = !slices.ContainsFunc(all, func(t token) bool { return t.kind == tHead && strings.Fields(t.text)[1] == "2" })
+	}
 	c.top = !slices.ContainsFunc(toks, func(t token) bool {
 		return t.kind != tHead && t.kind != tNewline && t.kind != tEOF && t.end < cursor
 	})
@@ -91,6 +104,14 @@ type completer struct {
 	names []Definition
 	items []suggest.Item
 	top   bool // no rule stands above
+	uses  []known
+	newer bool // the text can have use lines
+}
+
+// known is a name of an extension and what it is.
+type known struct {
+	*used
+	d *Declared
 }
 
 func (c *completer) add(kind, text, detail string) {
@@ -107,6 +128,8 @@ func (c *completer) all() {
 			c.add("value", Connections.Word, "the rules of a policy")
 			c.add("value", Interception.Word, "the rules of the MITM tab")
 		}
+	case w.use || w.first.text == useWord && w.prev == w.first:
+		c.brings()
 	case w.header():
 		if !is("(") && !is(",") {
 			for _, t := range strings.Split(typeNames, ", ") {
@@ -116,6 +139,11 @@ func (c *completer) all() {
 	case w.begun && is("on"):
 		for _, t := range c.place.Triggers {
 			c.add("keyword", t.Name, t.Doc)
+		}
+		for _, u := range c.uses {
+			if u.d.Trigger && c.place == Connections {
+				c.add("name", u.Name, u.d.as(u.Name))
+			}
 		}
 	case is("const"), is("var"), is("fn"):
 	case w.compared():
@@ -206,6 +234,9 @@ func (c *completer) conditions(begin bool) {
 		for _, k := range [][2]string{{"on", "what starts the rule"}, {"if", "rules that count only while something is so"}, {"const", "a name for what is used more than once"}, {"var", "remembers a value for each device"}, {"fn", "a name with parameters"}} {
 			c.add("keyword", k[0], k[1])
 		}
+		if c.newer {
+			c.add("keyword", useWord, "brings functions and triggers of an extension in")
+		}
 		if c.top {
 			c.add("keyword", placeWord, "where these rules go")
 		}
@@ -216,8 +247,13 @@ func (c *completer) conditions(begin bool) {
 		switch {
 		case d.Kind == "fn" && !d.does:
 			c.add("name", d.Name, d.Line)
-		case d.Kind != "fn":
+		case d.Kind != "fn" && d.Kind != useWord:
 			c.add("name", "$"+d.Name, d.Line)
+		}
+	}
+	for _, u := range c.uses {
+		if !u.d.Trigger {
+			c.add("name", u.Name, u.d.as(u.Name))
 		}
 	}
 	for _, f := range c.place.Facts {
@@ -238,6 +274,9 @@ func (c *completer) sites() {
 func (c *completer) compared() {
 	toks, _ := lex(c.src[:c.w.prev.end])
 	for i := len(toks) - 1; i >= 0 && toks[i].pos >= c.w.first.pos; i-- {
+		if slices.ContainsFunc(c.uses, func(u known) bool { return u.Name == toks[i].text }) {
+			return
+		}
 		if f := find(c.place.Facts, toks[i].text, func(f Fact) string { return f.Name }); f != nil && toks[i].kind == tWord {
 			c.values(f.Kind, f.Words)
 			if f.Name == "method" {
@@ -262,7 +301,7 @@ func (c *completer) values(k Kind, list []string) {
 		c.sites()
 	}
 	for _, d := range c.names {
-		if k == Var && d.Kind == "var" || k != Var && d.Kind != "fn" {
+		if k == Var && d.Kind == "var" || k != Var && d.Kind != "fn" && d.Kind != useWord {
 			c.add("name", "$"+d.Name, d.Line)
 		}
 	}
@@ -273,7 +312,13 @@ func (c *completer) call() []Param {
 	if len(c.w.calls) == 0 {
 		return nil
 	}
-	return params(c.place, c.w.calls[len(c.w.calls)-1].text, c.w.do && c.w.depth == 1)
+	name := c.w.calls[len(c.w.calls)-1].text
+	for _, u := range c.uses {
+		if u.Name == name && !u.d.Trigger {
+			return u.d.params()
+		}
+	}
+	return params(c.place, name, c.w.do && c.w.depth == 1)
 }
 
 func params(p *Place, name string, action bool) []Param {
@@ -338,7 +383,7 @@ func (c *completer) inText(from, cursor int) (int, string) {
 			c.add("value", "$"+p, "of the request")
 		}
 		for _, d := range c.names {
-			if d.Kind != "fn" {
+			if d.Kind != "fn" && d.Kind != useWord {
 				c.add("name", "$"+d.Name, d.Line)
 			}
 		}
@@ -349,6 +394,9 @@ func (c *completer) inText(from, cursor int) (int, string) {
 		call = c.w.calls[len(c.w.calls)-1].text
 	}
 	lists := map[string][]string{"extension": c.known.Extensions, "run": c.known.Extensions, "network": c.known.Networks, "join": c.known.Networks, "leave": c.known.Networks, "device": c.known.Devices, "turn_on": c.known.Policies, "turn_off": c.known.Policies}
+	if c.w.use && c.w.prev.text == "extension" {
+		call = "extension"
+	}
 	for _, v := range lists[call] {
 		if !strings.ContainsAny(v, "'\"\\$\n") {
 			c.add("name", in[:1]+v+in[:1], "")
@@ -357,10 +405,45 @@ func (c *completer) inText(from, cursor int) (int, string) {
 	return from, in
 }
 
+// brings suggests what goes in a use line: names with the extension that has them, or
+// those of the one that the line says.
+func (c *completer) brings() {
+	p := c.w.prev
+	switch {
+	case p.kind == tWord && p.text == "from":
+		c.add("keyword", "extension", "its name goes behind it")
+	case p.text != "," && p != c.w.first:
+		if p.text != "as" && p.text != "extension" && p.kind == tWord {
+			c.add("keyword", "from", "which extension it is from")
+			c.add("keyword", "as", "another name for it here")
+		}
+	case c.known.Declares != nil:
+		line, _, _ := strings.Cut(c.src[c.w.prev.end:], "\n")
+		for _, name := range c.known.Extensions {
+			from := " from extension " + quote(name, false)
+			if _, rest, ok := strings.Cut(line, " extension "); ok {
+				if !strings.HasPrefix(strings.ToLower(strings.Trim(rest, " \"'")), strings.ToLower(name)) {
+					continue
+				}
+				from = ""
+			}
+			all, ok := c.known.Declares(name)
+			if !ok {
+				continue
+			}
+			for _, d := range all {
+				if !d.Trigger || c.place == Connections {
+					c.add("name", d.Name+from, d.as(d.Name))
+				}
+			}
+		}
+	}
+}
+
 // Definition is a name that a text gives to something.
 type Definition struct {
 	Name  string
-	Kind  string // const, var, fn
+	Kind  string // const, var, fn, use
 	Start int    // of the name, in bytes
 	End   int
 	Line  string // as it is written
@@ -382,6 +465,10 @@ func definitions(src string) (out []Definition) {
 		d.Line = strings.Join(strings.Fields(src[t.pos:toks[j-1].end]), " ")
 		out = append(out, d)
 	}
+	for _, u := range usesIn(toks) {
+		out = append(out, Definition{Name: u.Name, Kind: useWord, Start: u.tok.end - len(u.Name), End: u.tok.end, Line: useWord + " " + u.Of + " from extension " + quote(u.Extension, false)})
+	}
+	slices.SortStableFunc(out, func(a, b Definition) int { return a.Start - b.Start })
 	return out
 }
 
@@ -397,7 +484,10 @@ type Info struct {
 }
 
 // At tells of the word at a byte of the text; nil: there is nothing to say.
-func At(src string, at int, place *Place) *Info {
+func At(src string, at int, place *Place) *Info { return AtWith(src, at, place, nil) }
+
+// AtWith is At on a device that has these extensions.
+func AtWith(src string, at int, place *Place, have Extensions) *Info {
 	spans := Spans(src, place)
 	i := slices.IndexFunc(spans, func(s Span) bool { return s.Start <= at && at < s.End })
 	if i < 0 {
@@ -406,6 +496,23 @@ func At(src string, at int, place *Place) *Info {
 	s := spans[i]
 	word := src[s.Start:s.End]
 	info := &Info{Start: s.Start, End: s.End}
+	if s.Kind == SpanFunction || s.Kind == SpanTrigger {
+		toks, _ := lex(src)
+		for _, u := range usesIn(toks) {
+			if u.Name != word && (u.Of != word || s.Start != u.tok.pos) {
+				continue
+			}
+			for _, d := range definitions(src) {
+				if d.Name == u.Name {
+					info.Text, info.Defined = d.Line, &d
+				}
+			}
+			if d := u.declared(have); d != nil {
+				info.Text, info.Doc = d.as(u.Name), fmt.Sprintf("from the extension %s", u.Extension)
+			}
+			return info
+		}
+	}
 	switch s.Kind {
 	case SpanFact:
 		f := find(place.Facts, word, func(f Fact) string { return f.Name })
