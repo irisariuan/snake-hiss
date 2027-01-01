@@ -127,6 +127,7 @@ func TestProofsLimits(t *testing.T) {
 		"conditions": {"var v = 'q'\na.example/0 -> set($v, 'q0')\n" + lines(200, "a.example and $v != 'x#' -> replace(\"=#z$v;\", 'r#')"), taken},
 		"letters":    {"var v = '" + strings.Repeat("v", 2000) + "'\n" + lines(80, "a.example -> replace(\"<#z"+strings.Repeat("$v", 200)+"\", 'r#')"), much},
 		"value":      {"var v = '" + strings.Repeat("v", 100_000) + "'\na.example -> replace(\"1$v$v\", 'x'), replace(\"2$v$v\", 'y')", much},
+		"longer":     {"var u = 0\nvar v = '" + strings.Repeat("v", 900_000) + "'\n" + lines(250, "a.example and $u != #+ -> replace(\"=#z$v;\", 'r#')"), much},
 		"many":       {"var v = 'q'\n" + lines(50, "a.example/# -> set($v, 'q#')") + lines(200, "a.example -> "+strings.TrimSuffix(strings.Repeat("replace(\"=#z$v;\", 'r#'), ", 9), ", ")), any},
 		"path":       {lines(200, "a.example -> "+strings.TrimSuffix(strings.Repeat("replace(\"=#z$path;\", 'r#'), ", 9), ", ")), any},
 		"chain":      {lines(2001, "var v# = 'q#'") + "a.example -> " + strings.ReplaceAll(strings.TrimSuffix(lines(2000, "set($v#, $v#+),"), ",\n"), "\n", " ") + "\na.example -> replace(\"$v0\", 'x'), replace('b', 'y')", any},

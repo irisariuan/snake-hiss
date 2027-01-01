@@ -1,8 +1,8 @@
 package hiss
 
 import (
+	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -256,7 +256,16 @@ type Ways struct {
 	targets map[target]int
 	of      map[*Rule]int // the number of its target
 	had     map[[4]int]*way
+	vars    map[*possible]int // the number of a variable
 }
+
+// picked is one value of a variable, by its place in the list: a value can be long.
+type picked struct {
+	of *possible
+	at int
+}
+
+func (p picked) value() Value { return p.of.list[p.at] }
 
 // names are some that stand in a text, and what they are in each way that was found.
 type names struct {
@@ -277,7 +286,7 @@ type way struct {
 }
 
 func NewWays() *Ways {
-	w := &Ways{left: maxAllWays, numbers: map[string]int{}, targets: map[target]int{}, of: map[*Rule]int{}, had: map[[4]int]*way{}}
+	w := &Ways{left: maxAllWays, numbers: map[string]int{}, targets: map[target]int{}, of: map[*Rule]int{}, had: map[[4]int]*way{}, vars: map[*possible]int{}}
 	w.Names(nil)
 	return w
 }
@@ -331,13 +340,13 @@ func (w *Ways) Both(r, o *Rule, a, b int) (both [][2]int, not *Unknown) {
 			return nil, w.Much(a, b)
 		}
 		x = &way{}
-		var list []map[string]Value
+		var list []map[string]picked
 		if list, x.not = w.find(r, o, slices.Concat(w.sets[a].names, w.sets[b].names)); x.not != nil && x.not.Much {
 			x.not = w.Much(a, b)
 		}
 		had := map[[2]int]bool{}
 		for _, v := range list {
-			if p := [2]int{w.sets[a].number(v), w.sets[b].number(v)}; !had[p] {
+			if p := [2]int{w.number(a, v), w.number(b, v)}; !had[p] {
 				had[p] = true
 				x.both = append(x.both, p)
 			}
@@ -347,27 +356,32 @@ func (w *Ways) Both(r, o *Rule, a, b int) (both [][2]int, not *Unknown) {
 	return x.both, x.not
 }
 
-func (s *names) number(way map[string]Value) int {
-	var b strings.Builder
-	own := make(map[string]Value, len(s.names))
+// number is that of a way for these names alone.
+func (w *Ways) number(names int, way map[string]picked) int {
+	s, k := &w.sets[names], []byte(nil)
 	for _, name := range s.names {
-		v := way[name]
-		own[name] = v
-		t := v.String()
-		b.WriteString(strconv.Itoa(len(t)))
-		b.WriteByte(' ')
-		b.WriteString(t)
+		p := way[name]
+		of, had := w.vars[p.of]
+		if !had {
+			of = len(w.vars)
+			w.vars[p.of] = of
+		}
+		k = fmt.Appendf(k, "%d.%d ", of, p.at)
 	}
-	n, had := s.numbers[b.String()]
+	n, had := s.numbers[string(k)]
 	if !had {
+		own := make(map[string]Value, len(s.names))
+		for _, name := range s.names {
+			own[name] = way[name].value()
+		}
 		n = len(s.ways)
-		s.numbers[b.String()] = n
+		s.numbers[string(k)] = n
 		s.ways = append(s.ways, own)
 	}
 	return n
 }
 
-func (w *Ways) find(r, o *Rule, list []string) (out []map[string]Value, not *Unknown) {
+func (w *Ways) find(r, o *Rule, list []string) (out []map[string]picked, not *Unknown) {
 	slices.Sort(list)
 	list = slices.Compact(list)
 	cost := 1 + (size(r.Target)+size(o.Target))/4
@@ -393,11 +407,11 @@ func (w *Ways) find(r, o *Rule, list []string) (out []map[string]Value, not *Unk
 		}
 		all = append(all, k)
 	}
-	out = []map[string]Value{{}}
+	out = []map[string]picked{{}}
 	asked := false // a condition asks for one of them
 	for i, name := range list {
-		var fit []Value
-		for _, v := range all[i].list {
+		var fit []picked
+		for at, v := range all[i].list {
 			one := &possible{list: []Value{v}}
 			is, _ := one.values()
 			fits := true
@@ -407,17 +421,17 @@ func (w *Ways) find(r, o *Rule, list []string) (out []map[string]Value, not *Unk
 				return had
 			})
 			if fits {
-				fit = append(fit, v)
+				fit = append(fit, picked{all[i], at})
 			}
 		}
 		asked = asked || mentions(r.Target, name) || mentions(o.Target, name)
 		if w.left -= len(out) * len(fit); len(out)*len(fit) > maxWays || w.left < 0 {
 			return nil, &Unknown{Much: true}
 		}
-		var next []map[string]Value
+		var next []map[string]picked
 		for _, was := range out {
 			for _, v := range fit {
-				now := map[string]Value{name: v}
+				now := map[string]picked{name: v}
 				for k, v := range was {
 					now[k] = v
 				}
@@ -433,10 +447,10 @@ func (w *Ways) find(r, o *Rule, list []string) (out []map[string]Value, not *Unk
 		return nil, &Unknown{Much: true}
 	}
 	// Some can rule each other out, as in ($v == "a" and $w == "b") or $v == "c".
-	return slices.DeleteFunc(out, func(way map[string]Value) bool {
+	return slices.DeleteFunc(out, func(way map[string]picked) bool {
 		x := &so{deep: true, up: holding(r, o), can: map[string]values{}}
 		for name, v := range way {
-			x.can["$"+name], _ = (&possible{list: []Value{v}}).values()
+			x.can["$"+name], _ = (&possible{list: []Value{v.value()}}).values()
 		}
 		return x.add(r.Target) || x.add(o.Target)
 	}), nil
