@@ -1556,8 +1556,9 @@ func (c *checker) site(text string, t token) (*Node, error) {
 	}
 	// No site has an address for a name, so what reads as one is one here too:
 	// of a group, with a $name in it, in site("...") or behind =.
+	// A device can have the name as1, which =as1 is.
 	bare := text
-	if !strings.Contains(text, "/") {
+	if _, ok := isAddress(strings.TrimPrefix(text, "=")); ok && !strings.Contains(text, "/") {
 		bare = strings.TrimPrefix(text, "=")
 	}
 	if n, err := c.address(bare, t); n != nil || err != nil {

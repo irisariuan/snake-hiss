@@ -82,7 +82,7 @@ A **collection** is several things written as one. What it holds are its
 
 | Name | What it holds | Between the members | Example |
 |---|---|---|---|
-| **Group** | sites, or parts of a name | `\|` | `(a.example\|b.example)` |
+| **Group** | sites and addresses, or parts of a name | `\|` | `(a.example\|b.example)` |
 | **Choice** | sites or conditions, one of which has to fit | `or` | `(a.example or port == 443) -> drop` |
 | **List** | values of one type | `,` in `[ ]` | `a.example and port in [80, 443]` |
 | **Range** | all numbers or times from one to another | `..` | `a.example and time in 22:00..07:00` |
@@ -181,7 +181,8 @@ The forms of a site:
 | **Regular expression** | every name that it matches | `/^cdn\d+\./` |
 
 An address (`192.0.2.1`), a network (`10.0.0.0/8`) and a **network number**
-(`AS13335`: all addresses of one company) can stand where a site starts a rule.
+(`AS13335`: all addresses of one company) can stand where a site starts a rule, in a
+policy only. The MITM tab opens sites by their names.
 
 With a **path** behind it, as in `a.example/news`, a site is known in the MITM tab only.
 

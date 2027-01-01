@@ -32,6 +32,7 @@ func TestForRouter(t *testing.T) {
 		"!(=ok.example)":                                                                                         "!=ok.example",
 		"!(a.example|b.example)":                                                                                 "!a.example\n!b.example",
 		"a.example or 192.0.2.0/24 or AS13335":                                                                   "a.example\ncidr:192.0.2.0/24\nasn:13335",
+		"(192.0.2.1|a.example) -> drop":                                                                          "drop:cidr:192.0.2.1\ndrop:a.example",
 		"AS13335, ~ads -> drop(reply: pretend)":                                                                  "drop[type=pretend]:asn:13335\ndrop[type=pretend]:~ads",
 		"~ads and not ok.example -> drop(dns: true)":                                                             "drop[blockdns=1]:and:(~ads, not:ok.example)",
 		"(~ads and x.example) or y.example -> drop":                                                              "drop:and:(~ads, x.example)\ndrop:y.example",

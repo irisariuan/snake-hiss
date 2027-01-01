@@ -692,11 +692,12 @@ func TestAddresses(t *testing.T) {
 		{"fn h(n: number) = 10.0.0.$n\nh(1) -> drop", "10.0.0.1 -> drop"},
 		{"=10.0.0.1 -> drop", "10.0.0.1 -> drop"},
 		{"site('10.0.0.1') -> drop", "10.0.0.1 -> drop"},
+		{"(=as1|10.0.0.1) -> drop", "(/^as1$/ or 10.0.0.1) -> drop"},
 		{"** -> drop\n!(10.0.0.1|a.example)", "** -> drop\n!(10.0.0.1 or a.example)"},
 	} {
 		a, b := must(t, x[0], Connections), must(t, x[1], Connections)
 		did := map[string]bool{}
-		for _, site := range []string{"a.example", "b.example", "10.0.0.1"} {
+		for _, site := range []string{"a.example", "b.example", "as1", "10.0.0.1"} {
 			for _, addr := range []string{"10.0.0.1", "10.0.0.2", "10.0.0.3", "2001:db8::1"} {
 				for _, in := range []bool{true, false} {
 					c := &Case{Names: []string{site}, Addr: netip.MustParseAddr(addr), Network: func(string, netip.Addr) (bool, bool) { return in, true }}

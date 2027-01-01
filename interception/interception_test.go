@@ -325,6 +325,9 @@ func TestGlossary(t *testing.T) {
 
 func TestRefuses(t *testing.T) {
 	for rule, want := range map[string]string{
+		"10.0.0.1 -> drop":           "by their names",
+		"(10.0.0.1|a.example)":       "by their names",
+		"** and not AS13335 -> drop": "by their names",
 		"a.example and request_body contains 'a' and response_body contains 'b' -> drop": "only one text",
 		"a.example and not response_body contains 'a' -> drop":                           "known only at the end",
 		"a.example and response_body == 'a' -> drop":                                     "looked through",

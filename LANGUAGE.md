@@ -243,6 +243,9 @@ example.(com|org)
 (10.0.0.0/8|AS13335|a.example)    # addresses too: each one as if it stood alone
 ```
 
+Addresses go in policy rules only. The MITM tab opens sites by their names, and refuses
+an address or a network number.
+
 How to tell what a word is:
 
 | It looks like | It is |
