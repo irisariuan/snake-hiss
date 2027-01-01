@@ -236,7 +236,7 @@ rule when it is saved, and never leaves a part of one out.
 | `~ads and not ok.example -> drop` | yes |
 | the same with `route` | with `for:`. Without it write `!ok.example` in a line of its own |
 | `connected(a.example)` | yes, if `a.example` has a line of its own, and no `drop` with `connected(...)` can have that site. It holds as long as the sessions of the router when `for:` does not say |
-| `prioritize(N)` | between lines for names: it lifts a `route` above a `drop`, or one `redirect` above another. Where two lines can meet that it cannot decide between, Snake says so: a line for an address, or one with `for:`, `connected(...)` or `extension(...)`; `redirect` above `drop`, or `route` above `redirect`. At most 8192 pairs of lines |
+| `prioritize(N)` | between lines for names: it lifts a `route` above a `drop`, or one `redirect` above another. Where two lines can meet that it cannot decide between, Snake says so: a line for an address, or one with `for:`, `connected(...)` or `extension(...)`; `redirect` above `drop`, or `route` above `redirect`. At most 8192 pairs of lines, and 512 for one `drop` |
 | `extension("pick") == "work" -> route` | yes, by itself. The answer `block` always blocks |
 | `const`, `fn`, `if` and `else` | yes, around all of these |
 | `port`, `app(...)`, `network(...)` | no: the router does not see it |
