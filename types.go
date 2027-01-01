@@ -2,18 +2,20 @@ package hiss
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
 
 // Type is what a parameter takes, as it is written: text, text? (or nothing),
-// text|... (one or more, with | between them). A ? behind the name of the type says
-// that an item can be none, the one at the end that the whole can be left out.
+// text[] (one or more, with | between them, each by itself). A ? behind the name of
+// the type says that an item can be none, the one at the end that the whole can be
+// left out.
 type Type struct {
 	Name string // one of TypeNames
-	None bool   // text?|...: an item can be none
-	Many bool   // text|...
-	Left bool   // text?, text|...?: it can be left out
+	None bool   // text?[]: an item can be none
+	Many bool   // text[]
+	Left bool   // text?, text[]?: it can be left out
 }
 
 func (t Type) String() string {
@@ -22,7 +24,7 @@ func (t Type) String() string {
 		if t.None {
 			s += "?"
 		}
-		s += "|..."
+		s += "[]"
 	}
 	if t.Left {
 		s += "?"
@@ -35,16 +37,17 @@ func TypeNames() []string { return strings.Split(typeNames, ", ") }
 
 // ParseType reads a type, as of a parameter of a function.
 func ParseType(s string) (Type, error) {
-	item, rest, many := strings.Cut(strings.ReplaceAll(s, " ", ""), "|")
+	s = strings.ReplaceAll(s, " ", "")
+	item, rest, many := strings.Cut(s, "[]")
 	t := Type{Many: many}
 	t.Name, t.Left = strings.CutSuffix(item, "?")
 	if samples[t.Name] == nil {
-		return Type{}, fmt.Errorf("there is no type %q (%s)", t.Name, typeNames)
+		return Type{}, fmt.Errorf("there is no type %q: write one of %s, with ? for one that can be nothing and [] for several", s, typeNames)
 	}
 	if many {
 		t.None = t.Left
-		if rest, t.Left = strings.CutSuffix(rest, "?"); rest != "..." {
-			return Type{}, fmt.Errorf("one or more of a type is %s|...", item)
+		if t.Left = rest == "?"; rest != "" && rest != "?" {
+			return Type{}, fmt.Errorf("there is no type %q: write one of %s, with ? for one that can be nothing and [] for several", s, typeNames)
 		}
 		if t.Name == "condition" {
 			return Type{}, fmt.Errorf("several conditions are one, joined with or: write condition")
@@ -170,6 +173,11 @@ func (c *checker) distribute(n *Node, f *Fact, given []Arg) (*Node, error) {
 		if many, ok := items(a.Value); ok && to[i].Several {
 			of = many
 		}
+		if len(of) > 1 {
+			if err := newer(c.old, a.Value.tok); err != nil {
+				return nil, err
+			}
+		}
 		if len(all)*len(of) > maxGroup {
 			return nil, errAt(a.Value.tok, "the parentheses stand for more than %d names: write several lines", maxGroup)
 		}
@@ -194,6 +202,42 @@ func (c *checker) distribute(n *Node, f *Fact, given []Arg) (*Node, error) {
 	}
 	if len(out.Kids) == 1 {
 		return out.Kids[0], nil
+	}
+	return out, nil
+}
+
+// share calls a function once for each of several values: f("A"|"B") is f("A") or
+// f("B"), whatever it does with them.
+func (c *checker) share(n *Node, fn *stmt, in *scope, depth int) (*Node, error) {
+	calls := []*scope{in}
+	for _, p := range fn.params {
+		of, ok := items(in.vals[p.name])
+		if !ok || !p.typ.Many {
+			continue
+		}
+		if len(calls)*len(of) > maxGroup {
+			return nil, errAt(n.tok, "the parentheses stand for more than %d names: write several lines", maxGroup)
+		}
+		var next []*scope
+		for _, have := range calls {
+			for _, v := range of {
+				one := &scope{up: have.up, vals: maps.Clone(have.vals)}
+				one.vals[p.name] = v
+				next = append(next, one)
+			}
+		}
+		calls = next
+	}
+	if len(calls) == 1 {
+		return c.expand(fn.target, calls[0], depth+1)
+	}
+	out := &Node{Op: OpOr, tok: n.tok, m: &matcher{}}
+	for _, one := range calls {
+		k, err := c.expand(fn.target, one, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		out.Kids = append(out.Kids, k)
 	}
 	return out, nil
 }

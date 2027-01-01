@@ -8,28 +8,30 @@ import (
 // FUNC("A"|"B") is FUNC("A") or FUNC("B").
 func TestOneOrMore(t *testing.T) {
 	for in, want := range map[string]string{
-		`x.example and network("A"|"B") -> drop`:                                                            `x.example and (network("A") or network("B")) -> drop`,
-		`x.example and not network("A"|"B") -> drop`:                                                        `x.example and not (network("A") or network("B")) -> drop`,
-		`x.example and connected(a.example|b.example) -> drop`:                                              `x.example and (connected(a.example) or connected(b.example)) -> drop`,
-		`x.example and connected((a|b).example|c.example) -> drop`:                                          `x.example and (connected(a.example) or connected(b.example) or connected(c.example)) -> drop`,
-		"const s = (a.example|b.example)\nx.example and connected($s) -> drop":                              `x.example and (connected(a.example) or connected(b.example)) -> drop`,
-		"const s = a.example or b.example\nx.example and connected($s|c.example) -> drop":                   `x.example and (connected(a.example) or connected(b.example) or connected(c.example)) -> drop`,
-		`x.example and app("A"|"B", folder: "/x"|"/y") -> drop`:                                             `x.example and (app("A", folder: "/x") or app("A", folder: "/y") or app("B", folder: "/x") or app("B", folder: "/y")) -> drop`,
-		`x.example and app("A"|none) -> drop`:                                                               `x.example and app("A") -> drop`,
-		"const h = \"A\"\nx.example and device($h|\"B\") -> drop":                                           `x.example and (device("A") or device("B")) -> drop`,
-		"const a = b.example\non lookup($a|c.example) -> drop(for: 1m)":                                     "on lookup((b.example|c.example)) -> drop(for: 1m)",
-		"fn busy(sites: site|...) = connected($sites)\nx.example and busy(a.example|b.example) -> drop":     `x.example and (connected(a.example) or connected(b.example)) -> drop`,
-		"fn busy(sites: site|...) = connected($sites)\nx.example and busy(a.example) -> drop":               `x.example and connected(a.example) -> drop`,
-		"fn of(sites: site|...) = $sites and port == 1\nof(a.example|b.example) -> drop":                    `(a.example|b.example) and port == 1 -> drop`,
-		"fn either(a: text, b: text? = none) = app($a|$b)\nx.example and either(\"A\") -> drop":             `x.example and app("A") -> drop`,
-		"fn either(a: text, b: text? = none) = app($a|$b)\nx.example and either(\"A\", \"B\") -> drop":      `x.example and (app("A") or app("B")) -> drop`,
-		"fn either(a: text, b: text? = none) = app($a|$b)\nx.example and either(\"A\", none) -> drop":       `x.example and app("A") -> drop`,
-		"fn some(a: text?|...) = app($a)\nx.example and some(\"A\"|none|\"B\") -> drop":                     `x.example and (app("A") or app("B")) -> drop`,
-		"fn all(a: text, b: text?|...? = none) = app($a|$b)\nx.example and all(\"A\", \"B\"|\"C\") -> drop": `x.example and (app("A") or app("B") or app("C")) -> drop`,
-		"fn all(a: text, b: text|...? = none) = app($a|$b)\nx.example and all(\"A\") -> drop":               `x.example and app("A") -> drop`,
-		"fn stop(how: duration? = none) = -> drop(for: $how)\nx.example -> stop()":                          `x.example -> drop`,
-		"fn stop(how: duration? = none) = -> drop(for: $how)\nx.example -> stop(1m)":                        `x.example -> drop(for: 1m)`,
-		"x.example -> drop(for: none)":                                                                      "x.example -> drop",
+		`x.example and network("A"|"B") -> drop`:                                                          `x.example and (network("A") or network("B")) -> drop`,
+		`x.example and not network("A"|"B") -> drop`:                                                      `x.example and not (network("A") or network("B")) -> drop`,
+		`x.example and connected(a.example|b.example) -> drop`:                                            `x.example and (connected(a.example) or connected(b.example)) -> drop`,
+		`x.example and connected((a|b).example|c.example) -> drop`:                                        `x.example and (connected(a.example) or connected(b.example) or connected(c.example)) -> drop`,
+		"const s = (a.example|b.example)\nx.example and connected($s) -> drop":                            `x.example and (connected(a.example) or connected(b.example)) -> drop`,
+		"const s = a.example or b.example\nx.example and connected($s|c.example) -> drop":                 `x.example and (connected(a.example) or connected(b.example) or connected(c.example)) -> drop`,
+		`x.example and app("A"|"B", folder: "/x"|"/y") -> drop`:                                           `x.example and (app("A", folder: "/x") or app("A", folder: "/y") or app("B", folder: "/x") or app("B", folder: "/y")) -> drop`,
+		`x.example and app("A"|none) -> drop`:                                                             `x.example and app("A") -> drop`,
+		"const h = \"A\"\nx.example and device($h|\"B\") -> drop":                                         `x.example and (device("A") or device("B")) -> drop`,
+		"const a = b.example\non lookup($a|c.example) -> drop(for: 1m)":                                   "on lookup((b.example|c.example)) -> drop(for: 1m)",
+		"fn busy(sites: site[]) = connected($sites)\nx.example and busy(a.example|b.example) -> drop":     `x.example and (connected(a.example) or connected(b.example)) -> drop`,
+		"fn busy(sites: site[]) = connected($sites)\nx.example and busy(a.example) -> drop":               `x.example and connected(a.example) -> drop`,
+		"fn of(sites: site[]) = $sites and port == 1\nof(a.example|b.example) -> drop":                    `(a.example and port == 1) or (b.example and port == 1) -> drop`,
+		"fn either(a: text, b: text? = none) = app($a|$b)\nx.example and either(\"A\") -> drop":           `x.example and app("A") -> drop`,
+		"fn either(a: text, b: text? = none) = app($a|$b)\nx.example and either(\"A\", \"B\") -> drop":    `x.example and (app("A") or app("B")) -> drop`,
+		"fn either(a: text, b: text? = none) = app($a|$b)\nx.example and either(\"A\", none) -> drop":     `x.example and app("A") -> drop`,
+		"fn some(a: text?[]) = app($a)\nx.example and some(\"A\"|none|\"B\") -> drop":                     `x.example and (app("A") or app("B")) -> drop`,
+		"fn all(a: text, b: text?[]? = none) = app($a|$b)\nx.example and all(\"A\", \"B\"|\"C\") -> drop": `x.example and ((app("A") or app("B")) or (app("A") or app("C"))) -> drop`,
+		"fn all(a: text, b: text[]? = none) = app($a|$b)\nx.example and all(\"A\") -> drop":               `x.example and app("A") -> drop`,
+		"fn f(a: text[]) = network(\"x $a\")\nx.example and f(\"A\"|\"B\") -> drop":                       `x.example and (network("x A") or network("x B")) -> drop`,
+		"fn f(a: site[]) = not $a\nx.example and f(a.example|b.example) -> drop":                          `x.example and ((not a.example) or not b.example) -> drop`,
+		"fn stop(how: duration? = none) = -> drop(for: $how)\nx.example -> stop()":                        `x.example -> drop`,
+		"fn stop(how: duration? = none) = -> drop(for: $how)\nx.example -> stop(1m)":                      `x.example -> drop(for: 1m)`,
+		"x.example -> drop(for: none)":                                                                    "x.example -> drop",
 	} {
 		sets := [2]*Set{must(t, in, Connections), must(t, want, Connections)}
 		var got [2][]string
@@ -47,7 +49,7 @@ func TestOneOrMore(t *testing.T) {
 		`x.example and app(pid: none) -> drop`:                                                "nothing to ask for",
 		`x.example and not network(none|none) -> drop`:                                        "nothing to ask for",
 		"fn f(a: text? = none) = app($a)\nx.example and f() -> drop":                          "nothing to ask for",
-		"fn f(a: text?|...) = network($a)\nx.example and not f(none) -> drop":                 "nothing to ask for",
+		"fn f(a: text?[]) = network($a)\nx.example and not f(none) -> drop":                   "nothing to ask for",
 		"var v = false\non join(none) -> set($v, true)":                                       "nothing to ask for",
 		`x.example and network("A"||"B") -> drop`:                                             "unexpected",
 		`x.example and network("A"|) -> drop`:                                                 "unexpected",
@@ -58,17 +60,24 @@ func TestOneOrMore(t *testing.T) {
 		`on time(22:00|23:00) -> turn_on("A")`:                                                "one time of day",
 		`x.example and extension("A"|"B") == "x" -> route`:                                    "not several",
 		`x.example and port == (80|443) -> drop`:                                              "",
-		"fn f(a: text) = app($a)\nx.example and f(\"A\"|\"B\") -> drop":                       "the type is text|...",
+		"fn f(a: text) = app($a)\nx.example and f(\"A\"|\"B\") -> drop":                       "the type is text[]",
 		"fn f(a: text) = app($a)\nx.example and f(none) -> drop":                              "as in text?",
-		"fn f(a: text|...) = app($a)\nx.example and f(\"A\"|none) -> drop":                    "as in text?",
-		"fn f(a: text|...) = app($a)\nx.example and f(\"A\"|1) -> drop":                       "a text goes here",
+		"fn f(a: text[]) = app($a)\nx.example and f(\"A\"|none) -> drop":                      "as in text?",
+		"fn f(a: text[]) = app($a)\nx.example and f(\"A\"|1) -> drop":                         "a text goes here",
 		"fn f(a: text?) = app($a)\nx.example":                                                 "a: text? = none",
-		"fn f(a: text|...?) = app($a)\nx.example":                                             "a: text|...? = none",
-		"fn f(a: text|..) = app($a)\nx.example":                                               "text|...",
-		"fn f(a: text|?) = app($a)\nx.example":                                                "text|...",
+		"fn f(a: text[]?) = app($a)\nx.example":                                               "a: text[]? = none",
+		"fn f(a: text[) = app($a)\nx.example":                                                 "no type",
+		"fn f(a: text[][]) = app($a)\nx.example":                                              "no type",
 		"fn f(a: text[?]) = app($a)\nx.example":                                               "",
-		"fn f(a: condition|...) = $a\nx.example":                                              "write condition",
-		"fn f(a: text|...) = network(\"x $a\")\nx.example and f(\"A\"|\"B\") -> drop":         "cannot stand inside",
+		"fn f(a: text[]) = -> replace($a, \"x\")\nx.example":                                  "takes one value",
+		"@rules 2\nx.example and network(\"A\"|\"B\") -> drop":                                "came with version 2.1",
+		"@rules 2\nx.example and connected(a.example|b.example) -> drop":                      "came with version 2.1",
+		"@rules 2\nx.example -> drop(for: none)":                                              "this came with version 2.1",
+		"@rules 2\nfn f(a: text[]) = app($a)\nx.example":                                      "came with version 2.1",
+		"@rules 2\nfn f(a: text? = none) = app($a)\nx.example":                                "came with version 2.1",
+		"@rules 2.2\nx.example":                                                               "newer version of Snake",
+		"@rules 1\nx.example":                                                                 "version 1",
+		"fn f(a: condition[]) = $a\nx.example":                                                "write condition",
 		"fn f(a: text, b: text? = none) = network(\"$a $b\")\nx.example and f(\"A\") -> drop": "none here",
 		"fn f(a: site? = none) = $a and port == 1\nf() -> drop":                               "this is none",
 		"fn f(a: number? = none) = port == $a\nx.example and f() -> drop":                     "a value goes here",
@@ -89,24 +98,24 @@ func TestOneOrMore(t *testing.T) {
 }
 
 func TestTypes(t *testing.T) {
-	for s, want := range map[string]Type{"text": {Name: "text"}, "text?": {Name: "text", Left: true}, "site|...": {Name: "site", Many: true},
-		"site?|...": {Name: "site", None: true, Many: true}, "site|...?": {Name: "site", Many: true, Left: true}, "site?|...?": {Name: "site", None: true, Many: true, Left: true}} {
+	for s, want := range map[string]Type{"text": {Name: "text"}, "text?": {Name: "text", Left: true}, "site[]": {Name: "site", Many: true},
+		"site?[]": {Name: "site", None: true, Many: true}, "site[]?": {Name: "site", Many: true, Left: true}, "site?[]?": {Name: "site", None: true, Many: true, Left: true}} {
 		got, err := ParseType(s)
 		if err != nil || got != want || got.String() != s {
 			t.Errorf("%s: %+v, %v", s, got, err)
 		}
 	}
-	for _, s := range []string{"", "str", "text??", "text|", "text|..", "text|...|...", "|...", "text|text", "text|...??"} {
+	for _, s := range []string{"", "str", "text??", "text[", "text[?]", "text[][]", "[]", "text|text", "text[]??", "text|...", "site<>"} {
 		if got, err := ParseType(s); err == nil {
 			t.Errorf("%q is %+v", s, got)
 		}
 	}
 	src := `x.example and network("A"|"B") -> drop`
-	if i := At(src, strings.Index(src, "network"), Connections); i == nil || i.Text != "network(name: text?|...): boolean" {
+	if i := At(src, strings.Index(src, "network"), Connections); i == nil || i.Text != "network(name: text?[]): boolean" {
 		t.Errorf("%+v", i)
 	}
-	src = "fn either(a: text, b: text?|...? = none) = app($a|$b)"
-	if f := Format("fn either(a: text, b: text? | ...? = none) = app($a | $b)"); f != src+"\n" {
+	src = "fn either(a: text, b: text?[]? = none) = app($a|$b)"
+	if f := Format("fn either(a: text, b: text?[ ] ? = none) = app($a | $b)"); f != src+"\n" {
 		t.Errorf("%q", f)
 	}
 	kinds := ""
@@ -115,7 +124,7 @@ func TestTypes(t *testing.T) {
 			kinds += src[s.Start:s.End] + " "
 		}
 	}
-	if kinds != "text text? ...? none " {
+	if kinds != "text text? [ ] ? none " {
 		t.Error(kinds)
 	}
 }

@@ -46,6 +46,10 @@ func TestLaws(t *testing.T) {
 		{"if as and", "if (C) {\n(A) -> drop\n}", "(A) and (C) -> drop"},
 		{"else as not", "if (C) {\n(A) -> drop\n} else {\n(B) -> drop\n}", "(A) and (C) -> drop\n(B) and not (C) -> drop"},
 		{"drop before route", "(A) -> drop\n(B) -> route", "(A) -> drop\n(B) and not (A) -> route"},
+		{"one of several", `(A) and network("H"|"I") -> drop`, `(A) and (network("H") or network("I")) -> drop`},
+		{"none of several", `(A) and not network("H"|"I") -> drop`, `(A) and not network("H") and not network("I") -> drop`},
+		{"several and none", `(A) and network("H"|none) -> drop`, `(A) and network("H") -> drop`},
+		{"own function", "fn f(n: text[]) = (A) or not network($n)\nf(\"H\"|\"I\") -> drop", "fn f(n: text[]) = (A) or not network($n)\nf(\"H\") or f(\"I\") -> drop"},
 	}
 	n := map[string]int{}
 	for range 8000 {
@@ -67,14 +71,23 @@ func TestLaws(t *testing.T) {
 				facts["protocol"] = Value{Kind: Word, Text: []string{"tcp", "udp"}[r.IntN(2)]}
 			}
 			if r.IntN(2) == 0 {
-				facts["network"] = Yes(r.IntN(2) == 0)
+				facts["H"] = Yes(r.IntN(2) == 0)
+			}
+			if r.IntN(2) == 0 {
+				facts["I"] = Yes(r.IntN(2) == 0)
 			}
 			on := Yes(r.IntN(2) == 0)
 			c := &Case{Names: []string{[]string{"a.example", "b.example", "www.a.example", "c.test", "x.www.a.example"}[r.IntN(5)]},
-				Ask: func(f string, _ map[string]*Node) (Value, bool) { v, ok := facts[f]; return v, ok },
+				Ask: func(f string, in map[string]*Node) (Value, bool) {
+					if f == "network" {
+						f = in["name"].Text
+					}
+					v, ok := facts[f]
+					return v, ok
+				},
 				Var: func(string) (Value, bool) { return on, true }}
 			p, q := x.Decide(c), y.Decide(c)
-			if strings.Contains(l.a+l.b, "\n") || strings.Contains(l.a, ",") {
+			if strings.Contains(l.a+l.b, "\n") && l.name != "own function" || strings.Contains(l.a, ",") {
 				// Of several lines one that is not known yet can come before one that
 				// fits: then the place waits, though both say the same.
 				if says(p) == says(q) || !p.Sure() || !q.Sure() {

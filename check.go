@@ -226,6 +226,7 @@ type checker struct {
 	free   map[*Node]bool
 	outIf  bool                        // a line with ! is in an if
 	more   func(s *Set, r *Rule) error // Place.Check
+	old    bool                        // the text is in version 2
 	late   bool                        // the arguments of an action: a text can wait for the request
 }
 
@@ -236,8 +237,8 @@ func Compile(src string, place *Place) (*Set, []error) { return compile(src, pla
 
 // compile is Compile. for_ is what @place has to say; nil: it does not matter.
 func compile(src string, place, for_ *Place) (*Set, []error) {
-	stmts, outs, errs := parse(src, for_)
-	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
+	stmts, outs, old, errs := parse(src, for_)
+	c := &checker{place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, errs: errs, old: old, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
@@ -362,7 +363,7 @@ func (c *checker) typed(n *Node, p param) error {
 	}
 	if many, ok := items(n); ok && p.typ.Name != "condition" {
 		if !p.typ.Many {
-			return errAt(n.tok, "%s: one %s goes here; for several the type is %s|...", p.name, p.typ.Name, p.typ.Name)
+			return errAt(n.tok, "%s: one %s goes here; for several the type is %s[]", p.name, p.typ.Name, p.typ.Name)
 		}
 		if n.Op == opSome && n.late && !p.typ.None {
 			return errAt(n.tok, "%s: none goes here only if the type says so with a ?, as in %s?", p.name, p.typ.Name)
@@ -1050,6 +1051,9 @@ func (c *checker) args(name string, params []Param, args []Arg, t token) ([]Arg,
 			}
 		}
 		if isNone(n, q.Kind) {
+			if err := newer(c.old, n.tok); err != nil {
+				return nil, err
+			}
 			if q.Must || !c.late { // app(none) would be any app
 				return nil, errAt(n.tok, "%s: none is nothing to ask for: leave it out, or write what it is", q.Name)
 			}
@@ -1478,7 +1482,7 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 		if err != nil {
 			return nil, err
 		}
-		return c.expand(fn.target, s, depth+1)
+		return c.share(n, fn, s, depth)
 	}
 	if n.Text == "site" { // for a path with signs of the language in it
 		if len(n.Args) == 1 && n.Args[0].Value.Op == OpText {

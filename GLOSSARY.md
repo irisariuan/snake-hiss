@@ -48,7 +48,7 @@ fact, an action or a type is missing here.
 | **Exclusion** | A rule with `!` in front. What fits it is left out, whatever the other rules say: a site, an app, or in the MITM tab with a path only those requests. | `!bank.example` |
 | **Block** | The rules between `{` and `}` behind an `if` or an `else`. | `if network("Home") {`<br>`nas.example`<br>`}` |
 | **Comment** | Text for people, from `#` to the end of the line. | `a.example # my own site` |
-| **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2` |
+| **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2.1` |
 | **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. In another place the rules are refused. | `@place mitm` |
 
 In a comparison stands one of these:
@@ -178,10 +178,10 @@ what stands in front of it:
 |---|---|---|
 | `text` | **one** | one text |
 | `text?` | **optional** | one text, or nothing |
-| `text\|...` | **one or more** | `"A"`, or `"A"\|"B"` |
-| `text\|...?` | **optional, one or more** | the same, or nothing at all |
-| `text?\|...` | **one or more optional ones** | `"A"\|none`: each can be nothing |
-| `text?\|...?` | **optional, one or more optional ones** | the same, and it can be left out |
+| `text[]` | **one or more** | `"A"`, or `"A"\|"B"` |
+| `text[]?` | **optional, one or more** | the same, or nothing at all |
+| `text?[]` | **one or more optional ones** | `"A"\|none`: each can be nothing |
+| `text?[]?` | **optional, one or more optional ones** | the same, and it can be left out |
 
 **`none`** is the written value for nothing. Where any value can go, as in a `var`, it is
 a word like others.
@@ -349,7 +349,7 @@ In MITM rules:
 | **`*`** | alone: every site that this policy takes | in a name: any text up to the next dot |
 | **`drop`** | in a policy: no connection at all | in the MITM tab: this request only |
 | **`redirect` and `rewrite`** | policy: connects to another site or address | MITM tab: asks for another path or address |
-| **version line and header** | `@rules 2`, above all rules | a header of a request or an answer, as `User-Agent` |
+| **version line and header** | `@rules 2.1`, above all rules | a header of a request or an answer, as `User-Agent` |
 
 ## What it was called in version 1
 
