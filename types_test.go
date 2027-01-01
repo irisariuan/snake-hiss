@@ -1,8 +1,10 @@
 package hiss
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // FUNC("A"|"B") is FUNC("A") or FUNC("B").
@@ -31,6 +33,8 @@ func TestOneOrMore(t *testing.T) {
 		"fn f(a: site[]) = not $a\nx.example and f(a.example|b.example) -> drop":                               `x.example and ((not a.example) or not b.example) -> drop`,
 		"const s = (a.example|b.example)\nfn f(x: site[] = $s) = not connected($x)\ny.example and f() -> drop": `y.example and ((not connected(a.example)) or not connected(b.example)) -> drop`,
 		"fn f(a: text[], b: text[], c: text[], d: text[], e: text[], g: text[], h: text[]) = app($a) or app($h)\nx.example and f(\"A\", \"A\", \"A\", \"A\", \"A\", \"A\", \"B\") -> drop": `x.example and (app("A") or app("B")) -> drop`,
+		"@rules 2\nconst a = \"Z\"\nfn f(a: text, b: text = \"$a\") = app($a) and device($b)\nx.example and f(\"Q\") -> drop":                                                              `x.example and (app("Q") and device("Q")) -> drop`,
+		"const a = \"Z\"\nfn f(a: text, b: text = \"$a\") = app($a) and device($b)\nx.example and f(\"Q\") -> drop":                                                                        `x.example and (app("Q") and device("Q")) -> drop`,
 		"fn stop(how: duration? = none) = -> drop(for: $how)\nx.example -> stop()":                                                                                                         `x.example -> drop`,
 		"fn stop(how: duration? = none) = -> drop(for: $how)\nx.example -> stop(1m)":                                                                                                       `x.example -> drop(for: 1m)`,
 		"x.example -> drop(for: none)": "x.example -> drop",
@@ -106,6 +110,33 @@ func TestOneOrMore(t *testing.T) {
 	}
 	// As before: a word like others, where any value can go.
 	must(t, "var m = none\nx.example and $m == none -> set($m, none)", Connections)
+}
+
+// What names stand for can be far more than the text: it is refused before it is
+// walked through.
+func TestDeep(t *testing.T) {
+	ones, ors := "1"+strings.Repeat("|1", 99), ""
+	calls, consts := "", "const s0 = a.example or b.example\n"
+	for i := 1; i < 5; i++ {
+		ors = strings.Repeat(fmt.Sprintf(" or $s%d", i-1), 99)
+		calls += fmt.Sprintf("fn c%d(a: number[]) = c%d(%s)\n", i, i-1, ones)
+		consts += fmt.Sprintf("const s%d = $s%d%s\n", i, i-1, ors)
+	}
+	for _, src := range []string{
+		"fn c0(a: number[]) = a.example or port == 1\n" + calls + "c4(" + ones + ") -> drop",
+		"fn c0(a: number[]) = a.example or port == 1\n" + calls + "if c4(" + ones + ") {\na.example\n}",
+		"fn c0(a: number[]) = a.example or b.example\n" + calls + "on connect(c4(" + ones + ")) -> drop",
+		"fn c0(a: number[]) = port == 1 or port == 2\n" + calls + "c4(" + ones + ")",
+		consts + "x.example and connected($s4) -> drop",
+		"@rules 2\nfn f(c: condition) = $c\n" + consts + "f($s4) -> drop",
+		"@rules 2\n" + consts + "$s4 -> drop",
+	} {
+		at := time.Now()
+		_, errs := Compile(src, Connections)
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), "too") && !strings.Contains(errs[0].Error(), "more than") || time.Since(at) > 5*time.Second {
+			t.Errorf("%d letters take %v: %v", len(src), time.Since(at), errs)
+		}
+	}
 }
 
 func TestTypes(t *testing.T) {

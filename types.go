@@ -101,25 +101,32 @@ func isNone(n *Node, k Kind) bool {
 	return n.Op == opNone || k != Any && (n.Op == OpFact || n.Op == OpWord) && n.Text == "none" && len(n.Args) == 0
 }
 
-// items are the values of a collection; one value is not a collection.
-func items(n *Node) ([]*Node, bool) {
+// items are the values of a collection; one value is not a collection. Of too many
+// not all are told.
+func items(n *Node) (out []*Node, ok bool) {
 	switch n.Op {
 	case opSome:
 		return n.Kids, true
 	case OpOr:
-		var out []*Node
-		for _, k := range n.Kids {
-			if in, ok := items(k); ok {
-				out = append(out, in...)
-			} else if k.Op == OpSite || k.Op == OpAddr || k.Op == OpNet {
-				out = append(out, k)
-			} else {
-				return nil, false
-			}
-		}
-		return out, true
+		ok = sitesOf(n, &out)
+		return out, ok
 	}
 	return nil, false
+}
+
+// sitesOf are the sites that or joins; false: there is something else in it.
+func sitesOf(n *Node, out *[]*Node) bool {
+	for _, k := range n.Kids {
+		switch {
+		case len(*out) > maxGroup:
+			return true
+		case k.Op == OpSite || k.Op == OpAddr || k.Op == OpNet:
+			*out = append(*out, k)
+		case k.Op != OpOr && k.Op != opSome || !sitesOf(k, out):
+			return false
+		}
+	}
+	return true
 }
 
 // collect works out the items of "A"|$b. Those that are none are left out.

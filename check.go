@@ -361,7 +361,11 @@ func (c *checker) typed(n *Node, p param) error {
 		}
 		return errAt(n.tok, "%s: none goes here only if the type says so with a ?, as in %s?", p.name, p.typ.Name)
 	}
-	if many, ok := items(n); ok && p.typ.Name != "condition" {
+	many, ok := []*Node(nil), false
+	if p.typ.Name != "condition" { // that can be a long one
+		many, ok = items(n)
+	}
+	if ok {
 		if !p.typ.Many {
 			return errAt(n.tok, "%s: one %s goes here; for several the type is %s[]", p.name, p.typ.Name, p.typ.Name)
 		}
@@ -377,7 +381,6 @@ func (c *checker) typed(n *Node, p param) error {
 		}
 		return nil
 	}
-	ok := false
 	switch p.typ.Name {
 	case "site":
 		ok = n.Op == OpSite
@@ -511,7 +514,7 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 				continue // neither branch: which one it would be is not known
 			}
 			if size(n) > maxAsked {
-				c.fail(errAt(n.tok, "the rules ask too much, with the conditions of the ifs around them"))
+				c.fail(tooMuch(n.tok))
 				continue
 			}
 			for i, list := range [][]*stmt{st.body, st.other} {
@@ -566,6 +569,9 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 		if n, err = c.expand(q.cond, c.consts, 0); err != nil {
 			return nil, err
 		}
+		if size(n) > maxAsked {
+			return nil, tooMuch(q.tok)
+		}
 	}
 	switch {
 	case len(st.do) == 0 && !st.out && (q.on != nil || asks(n)):
@@ -579,7 +585,7 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 	if k := size(r.Target); c.asked+k <= maxAsked {
 		c.asked += k
 	} else {
-		return nil, errAt(q.tok, "the rules ask too much, with the conditions of the ifs around them")
+		return nil, tooMuch(q.tok)
 	}
 	if x := bare(n, c.set.Vars); x != nil {
 		return nil, isBare(x)
@@ -661,6 +667,10 @@ func (c *checker) text(do []*Do) string {
 		}
 	}
 	return b.String()
+}
+
+func tooMuch(t token) error {
+	return errAt(t, "the rules ask too much, with the conditions of the ifs around them")
 }
 
 // size is how many nodes there are to ask.
@@ -862,6 +872,9 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 	of, err := c.expand(on.of, c.consts, 0)
 	if err != nil {
 		return nil, err
+	}
+	if size(of) > maxAsked {
+		return nil, tooMuch(on.of.tok)
 	}
 	if !only(of, t.Of == Target) {
 		return nil, errAt(on.of.tok, "in the parentheses of %s go only sites: conditions go behind it with and", t.Name)
@@ -1214,9 +1227,12 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 			if p.def == nil {
 				return nil, errAt(t, "%s lacks its %s", fn.name, p.name)
 			}
-			v, err := c.expandValue(p.def, c.consts, depth+1)
-			if err != nil {
-				return nil, err
+			v := p.def
+			if !c.old { // what it stands for can be several, or none
+				var err error
+				if v, err = c.expandValue(v, in, depth+1); err != nil {
+					return nil, err
+				}
 			}
 			if in.vals[p.name] = v; isNone(v, Text) {
 				in.vals[p.name] = &Node{Op: opNone, Text: "none", tok: t, m: &matcher{}}
