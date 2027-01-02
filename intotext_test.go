@@ -21,7 +21,7 @@ func TestIntoText(t *testing.T) {
 		{"@rules 2.2\nuse list \"B\"", Beside{Apps: []string{`app("Slack")`}, Lists: []string{"A", "B"}, ListsRoute: true}, "if app(\"Slack\") {\n  use list \"B\"\n  use list \"A\"\n}\n"},
 		{"@rules 2.2\na.example -> drop, prioritize(3)", Beside{Left: []string{`app("Safari")`}}, "a.example -> drop, prioritize(3)\n@place app {\n  app(\"Safari\") -> exclude, prioritize(3)\n}\n"},
 		{"@rules 2.1\na.example", Beside{Lists: []string{"A"}}, "a.example\nuse list \"A\"\n"},
-		{"", Beside{Lists: []string{"A"}, All: true}, "use list \"A\"\n"},
+		{"", Beside{Lists: []string{"A", "A"}, All: true}, "use list \"A\"\n"},
 		{"@rules 2.2\n@place mitm\na.example -> fake(\"\")", Beside{Lists: []string{"A"}}, "@place mitm {\n  a.example -> fake(\"\")\n}\nuse list \"A\"\n"},
 		{"@rules 2.2\na.example", Beside{Left: []string{`app("Safari")`}, Lists: []string{"A"}}, "a.example\n@place app {\n  !app(\"Safari\")\n}\nuse list \"A\"\n"},
 		{"@rules 2.2\nvar n = false\nuse x from extension \"e\"\non time(08:00) -> set($n, true)\nif $n { a.example }\n@place mitm {\n  a.example -> fake(\"\")\n}", slack,

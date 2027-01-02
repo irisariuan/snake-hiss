@@ -153,6 +153,7 @@ rules that take something count here: a `drop` or `set` for an app changes nothi
 
 - If the box has apps and All Traffic is on, the text gets `app("Slack")` alone on a line too.
 - These lines also count while All Traffic is on and the other rules are kept but not used.
+- Only the policy's own text says that. Such a line in a rule list is a rule like others.
 - While All Traffic is on, such a line says for whom it is, and is no rule of its own: the
   networks that the device is on stay out, as with the box. One with `prioritize` or `share:`,
   in a `sequence`, or beside an exclusion with a lower number, does more than that, so it stays a rule too: for its apps these networks

@@ -130,8 +130,9 @@ func IntoText(src string, b Beside) Upgraded {
 	}
 	lists := m.lists
 	for _, l := range b.Lists {
-		if !slices.ContainsFunc(s.Lists, func(u ListUse) bool { return u.Name == l }) {
-			lists = append(lists, useList+" "+quote(l, false))
+		use := useList + " " + quote(l, false)
+		if !slices.Contains(lists, use) && !slices.ContainsFunc(s.Lists, func(u ListUse) bool { return u.Name == l }) {
+			lists = append(lists, use)
 		}
 	}
 	if !limited {

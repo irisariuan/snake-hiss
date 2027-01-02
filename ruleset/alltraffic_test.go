@@ -61,6 +61,19 @@ func TestAllTraffic(t *testing.T) {
 			t.Errorf("%s: %q, want %q", text, got, want)
 		}
 	}
+	for list, want := range map[string][2]string{ // what a list says is no matter of whose traffic
+		"app('Slack') and b.example": {"aaaa", "aaaa"},
+		"app('Slack')":               {"raaa", "aaaa"},
+		"!app('Slack')":              {"-aaa", "aaaa"},
+	} {
+		d, errs := CompileHissLists([]string{"@rules 2.2\nb.example\nuse list \"L\"", "@rules 2.2\n" + list}, [][]string{nil, {"L"}}, nil, nil)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		if got := [2]string{answers(d.AllTraffic(true)), answers(d.AllTraffic(false))}; got != want {
+			t.Errorf("list %s: %q, want %q", list, got, want)
+		}
+	}
 	all := func(text string) string {
 		_, a := inHiss(t, "@rules 2.2\n"+text).Set().AllTraffic(false, "app", "device")
 		return a.Key()
