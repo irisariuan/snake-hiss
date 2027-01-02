@@ -4,6 +4,8 @@
  "\"{0}\" does not read as {1}": "“{0}”은(는) {1}이(가) 아닙니다",
  "\"{0}\" is no address": "“{0}”은(는) 주소가 아닙니다",
  "\"{0}\" is no function": "“{0}”(이)라는 함수가 없습니다",
+ "\"{0}\" is a path, no name": "“{0}”은(는) 이름이 아니라 경로입니다",
+ "\"{0}\" is no full path": "“{0}”은(는) 전체 경로가 아닙니다",
  "\"{0}\" is no number of a process": "“{0}”은(는) 프로세스 ID가 아닙니다",
  "\"{0}\" is no site and no fact: write {1}.example, or ={2} for a device with that name": "“{0}”은(는) 사이트도 조건 항목도 아닙니다. {1}.example로 쓰거나, 그 이름의 기기라면 ={2}로 쓰십시오",
  "\"{0}\" is none of {1}": "“{0}”은(는) 다음 중 하나가 아닙니다: {1}",

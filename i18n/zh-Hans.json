@@ -4,6 +4,8 @@
  "\"{0}\" does not read as {1}": "“{0}”不是 {1}",
  "\"{0}\" is no address": "“{0}”不是地址",
  "\"{0}\" is no function": "没有名为“{0}”的函数",
+ "\"{0}\" is a path, no name": "“{0}”是路径，不是名称",
+ "\"{0}\" is no full path": "“{0}”不是完整路径",
  "\"{0}\" is no number of a process": "“{0}”不是进程 ID",
  "\"{0}\" is no site and no fact: write {1}.example, or ={2} for a device with that name": "“{0}”既不是网站也不是条件项：请写 {1}.example；如果是同名设备，请写 ={2}",
  "\"{0}\" is none of {1}": "“{0}”不在可选值之中：{1}",
