@@ -1801,6 +1801,9 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 	if err := c.inLoop(name, at); err != nil {
 		return nil, err
 	}
+	if depth > maxDepth {
+		return nil, tooDeep(t)
+	}
 	switch {
 	case n.Op == OpText && n.Fills && !n.late:
 		return c.filled(n, at, depth+1)
@@ -1854,6 +1857,9 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 			if err := c.inLoop(n.Text, at); err != nil {
 				return nil, err
 			}
+			if depth > maxDepth {
+				return nil, tooDeep(n.tok)
+			}
 			return c.once(v, at, depth+1, true)
 		}
 	}
@@ -1905,6 +1911,10 @@ func (c *checker) grow(n int, t token) error {
 	return nil
 }
 
+func tooDeep(t token) error {
+	return errAt(t, "this goes too deep: at most %d levels", maxDepth)
+}
+
 func tooLarge(t token) error {
 	return errAt(t, "the rules are too large once their names are filled in")
 }
@@ -1917,7 +1927,7 @@ type made struct {
 // expand puts what they stand for in place of names, and compiles the rest.
 func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	if depth > maxDepth {
-		return nil, errAt(n.tok, "this goes too deep: at most %d levels", maxDepth)
+		return nil, tooDeep(n.tok)
 	}
 	if n.Op == opSome && n.m == nil {
 		var err error
