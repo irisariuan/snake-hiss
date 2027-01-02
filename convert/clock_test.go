@@ -271,7 +271,7 @@ func TestTimesLong(t *testing.T) {
 		s := compiled(t, text)
 		start := time.Now()
 		_, _, errs := ForRouterAll(s)
-		if d := time.Since(start); d > 20*time.Second {
+		if d := time.Since(start); d > time.Minute { // without -race at most 3 s
 			t.Errorf("%s: %v", name, d)
 		}
 		if refused := len(errs) > 0; refused == (name == "a large list" || name == "a long drop") {
