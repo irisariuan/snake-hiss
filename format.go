@@ -8,9 +8,168 @@ import (
 
 // Format gives a text the usual form: two spaces inside { }, one between
 // words, the arrows and the comments of lines that stand together in one
-// column. It never changes what a rule says; a text it cannot be sure of comes
-// back as it was.
+// column. Groups in a line that is too long stand below each other. It never changes
+// what a rule says; a text it cannot be sure of comes back as it was.
 func Format(src string) string {
+	out := format(src)
+	for range maxNested { // what stands where is only certain once it is formatted
+		apart := splitGroups(out)
+		if apart == out {
+			break
+		}
+		next := format(apart)
+		if next == out || !sameWords(out, next) {
+			break
+		}
+		out = next
+	}
+	return out
+}
+
+// maxLine is how long a line can be before its groups are split: one site or text of
+// (a.example|b.example) on each line.
+const maxLine = 80
+
+// maxSplit is how many groups a line can have so that they are split: for each one the
+// line is read again.
+const maxSplit = 500
+
+// splitGroups puts line ends into a formatted text, in the lines that are too long: in
+// each the outermost group, of several the longest, and then the next one if what is left
+// is still too long.
+func splitGroups(src string) string {
+	long := false
+	for l := range strings.SplitSeq(src, "\n") {
+		long = long || len(l) > maxLine && strings.Contains(l, "|")
+	}
+	if !long {
+		return src
+	}
+	toks, errs := lex(src)
+	if len(errs) > 0 {
+		return src
+	}
+	type group struct {
+		from, to, deep int   // its first and last token
+		ends           []int // the | and , in it, behind which a line can end
+		bar, done      bool
+	}
+	var out []byte
+	var open []int // the ( around, by token
+	head := -1     // the ( of a function that is made: its | stand between types
+	done := 0
+	for i := 0; i < len(toks); {
+		j := i // a line is toks[i:j]
+		in := map[int]*group{}
+		for ; j < len(toks); j++ {
+			t := toks[j]
+			if j > i && (toks[j-1].kind == tNewline || strings.Contains(src[toks[j-1].end:t.pos], "\n")) {
+				break
+			}
+			if t.kind != tPunct {
+				continue
+			}
+			k := len(open) - 1
+			switch t.text {
+			case "(", "[":
+				if j > 1 && toks[j-2].kind == tWord && toks[j-2].text == "fn" {
+					head = j
+				}
+				open = append(open, j)
+			case ")", "]":
+				if k >= 0 {
+					if g := in[open[k]]; g != nil {
+						g.to = j
+					}
+					open = open[:k]
+				}
+			case "|", ",":
+				if k >= 0 && open[k] != head {
+					g := in[open[k]]
+					if g == nil {
+						g = &group{from: open[k], to: -1, deep: k}
+						in[open[k]] = g
+					}
+					g.ends, g.bar = append(g.ends, j), g.bar || t.text == "|"
+				}
+			}
+		}
+		cut := map[int]bool{} // a line ends in front of this token
+		// fit looks at toks[from:to], that stand in one line.
+		var fit func(from, to, indent int)
+		fit = func(from, to, indent int) {
+			w := indent
+			for k := from; k < to; k++ {
+				if toks[k].kind == tNewline || toks[k].kind == tEOF {
+					continue
+				}
+				if k > from && toks[k-1].end < toks[k].pos {
+					w++
+				}
+				w += utf8.RuneCountInString(src[toks[k].pos:toks[k].end])
+			}
+			if w <= maxLine {
+				return
+			}
+			size := func(g *group) int {
+				last := g.to
+				if last < 0 || last >= to {
+					last = to - 1
+				}
+				return toks[last].end - toks[max(g.from, from)].pos
+			}
+			var best *group
+			for _, g := range in {
+				if g.done || !g.bar || g.ends[len(g.ends)-1] < from || g.ends[0] >= to {
+					continue
+				}
+				if best == nil || g.deep < best.deep || g.deep == best.deep && (size(g) > size(best) || size(g) == size(best) && g.from < best.from) {
+					best = g
+				}
+			}
+			if best == nil {
+				return
+			}
+			best.done = true
+			at := []int{from}
+			if best.from >= from {
+				at = append(at, best.from+1)
+			}
+			for _, b := range best.ends {
+				if b >= from && b < to-1 {
+					at = append(at, b+1)
+				}
+			}
+			if best.to > from && best.to < to {
+				at = append(at, best.to)
+			}
+			at = append(at, to)
+			for k := 1; k < len(at); k++ {
+				more := 0
+				if k > 1 {
+					cut[at[k-1]] = true
+					if k < len(at)-1 {
+						more = 2
+					}
+				}
+				fit(at[k-1], at[k], indent+more)
+			}
+		}
+		if len(in) <= maxSplit {
+			fit(i, j, toks[i].pos-1-strings.LastIndexByte(src[:toks[i].pos], '\n'))
+		}
+		for k := i + 1; k < j; k++ {
+			if cut[k] {
+				out = append(append(out, src[done:toks[k-1].end]...), '\n')
+				done = toks[k-1].end
+			}
+		}
+		i = max(j, i+1)
+	}
+	return string(append(out, src[done:]...))
+}
+
+func format(src string) string {
 	toks, errs := lex(src)
 	if len(errs) > 0 {
 		return src
@@ -34,15 +193,23 @@ func Format(src string) string {
 	}
 	out := f.done()
 	again, errs := lex(out)
-	if len(errs) > 0 || len(again) != len(toks) {
+	if len(errs) > 0 || !same(toks, again) {
 		return src
 	}
-	for i, t := range again {
-		if u := toks[i]; t.kind != u.kind || t.kind != tNewline && t.text != u.text || t.fold != u.fold {
-			return src
-		}
-	}
 	return out
+}
+
+func same(a, b []token) bool {
+	return slices.EqualFunc(a, b, func(t, u token) bool {
+		return t.kind == u.kind && (t.kind == tNewline || t.text == u.text) && t.fold == u.fold
+	})
+}
+
+// sameWords: two texts say the same, but for where their lines end inside of ( ).
+func sameWords(a, b string) bool {
+	x, errs := lex(a)
+	y, more := lex(b)
+	return len(errs)+len(more) == 0 && same(x, y)
 }
 
 type line struct {
