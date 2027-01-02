@@ -89,7 +89,7 @@ func TestOneOrMore(t *testing.T) {
 		"@rules 2\nconst a = b.example\non lookup($a|c.example) -> drop(for: 1m)":                                                 "came with version 2.1",
 		"const n = none\nfn f(a: text? = $n) = network(\"x $a\")\nx.example and f() -> drop":                                      "none here",
 		"const a = z.example\nfn f(a: site[], b: site = $a) = $a and not connected($b)\nx.example":                                "already something called a",
-		"@rules 2.2\nx.example":                                                                                                   "newer version of Snake",
+		"@rules 2.3\nx.example":                                                                                                   "newer version of Snake",
 		"@rules 1\nx.example":                                                                                                     "version 1",
 		"fn f(a: condition[]) = $a\nx.example":                                                                                    "write condition",
 		"fn f(a: text, b: text? = none) = network(\"$a $b\")\nx.example and f(\"A\") -> drop":                                     "none here",

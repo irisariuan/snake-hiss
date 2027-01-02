@@ -357,6 +357,7 @@
  "these rules are for the MITM tab, as @place mitm says: put them there": "@place mitm에 적힌 대로 이 규칙들은 MITM 탭용입니다. 그 탭에 넣으십시오",
  "these rules are not in version 2": "이 규칙은 버전 2가 아닙니다",
  "this came with version 2.1: write @rules 2.1 as the first line": "이것은 버전 2.1부터 있는 표기입니다. 첫 줄에 @rules 2.1이라고 쓰십시오",
+ "this came with version 2.2: write @rules 2.2 as the first line": "이것은 버전 2.2부터 있는 표기입니다. 첫 줄에 @rules 2.2이라고 쓰십시오",
  "this can never be": "이것은 절대 성립할 수 없습니다",
  "this can never be: no site fits all of it": "이것은 절대 성립할 수 없습니다. 모두에 맞는 사이트가 없습니다",
  "this cannot be read": "이것은 읽을 수 없습니다",
