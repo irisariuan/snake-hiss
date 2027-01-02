@@ -28,7 +28,7 @@ func Upgrade22(src string) (out Upgraded) {
 		had[t.text] = true
 	}
 	for _, d := range definitions(src) {
-		if f := functionOf(d.Name); d.Kind != "fn" || (f == nil || f.Sign) && d.Name != exclude && d.Name != cutWord || other[d.Name] != "" {
+		if f := functionOf(d.Name); d.Kind != "fn" || (f == nil || f.Sign) && !newAction(d.Name) || other[d.Name] != "" {
 			continue
 		}
 		name := "my_" + d.Name

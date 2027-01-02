@@ -1108,6 +1108,8 @@ type Ending struct {
 	// By are the names of the connection or lookup that started the rule. That connection
 	// goes on.
 	By []string
+	// Addr is where it goes, which tells it from others if By is empty.
+	Addr netip.Addr
 	// Fits reports whether a connection is one of them, by its names and where it goes.
 	Fits func(names []string, addr netip.Addr) bool
 }
@@ -1127,7 +1129,7 @@ func (p *program) end(a *asked, steps []hiss.Step) {
 	if s.Cut == nil {
 		return
 	}
-	e := Ending{Policy: a.policy, Device: a.f.Device, By: slices.Clone(a.f.Names)}
+	e := Ending{Policy: a.policy, Device: a.f.Device, By: slices.Clone(a.f.Names), Addr: a.f.Dst}
 	if e.Device == clockSets {
 		if e.Device, e.Everyone = "", true; s.Now().Sub(a.now) > lateCut {
 			return
@@ -1139,11 +1141,10 @@ func (p *program) end(a *asked, steps []hiss.Step) {
 			do = append(do, st.Do)
 		}
 	}
-	by := a.f.Dst
 	at := a.outs() // a list of a network that is not there has no address
 	e.Fits = func(names []string, addr netip.Addr) bool {
 		c := hiss.Case{Names: names, Addr: addr, Network: at.Network}
-		return slices.ContainsFunc(do, func(d *hiss.Do) bool { return p.set.Ends(d, e.By, by, &c) })
+		return slices.ContainsFunc(do, func(d *hiss.Do) bool { return p.set.Ends(d, e.By, e.Addr, &c) })
 	}
 	s.Cut(e)
 }

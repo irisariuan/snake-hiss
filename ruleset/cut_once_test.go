@@ -71,7 +71,7 @@ func TestCutOnce(t *testing.T) {
 	// A connection without a name is known by its address.
 	s, n := NewSessions(), 0
 	s.Cut = func(e Ending) {
-		if n++; !e.Fits(nil, netip.MustParseAddr("192.0.2.1")) || e.Fits(nil, netip.MustParseAddr("192.0.2.2")) {
+		if n++; e.Addr != netip.MustParseAddr("192.0.2.1") || !e.Fits(nil, netip.MustParseAddr("192.0.2.1")) || e.Fits(nil, netip.MustParseAddr("192.0.2.2")) {
 			t.Error("it ends another address")
 		}
 	}

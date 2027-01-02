@@ -430,7 +430,9 @@ func (c *completer) call() []Param {
 	if f := c.builtIn(name); f != nil {
 		return f.Params
 	}
-	return params(c.place, name, c.w.do && c.w.depth == 1)
+	at := *c.place
+	at.Actions = c.place.actions(c.old(), before22(c.src))
+	return params(&at, name, c.w.do && c.w.depth == 1)
 }
 
 func params(p *Place, name string, action bool) []Param {
