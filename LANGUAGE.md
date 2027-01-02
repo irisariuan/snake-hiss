@@ -951,5 +951,33 @@ version and above all rules; comments may stand above it:
 a.example/ads -> drop
 ```
 
+### Rules for apps
+
+From `@rules 2.2` on, rules that are for apps have a block of their own. A device that cannot
+tell apps apart, as an iPhone, an iPad or a router, leaves out this block and nothing else:
+
+<!-- check: both -->
+
+```
+@rules 2.2
+@place app {
+  app("Slack")
+  app("Steam") and games.example -> drop
+  !app("Safari")
+}
+
+@place policy {
+  work.example
+}
+```
+
+- They are policy rules, and count together with those of the other blocks: `work.example` is
+  for every app, and `app("Slack")` takes the whole app.
+- Every rule names an app. One that also fits without an app is refused, as `b.example` or
+  `not app("curl")`, since a device without apps would leave it out as well.
+- To limit sites to an app, write both: `app("Slack") and work.example`, or the sites in an
+  `if app("Slack") { }`.
+- `app(...)` can stand in the other blocks too. Where no app is known it is never a yes.
+
 A text in version 2 is for the place where it stands, and has no `@place`. With a file name
 `NAME.mitm.hiss`, `hiss check` and the language server take it for MITM rules.

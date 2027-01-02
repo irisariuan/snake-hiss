@@ -32,12 +32,80 @@ func goesIn(t token) *Place {
 	if t.kind != tWord {
 		return nil
 	}
+	if ofApps(t) {
+		return Connections
+	}
 	for _, p := range []*Place{Connections, Interception} {
 		if p.Word == t.text {
 			return p
 		}
 	}
 	return nil
+}
+
+// appWord behind @place begins rules of a policy that are all for apps, so that a device
+// that cannot tell apps apart leaves them out as a whole.
+const appWord = "app"
+
+func ofApps(t token) bool { return t.kind == tWord && t.text == appWord }
+
+// forApps says that these lines are for apps.
+func forApps(list []*stmt) {
+	for _, st := range list {
+		st.apps = true
+		forApps(st.body)
+		forApps(st.other)
+	}
+}
+
+// onlyApps: a rule with this target never fits where every app(...) is no. What else it
+// asks for is taken as not known.
+func onlyApps(n *Node) bool { return withoutApps(n) == No }
+
+func withoutApps(n *Node) Sure {
+	switch n.Op {
+	case OpFact:
+		if n.Text == "app" {
+			return No
+		}
+	case OpNot:
+		return not(withoutApps(n.Kids[0]))
+	case OpAnd:
+		out := YesSure
+		for _, k := range n.Kids {
+			out = min(out, withoutApps(k))
+		}
+		return out
+	case OpOr:
+		out := No
+		for _, k := range n.Kids {
+			out = max(out, withoutApps(k))
+		}
+		return out
+	}
+	return Maybe
+}
+
+// BlockOf is the word of a place block in a text, as "app", and where it stands.
+type BlockOf struct {
+	Word     string
+	Pos, End int
+}
+
+// Blocks are the place blocks of a text, from top to bottom. A text in which all goes to
+// one place, or a part that stands outside of all blocks, has none for that.
+func Blocks(src string) (out []BlockOf) {
+	list, _, _, _, _ := parse(src, nil)
+	for _, st := range list {
+		if st.what == "place" {
+			word := st.place.Word
+			if st.apps {
+				word = appWord
+			}
+			out = append(out, BlockOf{word, st.pos, st.end})
+		}
+	}
+	return out
 }
 
 // Placed is the place that a text says it is for, with @place above its rules; nil: it

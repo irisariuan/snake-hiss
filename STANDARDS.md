@@ -37,6 +37,10 @@ fact, action or type gets its line there.
 - `@place policy` and `@place mitm` say where the rules of a text go (2027-01-01). The
   line can be left out, and never changes what a rule means: it only refuses rules in
   the wrong place (2, 6).
+- `@place app { }` holds the policy rules that are for apps (2027-01-02). It is no third
+  place: it says which rules a device without apps leaves out, and each of them has to name
+  an app, so that leaving them out changes nothing else (8, 12). The apps stand in `app( )`
+  there too, as a bare name is a site everywhere (2).
 - `|` stands between several values of a fact too, and is shared out: `FUNC("A"|"B")` is
   `FUNC("A") or FUNC("B")` (2027-01-01). A type says whether it takes several, or none
   (5), and `none` never makes a rule count for more (6, 8).

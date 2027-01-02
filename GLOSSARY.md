@@ -56,6 +56,7 @@ fact, an action or a type is missing here.
 | **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2.1` |
 | **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. | `@place mitm` |
 | **Place block** | Rules with a place of their own: those between `{` and `}` go there, and all others are policy rules. | `@place mitm {`<br>`a.example`<br>`}` |
+| **App block** | A place block of policy rules that each name an app. A device that cannot tell apps apart leaves it out as a whole. | `@rules 2.2`<br>`@place app {`<br>`app("Slack")`<br>`}` |
 | **Global name** | A name that counts in the whole text. Every name is one, also without the word. | `global const nas = nas.example`<br>`$nas` |
 | **Local name** | A name that counts only in its place block: `local` in front of `const`, `var`, `fn` or `use`. | `@place mitm {`<br>`local const ads = "/ads/"`<br>`a.example and request_url contains $ads -> drop`<br>`}` |
 
