@@ -171,6 +171,7 @@ func TestCalcEdges(t *testing.T) {
 	for _, in := range []string{ // one mistake, told once
 		"fn f(n: number) = f($n) + 1\na.example and f(status) > 1 -> drop",
 		"fn f(n: number) = g($n) * 2\nfn g(n: number) = f($n)\na.example and g(1) == 2 -> drop",
+		"fn a() = highest(b(), 1)\nfn b() = lowest(a(), 2)\na.example and a() == 2 -> drop\na.example and b() == 2 -> drop",
 		"var v = $a\nconst a = $b\nconst b = $a\na.example",
 		"const a = status + $b\nconst b = $a + 1\na.example and $b > 1 -> drop",
 	} {

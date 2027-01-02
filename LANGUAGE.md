@@ -570,7 +570,8 @@ From version 2.2 on a value can be worked out of others:
   twice. All other values are those from before the match, as in every rule.
 - What a variable keeps of a request is written so that it is safe in a page, as `"$path"` is:
   a space is `%20` then, and `&` is `&amp;`. In `joined` and `with_default` a text of the rules
-  themselves stays as you wrote it, except a `&` at the end of one that `joined` gets. The
+  themselves stays as you wrote it, except a `&` with nothing, or only letters, digits and `#`, between it and the end of a text
+  that `joined` gets. The
   other functions mix the two, so there all of the result is written that way, and with a
   variable in it every `&` is. In `set`, a function gets a `&` that was kept as one sign; a
   comparison gets the text as it was kept. What a policy rule works out keeps its spaces.
