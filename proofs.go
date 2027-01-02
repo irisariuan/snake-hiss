@@ -92,7 +92,7 @@ func holding(rules ...*Rule) *so {
 
 // fixed is a value that is written in the text, or what a name there stands for.
 func (n *Node) fixed() bool {
-	return !n.Fills && n.Op != OpRef && n.Op != OpNot && n.m != nil && n.m.value.Kind != ""
+	return !n.Fills && n.Op != OpRef && n.Op != OpNot && n.Op != OpCalc && n.m != nil && n.m.value.Kind != ""
 }
 
 // prove finds out what the variables of the text can be. It begins with what they start
@@ -237,6 +237,12 @@ func (n *Node) Within() (out []string) {
 	}
 	if n.Op == OpRef {
 		return []string{n.Text}
+	}
+	if n.Op == OpCalc {
+		for _, k := range n.Kids {
+			out = append(out, k.Within()...)
+		}
+		return out
 	}
 	if n.Fills {
 		for _, m := range insideRe.FindAllString(n.Text, -1) {

@@ -248,7 +248,7 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 		}
 		of := itemsOf(v)
 		for _, k := range of {
-			if k.Op == OpRef || k.Op == OpRegex || k.Op == OpList || k.Fills { // wrong whatever the extension takes
+			if k.Op == OpRef || k.Op == OpCalc || k.Op == OpRegex || k.Op == OpList || k.Fills { // wrong whatever the extension takes
 				if _, err := c.value(k, nil); err != nil {
 					return nil, err
 				}

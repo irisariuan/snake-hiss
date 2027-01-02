@@ -296,7 +296,48 @@ func (c *completer) conditions(begin bool) {
 	for _, f := range c.place.facts(c.old()) {
 		c.add("keyword", f.Name, f.Doc)
 	}
+	if !before22(c.src) {
+		for _, f := range Functions() {
+			c.add("keyword", f.Name, f.Doc)
+		}
+	}
 	c.sites()
+}
+
+// worked suggests what a calculation with this kind of value, or set(...), can take:
+// facts and functions.
+func (c *completer) worked(k Kind) {
+	fits := func(x Kind) bool { return plainKind(x) == k || k == Any }
+	for _, f := range c.place.facts(c.old()) {
+		if fits(f.Kind) && (k != Any || f.Kind != Bool) && !slices.Contains(notWorked, f.Name) {
+			c.add("keyword", f.Name, f.Doc)
+		}
+	}
+	for _, f := range Functions() {
+		if fits(f.Gives) || f.Gives == Any {
+			c.add("keyword", f.Name, f.Doc)
+		}
+	}
+}
+
+// values are those of a parameter, with what can be worked out for it.
+func (c *completer) valuesOf(q *Param) {
+	c.values(q.Kind, q.Words)
+	name := c.w.calls[len(c.w.calls)-1].text
+	if before22(c.src) || q.Kind == Word {
+		return
+	}
+	if c.builtIn(name) != nil || name == "set" && q.Name == "to" {
+		c.worked(q.Kind)
+	}
+}
+
+// builtIn is the function of the language that is called here.
+func (c *completer) builtIn(name string) *Function {
+	if before22(c.src) || c.w.do && c.w.depth == 1 {
+		return nil
+	}
+	return functionOf(name)
 }
 
 // old: the text is in version 2.
@@ -358,6 +399,9 @@ func (c *completer) call() []Param {
 			return u.d.params()
 		}
 	}
+	if f := c.builtIn(name); f != nil {
+		return f.Params
+	}
 	return params(c.place, name, c.w.do && c.w.depth == 1)
 }
 
@@ -377,7 +421,7 @@ func (c *completer) arguments(list []Param, prev token) {
 			name = strings.TrimSuffix(prev.text, ":")
 		}
 		if q := find(list, name, func(q Param) string { return q.Name }); q != nil {
-			c.values(q.Kind, q.Words)
+			c.valuesOf(q)
 		}
 		return
 	}
@@ -412,7 +456,7 @@ func (c *completer) arguments(list []Param, prev token) {
 			continue
 		}
 		if at == n {
-			c.values(q.Kind, q.Words)
+			c.valuesOf(&q)
 		}
 		at++
 	}
@@ -615,6 +659,10 @@ func AtWith(src string, at int, place *Place, have Extensions) *Info {
 				info.Text, info.Defined = d.Line, &d
 				return info
 			}
+		}
+		if f := functionOf(name); f != nil && s.Kind == SpanFunction && !before22(src) {
+			info.Text, info.Doc = f.as(), f.Doc
+			return info
 		}
 		if !slices.Contains(place.Parts, name) {
 			return nil

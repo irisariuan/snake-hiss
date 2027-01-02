@@ -138,6 +138,7 @@ type words struct {
 	begun bool
 	equal bool    // behind the = of a definition
 	old   bool    // the text is in version 2
+	pre22 bool    // or in 2.1
 	use   bool    // it is a line that brings names of an extension in
 	calls []token // the name in front of each ( that is open
 	// In a place block: where the lines outside of it go, and how many { are open.
@@ -149,7 +150,7 @@ type words struct {
 
 // next begins a new line.
 func (w *words) next() {
-	*w = words{old: w.old, place: w.place, main: w.main, braces: w.braces, block: w.block, blocks: w.blocks}
+	*w = words{old: w.old, pre22: w.pre22, place: w.place, main: w.main, braces: w.braces, block: w.block, blocks: w.blocks}
 }
 
 // fact is the one with this name that the text can ask for; nil: none.
@@ -164,7 +165,9 @@ func (w *words) fact(name string) *Fact {
 func (w *words) pass(t token) {
 	if t.kind == tNewline || t.kind == tHead {
 		if t.kind == tHead {
-			if w.old = versionRe.FindString(t.text) == "2"; !w.old {
+			v := versionRe.FindString(t.text)
+			w.pre22 = v == "2" || v == "2.1"
+			if w.old = v == "2"; !w.old {
 				w.place = Connections // the text says itself what goes where
 			}
 		}
@@ -279,6 +282,10 @@ func (w *words) kind(toks []token, i int, text string) string {
 		return SpanValue
 	case w.inName():
 		return SpanSite
+	case w.calculates(text):
+		return SpanSign
+	case call && !w.pre22 && !(w.do && w.depth == 0) && w.first.text != "fn" && functionOf(text) != nil:
+		return SpanFunction
 	case w.header() && samples[strings.TrimSuffix(text, "?")] != nil && (w.prev.kind == tWord || text != toks[i].text), w.header() && text == "?" && w.prev.text == "]":
 		return SpanType
 	case text == "none" && w.depth > 0:
@@ -327,6 +334,15 @@ func (w *words) kind(toks []token, i int, text string) string {
 		return SpanValue
 	}
 	return SpanSite
+}
+
+// calculates: it is a sign between two values. * is one too where a value stands before it.
+func (w *words) calculates(text string) bool {
+	if w.pre22 || text != "+" && text != "-" && text != "*" {
+		return false
+	}
+	p := w.prev
+	return p.kind == tString || p.kind == tPunct && p.text == ")" || p.kind == tWord && !reserved[p.text] && !strings.HasSuffix(p.text, ":")
 }
 
 // compared: behind == and the like, or in the list there.

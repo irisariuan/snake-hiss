@@ -19,7 +19,7 @@ it does not, names the form that would.
 | 11 | **A list of names is a list of rules.** One name on a line works. | a plain list from elsewhere still loads | names need something around them |
 | 12 | **Same everywhere.** | it works on every platform, or is refused with the reason where it cannot | it is accepted and does nothing there |
 | 13 | **Never changes under a saved rule.** | what is saved means the same after an update | it does not: then it goes in the next version of the language |
-| 14 | **In the table.** Triggers, facts and actions are lines in `places.go`. | suggestions, colours, help and checks come from there, for every app | an app has its own list or its own parser |
+| 14 | **In the table.** Triggers, facts and actions are lines in `places.go`, functions in `calc.go`. | suggestions, colours, help and checks come from there, for every app | an app has its own list or its own parser |
 | 15 | **Passive.** What a rule does is triggered by the person, their traffic, or a time of day that they wrote down. A function only works out an answer. | it acts when traffic matches; memory that starts so (`var`, `for: 10m`) fits too. By the clock: something simple that the person could do with one tap and take back, as turning a policy on | it repeats in short steps, fetches or stores something: that is for an extension, which a rule can ask. By the clock: anything that blocks, sends or deletes by itself |
 | 16 | **Lawful.** A site or a condition is a set of connections, and the laws of sets hold for it: all ten rules of replacement, and that what stands over several is shared out to each. | its law stands in the tests, and holds for every answer, also "not known" | a short form means something else than the same written out |
 | 17 | **Everything is unordered.** An order exists only where you write it: with `then`, `sequence { }` or `else`. It is so for values, actions, lines and lists. | it is unordered, which is proven when it is saved, or it stands in one of these three | something happens first because it was written first |
@@ -53,6 +53,11 @@ fact, action or type gets its line there.
 
 - 1: `[]` and `?` in types are signs of their own (2027-01-01). They say at a glance
   how many values go there.
+- 1: `+`, `-` and `*` calculate, between two numbers only and with a space on both sides
+  (2027-01-02, from version 2.2 on). Everyone reads a sum so. All else that works a value
+  out is a function with a name, as `length(...)`, and needs no exception. `/` stays a part
+  of paths and regular expressions, so dividing is `divided(...)`. For texts there is no `+`:
+  `"$a$b"` and `joined(...)` say it (2, 3).
 
 ## The laws
 
@@ -61,6 +66,8 @@ and not known, and the short forms with random rules and connections. A new form
 law there before it is built. An exception is written down here, and one that could lower
 protection is not built.
 
+- A calculation of several values, as of headers with one name, is the calculation of each of
+  them. Of none comes none, but for `with_default`, and of what is not known nothing known.
 - While something is not known, `x or not x` is not known either, instead of always so, and
   the connection waits (8).
 - Contents of a body or a message go with no `not`: that a text is not in there is known only

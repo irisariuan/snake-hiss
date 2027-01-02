@@ -301,6 +301,34 @@ In MITM rules only:
 | `messages_received` | WebSocket messages that come back | `a.example and messages_received contains "secret" -> drop` |
 | `anywhere` | all of the request and the answer | `a.example and anywhere contains "secret" -> drop` |
 
+### Functions
+
+From version 2.2 on, in both places. A calculation is a function with its values, or two
+numbers with a sign between them. `T` is a text and `N` a number.
+
+| Name | What comes out | Example | Gives |
+|---|---|---|---|
+| `+` | both numbers together | `2 + 3` | `5` |
+| `-` | the first without the second | `2 - 3` | `-1` |
+| `*` | the one times the other | `2 * 3` | `6` |
+| `divided` | `N` divided `by` a number | `divided(7, by: 2)` | `3.5` |
+| `remainder` | what is left when `N` is divided `by` a number, from 0 on | `remainder(7, by: 2)` | `1` |
+| `rounded` | the next whole number, `to`: `nearest` (also without it; a half goes away from 0), `up` or `down` | `rounded(3.2, to: up)` | `4` |
+| `absolute` | `N` without its minus | `absolute(-3)` | `3` |
+| `lowest` | the lower of two numbers | `lowest(2, 3)` | `2` |
+| `highest` | the higher of two numbers | `highest(2, 3)` | `3` |
+| `number` | the number that `T` says; none if it says no number | `number("42")` | `42` |
+| `length` | how many letters `T` has | `length("news")` | `4` |
+| `count` | how often a text is in `T`, to the letter | `count("a-b-c", "-")` | `2` |
+| `lowercase` | `T` in small letters | `lowercase("News")` | `news` |
+| `uppercase` | `T` in capital letters | `uppercase("News")` | `NEWS` |
+| `trimmed` | `T` without spaces at its ends | `trimmed(" a ")` | `a` |
+| `slice` | the letters `from` one place `to` another, or to the end; -1 is the last | `slice("example", from: 1, to: 3)` | `exa` |
+| `item` | `T` divided `by` a text, the one `at` this place; -1 is the last; none if there is none | `item("a/b/c", by: "/", at: -1)` | `c` |
+| `replaced` | `T` with another text in place of each that is found | `replaced("a-b", "-", "+")` | `a+b` |
+| `joined` | two texts or numbers as one text, with `between` between them | `joined("a", 1, between: "-")` | `a-1` |
+| `with_default` | the value, or the second one if there is none | `with_default("a", "b")` | `a` |
+
 ### Actions
 
 In policy rules:

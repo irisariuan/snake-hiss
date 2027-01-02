@@ -1013,7 +1013,15 @@ func (p *program) do(a *asked, steps []hiss.Step) {
 func (p *program) values(a *asked, steps []hiss.Step) (set []varSet) {
 	for _, st := range steps {
 		if st.Do.Name == "set" {
-			if x, ok := newVar(p.set, st.Do, func(n *hiss.Node) (hiss.Value, bool) { return p.set.Eval(n, &a.c) }); ok {
+			plain := func(n *hiss.Node) (hiss.Value, bool) { return p.set.Eval(n, &a.c) }
+			value := func(n *hiss.Node) (hiss.Value, bool) {
+				if n.Op == hiss.OpCalc {
+					return p.set.Safely(n, &a.c, safe)
+				}
+				return plain(n)
+			}
+			if x, ok := newVar(p.set, st.Do, value, plain); ok {
+				x.safe = safe
 				set = append(set, x)
 			}
 		}
@@ -1021,19 +1029,29 @@ func (p *program) values(a *asked, steps []hiss.Step) (set []varSet) {
 	return set
 }
 
+// safe is for what a policy's rules work out. MITM rules can put that in a page, as both have
+// the variables outside of a block. Spaces and other letters can do no harm there.
+var safe = strings.NewReplacer("&", "&amp;", "<", "%3C", ">", "%3E", `"`, "%22", "'", "%27", "`", "%60").Replace
+
 func (p *program) give(a *asked, set []varSet) {
 	a.f.Sessions.setVars(varKey{policy: a.policy, device: a.f.Device}, set, p.set, a.now)
 }
 
-// newVar is what set(...) says. value works the new value out.
-func newVar(rules *hiss.Set, do *hiss.Do, value func(n *hiss.Node) (hiss.Value, bool)) (x varSet, ok bool) {
+// newVar is what set(...) says. value works the new value out, and plain tells a fact as it is.
+func newVar(rules *hiss.Set, do *hiss.Do, value, plain func(n *hiss.Node) (hiss.Value, bool)) (x varSet, ok bool) {
 	to := do.Arg("to")
 	x.name = do.Arg("var").Text
 	if turns(to) {
 		// Worked out when it is set: two at once turn it twice.
 		x.v.Kind, x.turn = hiss.Bool, to
+	} else if to.Op == hiss.OpCalc && slices.Contains(to.Within(), x.name) {
+		// So is $n + 1: two at once count twice. All else of it is known now.
+		if x.turn, ok = to.Own(x.name, plain); !ok {
+			return x, false
+		}
+		x.v.Kind = to.Value().Kind
 	} else {
-		if x.v, ok = value(to); !ok {
+		if x.v, ok = value(to); !ok || to.Op == hiss.OpCalc && x.v.Kind == "" { // nothing comes out: it stays as it is
 			return x, false
 		}
 		if len(x.v.List) > 0 { // several headers with that name
@@ -1055,11 +1073,13 @@ type Vars struct {
 	s   *Sessions
 	key varKey
 	set *hiss.Set
+	// Safe writes what a request or an answer says so that it can stand in a page.
+	Safe func(text string) string
 }
 
 // Vars are those of rules for this place. They end with the policy, see Prune.
 func (s *Sessions) Vars(policy int, device, place string, rules *hiss.Set) *Vars {
-	return &Vars{s, varKey{policy: policy, device: device, place: place}, rules}
+	return &Vars{s: s, key: varKey{policy: policy, device: device, place: place}, set: rules}
 }
 
 // Now tells them as they are now, for Case.Var.
@@ -1068,13 +1088,20 @@ func (v *Vars) Now() func(name string) (hiss.Value, bool) {
 	return func(name string) (hiss.Value, bool) { x, ok := now[name]; return x, ok }
 }
 
-// Do carries out a set(...). value works the new value out.
+// Do carries out a set(...). value works the new value out, and plain tells a fact as it is,
+// before it was made safe.
 //
 // was: "not $n" goes by value too, not by what $n is now.
-func (v *Vars) Do(do *hiss.Do, was bool, value func(n *hiss.Node) (hiss.Value, bool)) {
-	if x, ok := newVar(v.set, do, value); ok {
+func (v *Vars) Do(do *hiss.Do, was bool, value, plain func(n *hiss.Node) (hiss.Value, bool)) {
+	if x, ok := newVar(v.set, do, value, plain); ok {
+		x.safe = v.Safe
 		if was && x.turn != nil {
-			x.v, _ = value(x.turn)
+			if x.v, ok = value(x.turn); !ok || x.v.Kind == "" {
+				return
+			}
+			if len(x.v.List) > 0 {
+				x.v = x.v.List[0]
+			}
 			x.turn = nil
 		}
 		v.s.setVars(v.key, []varSet{x}, v.set, v.s.Now())
@@ -1432,8 +1459,9 @@ func (k varKey) of(rules *hiss.Set, name string) varKey {
 type varSet struct {
 	name string
 	v    hiss.Value
-	turn *hiss.Node    // instead of v
-	long time.Duration // 0: as long as Snake runs
+	turn *hiss.Node          // instead of v
+	safe func(string) string // for the texts that turn works out, see Set.Safely
+	long time.Duration       // 0: as long as Snake runs
 }
 
 // varsOf are the variables that were set and still hold. One that the rules now
@@ -1506,7 +1534,18 @@ func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set, now time.Tim
 	for _, x := range set {
 		v := varValue{v: x.v, at: now}
 		if x.turn != nil {
-			v.v, _ = rules.Eval(x.turn, &hiss.Case{Var: func(name string) (hiss.Value, bool) { v, ok := was[name]; return v, ok }})
+			at := &hiss.Case{Var: func(name string) (hiss.Value, bool) { v, ok := was[name]; return v, ok }}
+			if x.safe != nil && x.turn.Op == hiss.OpCalc {
+				v.v, _ = rules.Safely(x.turn, at, x.safe)
+			} else {
+				v.v, _ = rules.Eval(x.turn, at)
+			}
+			if len(v.v.List) > 0 {
+				v.v = v.v.List[0]
+			}
+			if v.v.Kind == "" { // nothing comes out: it stays as it is
+				continue
+			}
 		}
 		if x.long > 0 {
 			v.until = now.Add(x.long)

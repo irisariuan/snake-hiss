@@ -316,6 +316,7 @@ func (d *Rules) of(c Conn) *conn {
 	x := &conn{Rules: d, Conn: c}
 	if c.Sessions != nil && len(d.set.Vars) > 0 {
 		x.vars = c.Sessions.Vars(c.Policy, c.Device, hiss.Interception.Name, d.set)
+		x.vars.Safe = safe
 	}
 	return x
 }
@@ -862,7 +863,7 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 				return
 			}
 			sets.add(given{one, own, p.do, func(was bool) {
-				c.vars.Do(p.do, was, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, by, text) })
+				c.vars.Do(p.do, was, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, by, text) }, func(n *hiss.Node) (hiss.Value, bool) { return c.set.Eval(n, by) })
 			}}, does)
 		}
 	}
@@ -922,7 +923,7 @@ func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do
 				n = n.Kids[0]
 			}
 			// Only what turns itself goes by what is now, so two requests at once turn it twice.
-			x.set(n.Text != name || s.last[name] != nil)
+			x.set(!slices.Contains(n.Within(), name) || s.last[name] != nil)
 			if s.last == nil {
 				s.last = map[string]*hiss.Do{}
 			}
@@ -932,12 +933,17 @@ func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do
 	}
 }
 
+func safe(text string) string { return content.Safe(text, true) }
+
 // value is what a variable becomes. What is from the request or the answer is
 // written as $path is: the variable can be put into a page later.
 func (c *conn) value(n *hiss.Node, x *hiss.Case, text func(n *hiss.Node) (string, bool)) (v hiss.Value, ok bool) {
 	if n.Fills {
 		s, ok := text(n)
 		return hiss.Value{Kind: hiss.Text, Text: s}, ok
+	}
+	if n.Op == hiss.OpCalc {
+		return c.set.Safely(n, x, safe)
 	}
 	if v, ok = c.set.Eval(n, x); n.Op != hiss.OpFact {
 		return v, ok
@@ -946,7 +952,7 @@ func (c *conn) value(n *hiss.Node, x *hiss.Case, text func(n *hiss.Node) (string
 		v = v.List[0]
 	}
 	if v.Kind == hiss.Text {
-		v.Text = content.Safe(v.Text, true)
+		v.Text = safe(v.Text)
 	}
 	return v, ok
 }

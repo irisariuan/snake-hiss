@@ -41,6 +41,7 @@ type Node struct {
 	tok    token
 	called bool // ( ) stands behind its name
 	late   bool // Fills, and all else is filled in
+	from   Op   // what this value was, see Own
 
 	m *matcher // made by the check
 }
@@ -129,6 +130,8 @@ func before22(src string) bool {
 var (
 	nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	wordRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$`)
+	// belowRe is a number below 0, or a range from one.
+	belowRe = regexp.MustCompile(`^-[0-9]+(?:\.[0-9]+)?(?:\.\.-?[0-9]+(?:\.[0-9]+)?)?$`)
 )
 
 var reserved = map[string]bool{"and": true, "or": true, "not": true, "if": true, "else": true, "const": true, "var": true, "fn": true, "on": true, "contains": true, "matches": true, "in": true, "true": true, "false": true}
@@ -761,6 +764,9 @@ func (p *parser) unary() (*Node, error) {
 		return &Node{Op: OpNot, Kids: []*Node{k}, tok: t}, err
 	}
 	n, err := p.primary()
+	if err == nil {
+		n, err = p.sum(n)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -779,6 +785,15 @@ func (p *parser) unary() (*Node, error) {
 
 // value is what stands behind a comparison, or in a const or var.
 func (p *parser) value() (*Node, error) {
+	n, err := p.plain()
+	if err != nil {
+		return nil, err
+	}
+	return p.sum(n)
+}
+
+// plain is one without a sign for calculating.
+func (p *parser) plain() (*Node, error) {
 	t := p.cur()
 	if err := p.nested(t); err != nil {
 		return nil, err
@@ -799,7 +814,7 @@ func (p *parser) value() (*Node, error) {
 	}
 	if t.kind == tWord && t.text[0] != '$' && !p.nextIs("(") {
 		p.next()
-		if !wordRe.MatchString(t.text) {
+		if !wordRe.MatchString(t.text) && (p.pre22 || !belowRe.MatchString(t.text)) {
 			return nil, errAt(t, "%q needs quotation marks", t.text)
 		}
 		return &Node{Op: OpWord, Text: t.text, tok: t}, nil
@@ -826,7 +841,7 @@ func (p *parser) primary() (*Node, error) {
 	case tPunct:
 		if t.text == "[" {
 			p.i--
-			return p.value()
+			return p.plain()
 		}
 		if t.text != "(" {
 			return nil, errAt(t, "unexpected %q", t.text)
@@ -855,6 +870,9 @@ func (p *parser) group(t token, before string) (*Node, error) {
 			return nil, errAt(p.cur(), "a ) is missing")
 		}
 		if c := p.cur(); c.glued && c.kind == tWord {
+			if !p.pre22 && strings.IndexByte("+-*", c.text[0]) >= 0 {
+				return nil, noSpace(c)
+			}
 			return nil, errAt(c, "a path or a name behind ) needs only sites in the parentheses, as in (a.com|b.com)/news")
 		}
 		return n, nil

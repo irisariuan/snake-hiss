@@ -261,6 +261,8 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 			return c.unknown(n, neg)
 		}
 		return sure(v.Kind != "" && (v.Kind != Bool || v.Num != 0)) // param("id"): it is there
+	case OpCalc: // neither yes nor no, so no rule has one: see bare
+		return Maybe
 	case OpCompare:
 		v, ok := s.fact(n.Kids[0], c)
 		if !ok {
@@ -404,6 +406,14 @@ func (s *Set) fact(n *Node, c *asking) (Value, bool) {
 			}
 		}
 		return s.Vars[n.Text], true
+	}
+	if n.Op == OpCalc {
+		t, had := c.facts[n]
+		if !had {
+			t.v, t.ok = s.calculated(n, c)
+			c.keep(n, t)
+		}
+		return t.v, t.ok
 	}
 	if n.Op == OpCall {
 		if c.Call == nil {
@@ -947,7 +957,7 @@ func (s *Set) Walk(f func(n *Node)) {
 	for _, r := range s.Rules {
 		walk(r.Target)
 		for _, do := range r.Do {
-			if to := do.Arg("to"); do.Name == "set" && (to.Op == OpFact || to.Op == OpNot) {
+			if to := do.Arg("to"); do.Name == "set" && (to.Op == OpFact || to.Op == OpNot || to.Op == OpCalc) {
 				walk(to)
 			}
 		}
@@ -976,8 +986,8 @@ func (r *Rule) Key() string {
 func (s *Set) Eval(n *Node, c *Case) (v Value, ok bool) {
 	ask := &asking{Case: c}
 	switch n.Op {
-	case OpFact, OpRef:
-		if n.Op == OpRef || n.m.fact != nil {
+	case OpFact, OpRef, OpCalc:
+		if n.Op != OpFact || n.m.fact != nil {
 			return s.fact(n, ask)
 		}
 	case OpNot:

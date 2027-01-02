@@ -136,7 +136,7 @@ func leads(st *stmt, f func(name, what string, t token)) {
 			node(k, given && (n.Op == opSome || n.Op == OpElse) || n.Op == OpList || n.Op == OpCompare && i > 0)
 		}
 		for _, a := range n.Args {
-			node(a.Value, true)
+			node(a.Value, !a.Value.called || functionOf(n.Text) == nil)
 		}
 	}
 	for _, p := range st.params {

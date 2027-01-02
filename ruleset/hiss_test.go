@@ -504,6 +504,39 @@ func TestHissVars(t *testing.T) {
 	}
 }
 
+// Two requests at once that count both count, and what nothing comes out of is not set.
+func TestHissCounts(t *testing.T) {
+	s := NewSessions()
+	d := inHiss(t, "var n = 0\nvar who = 'me'\na.example -> set($n, $n + 1), set($who, joined($who, '!'))\nc.example -> set($n, number($who))\nb.example and $n * 2 == 202 and length($who) - 2 == 101 -> drop")
+	at := netip.MustParseAddr("192.0.2.1")
+	var wg sync.WaitGroup
+	for range 101 {
+		wg.Go(func() {
+			Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: s, Opening: true})
+		})
+	}
+	wg.Wait()
+	for range 2 {
+		if got := Match(1, []*Rules{d}, Flow{Names: []string{"b.example"}, Dst: at, Sessions: s}).short(); got != "drop" {
+			t.Error("counted 101 times:", got)
+		}
+		Match(1, []*Rules{d}, Flow{Names: []string{"c.example"}, Dst: at, Sessions: s, Opening: true})
+	}
+}
+
+// A variable outside of a block can be from a request, and go into a page.
+func TestHissCalculatesSafely(t *testing.T) {
+	s := NewSessions()
+	d := inHiss(t, "var v = ''\nvar w = ''\na.example -> set($v, slice($v, from: 1, to: 4)), set($w, slice($v, from: 2))")
+	k := varKey{policy: 1}
+	s.setVars(k, []varSet{{name: "v", v: hiss.Value{Kind: hiss.Text, Text: "abc&amp;#39;"}}}, d.hiss.set, s.Now())
+	Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: netip.MustParseAddr("192.0.2.1"), Sessions: s, Opening: true})
+	now := s.varsOf(k, d.hiss.set)
+	if now["v"].Text != "abc&amp;" || now["w"].Text != "bc&amp;#39;" {
+		t.Errorf("%+v", now)
+	}
+}
+
 func TestHissAbout(t *testing.T) {
 	for _, x := range []struct {
 		rules, app  string

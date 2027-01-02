@@ -528,6 +528,54 @@ shop.example and response_header("Content-Type") matches "text/html*"
 - `!=` is the same as `not ==`: of several headers with one name, none is that.
 - A path is known only in the MITM tab. In a policy a site with a path is refused.
 
+### Calculating
+
+From version 2.2 on a value can be worked out of others:
+
+<!-- check: both -->
+
+```
+@rules 2.2
+
+@place mitm {
+  const limit = 10 * 60
+  var visits = 0
+
+  shop.example -> set($visits, $visits + 1)
+  shop.example and $visits > $limit -> drop
+  shop.example and length(request_url) > 2000 -> drop
+  shop.example and item(lowercase(request_url), by: "/", at: -1) == "ads" -> drop
+  shop.example and number(response_header("Content-Length")) > 1000000 -> record
+}
+```
+
+- `+`, `-` and `*` stand between two numbers, with a space on both sides: `$n-1` would be a
+  name. `*` together with `+` or `-` needs parentheses, as in `($a + 1) * 2`.
+- The functions are in the [glossary](GLOSSARY.md#functions). A `fn` can be a calculation
+  too: `fn twice(n: number) = $n * 2`. Such a `fn` also takes what changes, as in
+  `twice(status)`, but one value only: not `text[]`.
+- It goes on the left of a comparison, in `set(...)`, and in another calculation. What is known
+  when saving, as `10 * 60`, goes wherever a number or a text does, also in a list and as the
+  first value of a `var`. To compare two that
+  change, write `$a - $b > 0`. To write what was worked out into a text, give it to a variable
+  first.
+- It can ask for what is a number or a text: not for a day or a time, nor for the contents of a
+  body or a message, nor for what an extension answers, as that can calculate by itself.
+- If a value is not there, as a header that was not sent, nothing comes out: then only `!=`
+  holds, and `set` leaves the variable as it is. `with_default(request_header("X-Id"), "none")`
+  says what it is instead. What is not known yet stays not known.
+- Of several headers with one name each is worked out, and one of them is enough for a
+  comparison. `set` takes the first.
+- `set($n, $n + 1)` adds to what `$n` is at that moment, so that two requests at once count
+  twice. All other values are those from before the match, as in every rule.
+- What a variable keeps of a request is written so that it is safe in a page, as `"$path"` is:
+  a space is `%20` then, and `&` is `&amp;`. In `joined` and `with_default` a text of the rules
+  themselves stays as you wrote it, except a `&` with nothing, or only letters, digits and `#`, between it and the end of a text
+  that `joined` gets. The
+  other functions mix the two, so there all of the result is written that way, and with a
+  variable in it every `&` is. In `set`, a function gets a `&` that was kept as one sign; a
+  comparison gets the text as it was kept. What a policy rule works out keeps its spaces.
+
 ## What a policy's rules remember and do not know
 
 - `for: 10m` keeps what a rule decided for that site at its address, for the device
@@ -631,6 +679,9 @@ without the condition.
 | rules in the MITM tab that do more than to open a site | 256 |
 | a text to look for in the contents | 1,024 letters |
 | a text to put there | 65,536 letters |
+| a number in a calculation | 9,007,199,254,740,991 up and down, where it stays; 6 digits behind the point |
+| a text in a calculation | 65,536 bytes; the rest is cut off |
+| a calculation | 256 values, with those of its names; if headers with one name give more than 256 combinations, or more than 1 MB of text, what comes out is not known |
 | regular expressions | about 260,000 steps together; `[a-z]{30}` has 120 |
 | what names and functions stand for | about 260,000 parts together; what is the same in each call counts once |
 | conditions | about 2 million parts together, those of an `if` counted again for each rule in it |
@@ -874,7 +925,8 @@ version 2.1.
 - `@rules 2.1` means all that `@rules 2` does, and has more: what came with it is listed in
   [VERSION-2.1.md](VERSION-2.1.md). A text with `@rules 2` stays as it is, and what it does not
   have yet is refused there with a hint.
-- `@rules 2.2` is being built: so far it means the same as `@rules 2.1`, and no app takes it yet.
+- `@rules 2.2` is being built, and no app takes it yet. It means all that `@rules 2.1` does, and
+  has [calculations](#calculating).
 
 ### From version 2 to version 2.1
 

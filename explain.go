@@ -100,7 +100,7 @@ func (s *Set) asked(n *Node, c *asking, names []string, neg bool, out *[]Asked) 
 	if f.Op == OpCompare {
 		f = f.Kids[0]
 	}
-	if f.Op == OpFact || f.Op == OpRef || f.Op == OpCall {
+	if f.Op == OpFact || f.Op == OpRef || f.Op == OpCall || f.Op == OpCalc {
 		var v Value
 		if v, a.Known = s.fact(f, c); a.Known {
 			a.Found = v.String()
@@ -131,6 +131,8 @@ func (n *Node) String() string {
 		return kids(" " + n.Text + " ")
 	case OpList:
 		return "[" + kids(", ") + "]"
+	case OpCalc:
+		return n.written()
 	case OpRef:
 		return "$" + shown(n.Text)
 	case OpText:

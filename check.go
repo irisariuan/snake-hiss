@@ -284,6 +284,7 @@ func (s *scope) get(name string) (*Node, *scope, bool) {
 }
 
 type checker struct {
+	later     []*stmt // vars that begin with what other names stand for, see firstValues
 	place     *Place
 	consts    *scope
 	fns       map[string]*stmt
@@ -353,6 +354,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	stmts, names := c.blocks(stmts, main)
 	c.names(names, true)
 	c.loops(names)
+	c.firstValues()
 	c.defined(names)
 	if whole {
 		c.set.shared = map[string]bool{}
@@ -472,7 +474,7 @@ func (c *checker) names(list []*stmt, outside bool) {
 			c.bring(st)
 		case c.known(st.name):
 			c.fail(errAt(at, "there is already something called %s", st.name))
-		case c.taken(shown(st.name)) || st.name == "site" || slices.Contains(parts, st.name):
+		case c.taken(shown(st.name)) || st.what == "fn" && !c.pre22 && functionOf(shown(st.name)) != nil || st.name == "site" || slices.Contains(parts, st.name):
 			c.fail(errAt(at, "%s means something already: choose another name", st.name))
 		case slices.ContainsFunc(st.params, func(p param) bool { return slices.Contains(parts, p.name) }):
 			c.fail(errAt(at, "%s are parts of the request: choose another name", strings.Join(parts, ", ")))
@@ -481,19 +483,44 @@ func (c *checker) names(list []*stmt, outside bool) {
 		case st.what == "fn":
 			c.fns[st.name] = st
 		default:
+			if op := st.target.Op; !c.pre22 && (op == OpCalc || op == OpRef || op == OpFact && st.target.called) {
+				c.set.Vars[st.name] = Value{}
+				c.later = append(c.later, st)
+				continue
+			}
 			v, err := c.value(st.target, nil)
 			if err != nil {
 				c.fail(err)
 				continue
 			}
 			if v.List != nil || v.Range || v.re != nil {
-				c.fail(errAt(st.target.tok, "a var has one value: a list, a range or a regular expression is for a const"))
+				c.fail(errAt(st.target.tok, oneValue))
 				continue
 			}
 			c.set.Vars[st.name] = v
 		}
 	}
 }
+
+// firstValues works out what the other vars begin with, once all names are known.
+func (c *checker) firstValues() {
+	for _, st := range c.later {
+		v, err := Value{}, error(nil)
+		n, err := c.expandValue(st.target, c.consts, 0)
+		if err == nil {
+			v, err = c.value(n, nil)
+		}
+		if err == nil && (v.List != nil || v.Range || v.re != nil) {
+			err = errAt(st.target.tok, oneValue)
+		}
+		if c.set.Vars[st.name] = v; err != nil {
+			delete(c.set.Vars, st.name)
+			c.fail(err)
+		}
+	}
+}
+
+const oneValue = "a var has one value: a list, a range or a regular expression is for a const"
 
 // samples are values of the types a parameter can have: a function is checked
 // with them where it is written, used or not.
@@ -564,6 +591,9 @@ func (c *checker) typed(n *Node, p param) error {
 	case "address":
 		ok = n.Op == OpAddr
 	case "condition":
+		if n.Op == OpCalc {
+			return isBare(n)
+		}
 		ok = n.m != nil && n.Op != OpText && n.Op != OpWord
 	default:
 		if n.Fills {
@@ -640,7 +670,17 @@ func (c *checker) stands(st *stmt) (err error) {
 		if err == nil && st.do != nil {
 			err = c.actions(&Rule{}, []*Do{{Name: st.name, Args: args, tok: token{pos: st.pos, end: st.end}}})
 		} else if err == nil {
-			_, err = c.expand(&Node{Op: OpFact, Text: st.name, Args: args}, c.consts, 0)
+			call := &Node{Op: OpFact, Text: st.name, Args: args, called: true}
+			if c.isCalc(call) {
+				for _, p := range st.params {
+					if p.typ.Many {
+						return errAt(p.tok, "%s: a calculation takes one value, so the type is %s, without []", p.name, p.typ.Name)
+					}
+				}
+				_, err = c.calculate(call, c.consts, 0)
+			} else {
+				_, err = c.expand(call, c.consts, 0)
+			}
 		}
 	}
 	return err
@@ -1098,7 +1138,7 @@ func (s *so) add(n *Node) bool {
 	}
 	s.yes[k] = true
 	switch {
-	case n.Op == OpCompare && n.Text == "==" && n.Kids[0].Op != OpCall && !(s.deep && slices.Contains(severalOf, n.Kids[0].Text)) && n.Kids[0].Text != "request_header" && n.Kids[0].Text != "response_header" && n.Kids[0].Text != "param":
+	case n.Op == OpCompare && n.Text == "==" && n.Kids[0].Op != OpCall && n.Kids[0].Op != OpCalc && !(s.deep && slices.Contains(severalOf, n.Kids[0].Text)) && n.Kids[0].Text != "request_header" && n.Kids[0].Text != "response_header" && n.Kids[0].Text != "param":
 		k, v := key(n.Kids[0]), n.m.value
 		if s.has(func(s *so) bool { w, ok := s.is[k]; return ok && (v.Text != w.Text || v.Num != w.Num) }) {
 			return true
@@ -1136,7 +1176,8 @@ func (s *so) has(f func(*so) bool) bool {
 }
 
 func isBare(x *Node) error {
-	return errAt(x.tok, "%s alone is neither yes nor no: compare it, as in %s == ...", x, x)
+	name := nameOf(x)
+	return errAt(x.tok, "%s alone is neither yes nor no: compare it, as in %s == ...", name, name)
 }
 
 // bare finds a number, text or word that stands where a yes or no goes. One
@@ -1153,6 +1194,8 @@ func bare(n *Node, vars map[string]Value) *Node {
 		if n.m.fact != nil && n.m.fact.Kind != Bool && len(n.m.fact.Params) == 0 {
 			return n
 		}
+	case OpCalc:
+		return n
 	case OpRef:
 		if vars[n.Text].Kind != Bool {
 			return n
@@ -1472,7 +1515,7 @@ func (c *checker) chained(d *Do) error {
 
 // kind is that of an argument, worked out now or when the rule is used.
 func (c *checker) kind(n *Node) Kind {
-	if n.Op == OpRef || n.Op == OpFact && n.m.fact == nil || n.Op == OpText || n.Op == OpWord {
+	if n.Op == OpRef || n.Op == OpCalc || n.Op == OpFact && n.m.fact == nil || n.Op == OpText || n.Op == OpWord {
 		return n.m.value.Kind
 	}
 	if n.Op == OpFact {
@@ -1530,6 +1573,9 @@ func (c *checker) args(name string, params []Param, args []Arg, t token, fact bo
 		}
 		if q.New && c.old {
 			return nil, newer(true, n.tok)
+		}
+		if n.Op == OpCalc && !(name == "set" && q.Kind == Any) {
+			return nil, errAt(a.Value.tok, "%s: this is worked out when the rule is used. Give it to a variable with set(...), and write that one here", q.Name)
 		}
 		if n, err = c.fits(n, *q); err != nil {
 			return nil, err
@@ -1641,7 +1687,7 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 		}
 		return n, nil
 	}
-	if n.m != nil && (n.Op == OpNot || n.Op == OpFact || n.Op == OpRef) { // worked out when the rule is used
+	if n.m != nil && (n.Op == OpNot || n.Op == OpFact || n.Op == OpRef || n.Op == OpCalc) { // worked out when the rule is used
 		if q.Kind == Any || q.Kind == Bool && c.kind(n) == Bool {
 			return n, nil
 		}
@@ -1697,7 +1743,12 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 		if err != nil {
 			return nil, err
 		}
-		if err := c.typed(v, fn.params[slices.IndexFunc(fn.params, func(p param) bool { return p.name == name })]); err != nil {
+		p := fn.params[slices.IndexFunc(fn.params, func(p param) bool { return p.name == name })]
+		if c.changes(v) && Kind(p.typ.Name) == plainKind(c.kind(v)) && fn.target != nil && c.isCalc(fn.target) {
+			in.vals[name] = v // it is worked out with what this is then
+			continue
+		}
+		if err := c.typed(v, p); err != nil {
 			return nil, err
 		}
 		if isNone(v, Text) {
@@ -1737,7 +1788,9 @@ func (c *checker) inside(text string, in *scope, t token, depth int) (string, er
 		}
 		n, e := c.named(strings.Trim(m, "${}"), in, t, depth)
 		if err = e; err == nil && n == nil {
-			err = errAt(t, "$%s changes while Snake runs: it cannot stand inside a name", strings.Trim(m, "${}"))
+			if err = errAt(t, "$%s changes while Snake runs: it cannot stand inside a name", strings.Trim(m, "${}")); !c.pre22 && gluedRe.MatchString(text) {
+				err = noSpace(t)
+			}
 		}
 		if err != nil {
 			return ""
@@ -1793,6 +1846,8 @@ func (c *checker) filled(n *Node, in *scope, depth int) (*Node, error) {
 	return &Node{Op: OpText, Text: out, Fills: late, late: late, tok: n.tok}, nil
 }
 
+const lateName = "$%s is worked out when the rule is used, so it cannot stand inside a text or a name: give it to a variable with set(...)"
+
 // named is the one name, word or text that $name stands for; nil: that is only
 // known when the rule is used.
 func (c *checker) named(name string, in *scope, t token, depth int) (*Node, error) {
@@ -1813,8 +1868,16 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 		return nil, tooDeep(t)
 	}
 	switch {
+	case c.isCalc(n):
+		x, err := c.calculate(n, at, depth+1)
+		if err == nil && x.Op == OpCalc {
+			err = errAt(t, lateName, name)
+		}
+		return x, err
 	case n.Op == OpText && n.Fills && !n.late:
 		return c.filled(n, at, depth+1)
+	case n.Op == OpCalc || n.Asks():
+		return nil, errAt(t, lateName, name)
 	case n.Op == opNone:
 		return nil, errAt(t, "$%s is none here, so it cannot stand inside a text or a name", name)
 	case n.Op == OpRef:
@@ -1830,6 +1893,8 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 	switch {
 	case n.m != nil: // done before, where its names mean something else
 		return n, nil
+	case c.isCalc(n):
+		return c.calculate(n, in, depth)
 	case n.Op == opSome:
 		return c.collect(n, in, depth)
 	case n.Op == OpElse:
@@ -1849,7 +1914,7 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 		out := *n
 		out.Kids = slices.Clone(n.Kids)
 		for i, k := range n.Kids {
-			if k.Op != OpText && k.Op != OpRef {
+			if k.Op != OpText && k.Op != OpRef && !c.isCalc(k) {
 				continue
 			}
 			var err error
@@ -1990,6 +2055,8 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 		return c.site(text, n.tok)
 	case OpRegex:
 		return c.site("/"+n.Text+"/", n.tok)
+	case OpCalc:
+		return nil, isBare(n)
 	case OpAddr, OpNet:
 		return address(n.Text, n.tok), nil
 	case OpFact:
@@ -2017,13 +2084,22 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 	if u := c.uses[n.Text]; u != nil {
 		return c.ask(n, u, in, depth)
 	}
+	if f := functionOf(n.Text); f != nil && !f.Sign && c.fact(n.Text) == nil && n.called {
+		if err := newer22(c.pre22, n.tok); err != nil {
+			return nil, err
+		}
+		if _, err := c.calculate(n, in, depth); err != nil { // that first
+			return nil, err
+		}
+		return nil, errAt(n.tok, "%s(...) alone is neither yes nor no: compare it, as in %s(...) == ...", n.Text, n.Text)
+	}
 	if n.Text == "site" { // for a path with signs of the language in it
-		if len(n.Args) == 1 && n.Args[0].Value.Op == OpText {
+		if len(n.Args) == 1 && (n.Args[0].Value.Op == OpText || c.isCalc(n.Args[0].Value)) {
 			v, err := c.expandValue(n.Args[0].Value, in, depth)
 			if err != nil {
 				return nil, err
 			}
-			if v.Fills {
+			if v.Fills || v.Op == OpCalc {
 				return nil, errAt(n.tok, "what site( ) names has to be known when saving")
 			}
 			return c.site(v.Text, n.tok)
@@ -2051,11 +2127,20 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 	return c.distribute(n, f, given)
 }
 
+const onlyFacts = "only a fact or a variable can be compared, as in method == POST"
+
 func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 	left := n.Kids[0]
-	l, err := c.expand(left, in, depth)
+	side := c.expand
+	if c.leads(left, in) {
+		side = c.expandValue
+	}
+	l, err := side(left, in, depth)
 	if err != nil {
 		return nil, err
+	}
+	if l.m == nil { // it was known when saving
+		return nil, errAt(left.tok, onlyFacts)
 	}
 	if l.m.asks || l.Op == OpCall {
 		// What is wrong with the value is so whatever the extension answers.
@@ -2091,8 +2176,8 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 		return c.compareAsked(n, l, right, v, map[string]*Node{})
 	}
 	var words []string
-	if l.m.fact == nil && l.Op != OpRef {
-		return nil, errAt(left.tok, "only a fact or a variable can be compared, as in method == POST")
+	if l.m.fact == nil && l.Op != OpRef && l.Op != OpCalc {
+		return nil, errAt(left.tok, onlyFacts)
 	}
 	if l.m.fact != nil {
 		words = l.m.fact.Words
@@ -2150,7 +2235,10 @@ func (c *checker) compareAsked(n, l, right *Node, v Value, done map[string]*Node
 
 // comparedTo is the comparison of l with what stands on the right, v, if they go together.
 func (c *checker) comparedTo(n, l, right *Node, v Value) (*Node, error) {
-	left := n.Kids[0]
+	left, name := n.Kids[0], n.Kids[0].Text
+	if l.Op == OpCalc {
+		name = l.brief()
+	}
 	want := l.m.value.Kind
 	if l.m.fact != nil {
 		want = l.m.fact.Kind
@@ -2164,26 +2252,26 @@ func (c *checker) comparedTo(n, l, right *Node, v Value) (*Node, error) {
 	case (n.Text == "in") != (v.List != nil || v.Range):
 		return nil, errAt(right.tok, "in goes with a list or a range, as in in [GET, POST] or in 400..499")
 	case n.Text == "matches" && !is(Text, Word):
-		return nil, errAt(left.tok, "%s is a %s: matches goes with a text; write %s in 400..499 for several", left.Text, want, left.Text)
+		return nil, errAt(left.tok, "%s is a %s: matches goes with a text; write %s in 400..499 for several", name, want, name)
 	case n.Text == "matches" && v.Kind != Text:
 		return nil, errAt(right.tok, `matches goes with "a text with *" or a /regular expression/`)
 	case n.Text != "matches" && slices.ContainsFunc(each, func(x Value) bool { return x.re != nil }):
-		return nil, errAt(right.tok, "a regular expression goes with matches, as in %s matches /.../", left.Text)
+		return nil, errAt(right.tok, "a regular expression goes with matches, as in %s matches /.../", name)
 	case n.Text == "contains" && (!is(Text) || v.Kind != Text):
 		return nil, errAt(right.tok, "contains goes with a text in quotation marks, and a fact that is a text")
 	case (n.Text[0] == '<' || n.Text[0] == '>') && !is(Number, Time, Long, Speed):
-		return nil, errAt(left.tok, "%s is a %s: only numbers and times are more or less", left.Text, want)
+		return nil, errAt(left.tok, "%s is a %s: only numbers and times are more or less", name, want)
 	}
 	for _, x := range each {
 		switch {
 		case n.Text != "matches" && want != x.Kind:
-			return nil, errAt(right.tok, "%s is a %s: this is a %s", left.Text, want, x.Kind)
+			return nil, errAt(right.tok, "%s is a %s: this is a %s", name, want, x.Kind)
 		case x.Range && x.Num > x.To && x.Kind != Time:
 			return nil, errAt(right.tok, "a range goes from the lower to the higher")
 		case l.m.fact != nil && l.m.fact.Max > 0 && max(x.Num, x.To) > l.m.fact.Max:
-			return nil, errAt(right.tok, "%s goes up to %v", left.Text, l.m.fact.Max)
+			return nil, errAt(right.tok, "%s goes up to %v", name, l.m.fact.Max)
 		case l.m.fact != nil && l.m.fact.Capitals && x.Text != strings.ToUpper(x.Text):
-			return nil, errAt(right.tok, "%s is in capital letters: write %s", left.Text, strings.ToUpper(x.Text))
+			return nil, errAt(right.tok, "%s is in capital letters: write %s", name, strings.ToUpper(x.Text))
 		}
 	}
 	if n.Text == "matches" && v.re == nil {
@@ -2260,6 +2348,9 @@ func address(text string, t token) *Node {
 // site compiles a pattern for names with its path.
 func (c *checker) site(text string, t token) (*Node, error) {
 	n := &Node{Op: OpSite, Text: text, tok: t, m: &matcher{more: noMore}}
+	if !c.pre22 && gluedNumbersRe.MatchString(text) {
+		return nil, noSpace(t)
+	}
 	if text == "" || text[0] == '!' {
 		return nil, errAt(t, "a site goes here, as in example.com")
 	}
@@ -2524,6 +2615,8 @@ var (
 
 func (c *checker) value(n *Node, words []string) (Value, error) {
 	switch n.Op {
+	case OpCalc:
+		return Value{}, errAt(n.tok, "what goes here has to be known when saving. To compare two that change, write their difference on the left, as in $a - $b > 0")
 	case OpCall:
 		return Value{}, isAnswer(n)
 	case OpText:
