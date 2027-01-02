@@ -16,8 +16,8 @@ import (
 //	a.example               -> set($x, true, for: renewed 10m)
 //	b.example and $x        -> route
 //
-// What started the rule does not wait for the variable: where it can be one of the sites
-// itself, as in (a|b) -> route(^^, ...), there is also
+// What started the rule does not wait for the variable. With ^^ the first line has the action
+// too, and where b.example can be what started it, there is also
 //
 //	a.example and b.example -> route
 const (
@@ -70,18 +70,18 @@ func toOthers(used string) bool {
 
 // onOthers takes the sites out of the actions of r: what is for other sites becomes
 // a set(...) here, and lines of their own in c.others.
-func (c *checker) onOthers(r *Rule, all []*Do) (out []*Do, err error) {
+func (c *checker) onOthers(r *Rule, whole []*Do) (out []*Do, err error) {
 	c.others = nil
 	if c.pre22 {
-		return all, nil
+		return whole, nil
 	}
 	var prio *Do
-	for _, d := range all {
+	for _, d := range whole {
 		if d.Name == prioritize {
 			prio = d
 		}
 	}
-	for _, d := range all {
+	for _, d := range whole {
 		a := c.action(d.Name)
 		if a == nil || !slices.ContainsFunc(a.Params, func(q Param) bool { return q.Name == sitesWord }) {
 			out = append(out, d)
@@ -109,29 +109,29 @@ func (c *checker) onOthers(r *Rule, all []*Do) (out []*Do, err error) {
 				rest = append(rest, x)
 			}
 		}
-		own := sites == nil
-		if own && time != nil && !isNone(time, Life) && !outlasts(a) {
+		own, all := sites == nil || isNone(sites, Target), false
+		var named *Node
+		if !own {
+			if own, all, named, err = c.sitesOf(r, sites); err != nil {
+				return nil, err
+			}
+		}
+		if named == nil && !all && time != nil && !isNone(time, Life) && !outlasts(a) {
 			if _, err := c.args(d.Name, a.Params, rest, d.tok, false); err != nil {
 				return nil, err
 			}
 			return nil, errAt(time.tok, "%s holds for its own site as long as the rule fits: for: goes with other sites, as in sites: b.example", d.Name)
 		}
-		var named *Node
-		if !own {
-			if own, named, err = c.sitesOf(r, sites); err != nil {
-				return nil, err
-			}
-		}
 		mine := *d
 		mine.Args = rest
-		if named == nil {
+		if named == nil && !(all && r.Target == nil) {
 			out = append(out, &mine)
 			continue
 		}
 		switch {
 		case r.Apps:
 			return nil, errAt(sites.tok, "here stand only rules for an app: what is done to other sites goes into @place policy { ... }")
-		case d.then || d.After != nil || slices.ContainsFunc(all, func(o *Do) bool { return o.After == d }):
+		case d.then || d.After != nil || slices.ContainsFunc(whole, func(o *Do) bool { return o.After == d }):
 			return nil, errAt(d.tok, "what is for other sites begins with their next connection: write a comma in place of then")
 		case time == nil || isNone(time, Life):
 			return nil, errAt(sites.tok, "this is not only the site that started the rule, so say how long it holds, as in for: renewed 10m. For as long as another site is connected write connected(b.example) and a.example -> ...")
@@ -158,13 +158,20 @@ func (c *checker) onOthers(r *Rule, all []*Do) (out []*Do, err error) {
 		if prio != nil {
 			then = append(then, prio)
 		}
+		if at := slices.IndexFunc(whole, func(o *Do) bool { return o != d && o.Name != prioritize }); d.Name == exclude && at >= 0 {
+			return nil, errAt(d.tok, "exclude leaves this to others, so nothing else is done in its line: only prioritize goes with it")
+		}
+		if all && !own && r.Trigger == c.place.Triggers[0].Name { // the first one does not wait for what is set
+			own, mine.Args = true, rest
+		}
 		sum := sha256.Sum256([]byte(r.Trigger + key(r.Target) + d.Name + key(named) + key(life)))
 		name := started + hex.EncodeToString(sum[:8])
 		c.set.Vars[name] = Yes(false)
 		is := &Node{Op: OpRef, Text: name, tok: d.tok}
 		out = append(out, &Do{Name: "set", tok: d.tok, Args: []Arg{{Name: "var", Value: is}, {Name: "to", Value: &Node{Op: OpFact, Text: "true", tok: d.tok}}, {Name: "for", Value: life}}})
 		c.others = append(c.others, other{named, is, then})
-		if own && d.Name == exclude { // in a line of its own
+		r.past = d.Name == exclude
+		if own && r.past { // in a line of its own
 			c.others = append(c.others, other{nil, r.Target, then})
 		} else if own {
 			out = append(out, &mine)
@@ -222,8 +229,8 @@ func (c *checker) rulesFor(st *stmt) (out []*Rule, err error) {
 }
 
 // sitesOf reads the sites of an action. own: the site that started the rule is one of
-// them. named are the others; nil: there are none.
-func (c *checker) sitesOf(r *Rule, n *Node) (own bool, named *Node, err error) {
+// them. every: ^^ is. named are the others; nil: there are none.
+func (c *checker) sitesOf(r *Rule, n *Node) (own, every bool, named *Node, err error) {
 	var all []*Node
 	var in func(n *Node) error
 	in = func(n *Node) error {
@@ -237,7 +244,7 @@ func (c *checker) sitesOf(r *Rule, n *Node) (own bool, named *Node, err error) {
 		case n.Op == opTrigger && n.Text == triggerSite:
 			own = true
 		case n.Op == opTrigger:
-			if r.Target == nil {
+			if every = true; r.Target == nil {
 				return nil
 			}
 			list := triggered(c.starting)
@@ -258,12 +265,12 @@ func (c *checker) sitesOf(r *Rule, n *Node) (own bool, named *Node, err error) {
 		return nil
 	}
 	if err := in(n); err != nil || len(all) == 0 {
-		return own, nil, err
+		return own, every, nil, err
 	}
 	if len(all) == 1 {
-		return own, all[0], nil
+		return own, every, all[0], nil
 	}
-	return own, &Node{Op: OpOr, any: true, Kids: all, tok: n.tok, m: newMatcher(more{})}, nil
+	return own, every, &Node{Op: OpOr, any: true, Kids: all, tok: n.tok, m: newMatcher(more{})}, nil
 }
 
 // triggered are the sites that a trigger names. What it leaves out with not is none of
@@ -272,38 +279,53 @@ func triggered(n *Node) (out []*Node) {
 	if n == nil {
 		return nil
 	}
-	switch n.Op {
-	case OpAnd:
-		return sitesAmong(n)
-	case OpOr:
+	if x, names := narrowed(n); names {
+		return []*Node{x}
+	}
+	if n.Op == OpAnd || n.Op == OpOr {
 		for _, k := range n.Kids {
 			out = append(out, triggered(k)...)
 		}
-	case OpSite, OpAddr, OpNet:
-		return []*Node{n}
 	}
 	return out
 }
 
-// sitesAmong: of conditions that all have to hold, each that names sites narrows the others
-// down, so they stay together.
-func sitesAmong(n *Node) []*Node {
+// narrowed is what n says of sites alone: each site that fits n fits it too. nil: n can fit
+// any. names: it names some, and does not only leave others out.
+func narrowed(n *Node) (sites *Node, names bool) {
+	switch n.Op {
+	case OpSite, OpAddr, OpNet:
+		return n, true
+	case OpNot:
+		if only(n, true) {
+			return n, false
+		}
+		return nil, false
+	case OpAnd, OpOr:
+	default:
+		return nil, false
+	}
 	var kids []*Node
-	some := false
+	all := n.Op == OpOr
 	for _, k := range n.Kids {
-		if only(k, true) {
-			kids = append(kids, k)
-			some = some || len(triggered(k)) > 0
-		} else if x := triggered(k); len(x) > 0 {
-			some = true
-			kids = append(kids, &Node{Op: OpOr, any: true, Kids: x, tok: k.tok, m: newMatcher(more{})})
+		x, is := narrowed(k)
+		switch {
+		case x == nil && n.Op == OpOr:
+			return nil, false
+		case x == nil:
+			continue
+		}
+		if kids = append(kids, x); n.Op == OpOr {
+			all = all && is
+		} else {
+			all = all || is
 		}
 	}
-	switch {
-	case !some:
-		return nil
-	case len(kids) == 1:
-		return kids
+	switch len(kids) {
+	case 0:
+		return nil, false
+	case 1:
+		return kids[0], all
 	}
-	return []*Node{{Op: OpAnd, Kids: kids, tok: n.tok, m: newMatcher(more{})}}
+	return &Node{Op: n.Op, any: n.any, Kids: kids, tok: n.tok, m: newMatcher(more{})}, all
 }

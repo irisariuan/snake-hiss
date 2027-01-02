@@ -89,6 +89,23 @@ func (s *Set) withoutStopped(list []*Rule) (rest []*Rule, by *Rule) {
 	return rest, by
 }
 
+// Past is what is done for a connection that is left out: an exclusion stops all but what
+// other exclusions are for, as in a.example -> exclude(sites: ^|b.example, for: fixed 1h).
+func (s *Set) Past(c *Case) (out []Step) {
+	if !s.past {
+		return nil
+	}
+	ask := &asking{Case: c}
+	for _, i := range s.index.near(c.Names) {
+		if r := s.Rules[i]; r.past && s.starts(r, c) && s.fits(r, ask) == YesSure {
+			for _, d := range r.Do {
+				out = append(out, Step{r, d})
+			}
+		}
+	}
+	return out
+}
+
 // Stops is the one action that an exclusion stops; "": all of them.
 func (r *Rule) Stops() string { return r.only }
 

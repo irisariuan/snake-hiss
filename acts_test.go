@@ -35,6 +35,12 @@ func TestSitesOfActions(t *testing.T) {
 		"a.example -> route(b.example, for: renewed 1m, share: global)":                  "share: goes with",
 		"a.example -> redirect(c.example, for: renewed 5m)":                              "goes with other sites",
 		"a.example -> exclude(for: renewed 5m)":                                          "goes with other sites",
+		"a.example -> exclude(sites: ^, for: renewed 5m)":                                "goes with other sites",
+		"a.example -> redirect(c.example, sites: ^|^, for: 5m)":                          "goes with other sites",
+		"a.example -> exclude(sites: ^|b.example, for: renewed 5m), route":               "only prioritize goes with it",
+		"a.example -> drop(none, for: renewed 5m)":                                       "",
+		"fn f() => exclude(sites: ^^, for: renewed 5m)\na.example|b.example -> f":        "",
+		"fn f() => exclude(sites: ^^, for: idle 5m)\na.example":                          "write renewed or fixed",
 		"a.example -> exclude(b.example, for: renewed 5m)":                               "behind sites:",
 		"app('Slack') -> drop(^^, for: renewed 1h)":                                      "names no site",
 		"not a.example -> drop(^^, for: renewed 1h)":                                     "names no site",
@@ -64,6 +70,28 @@ func TestSitesOfActions(t *testing.T) {
 	}
 }
 
+// ^^ is never less than what the trigger names.
+func TestTriggerSites(t *testing.T) {
+	for on, want := range map[string]string{
+		"(a.example|b.example) and (b.example or port == 443)":         "a.example|b.example",
+		"(a.example|b.example) and (b.example|c.example)":              "(a.example|b.example) and (b.example|c.example)",
+		"~ads and (x.example or port == 80)":                           "~ads",
+		"~ads and not x.example":                                       "~ads and not x.example",
+		"~ads and (not x.example or port == 80)":                       "~ads",
+		"~a and (app('x') or (b.example and port == 80))":              "~a",
+		"(a.example or port == 443) and app('x')":                      "a.example",
+		"(a.example and port == 80) or (b.example and not port == 80)": "a.example|b.example",
+		"a.example or app('x')":                                        "a.example",
+		"connected(c.example) and a.example":                           "a.example",
+	} {
+		s := must(t, "@rules 2.2\n"+on+" -> drop(^^, for: renewed 1m)", Connections)
+		of := must(t, "@rules 2.2\n"+want, Connections).Rules[0].Target
+		if got := s.Rules[len(s.Rules)-1].Target.Kids[0]; key(got) != key(of) && got.String() != of.String() {
+			t.Errorf("%s: %s, not %s", on, got, of)
+		}
+	}
+}
+
 func TestSitesNotInMITM(t *testing.T) {
 	_, _, errs := CompileBoth("@rules 2.2\n@place mitm {\na.example -> drop(b.example)\n}")
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "drop takes no") {
@@ -79,8 +107,8 @@ func TestSitesOfActionsAre(t *testing.T) {
 		"a.example -> route(^|b.example, for: fixed 10m), prioritize(4)": "var v = false\na.example -> set($v, true, for: fixed 10m), route(for: fixed 10m), prioritize(4)\nb.example and $v -> route, prioritize(4)",
 		"a.example -> exclude(sites: ^|b.example, for: renewed 10m)":     "var v = false\na.example -> set($v, true, for: renewed 10m)\nb.example and $v -> exclude\na.example -> exclude",
 		"on lookup(a.example) -> drop(b.example, for: renewed 10m)":      "var v = false\non lookup(a.example) -> set($v, true, for: renewed 10m)\nb.example and $v -> drop",
-		"(a.example|c.example) and port == 443 -> drop(^^, for: renewed 10m)": "var v = false\n(a.example|c.example) and port == 443 -> set($v, true, for: renewed 10m)\n" +
-			"(a.example|c.example) and $v -> drop\n(a.example|c.example) and port == 443 -> drop",
+		"(a.example|c.example) and port == 443 -> drop(^^, for: renewed 10m)": "var v = false\n(a.example|c.example) and port == 443 -> set($v, true, for: renewed 10m), drop\n" +
+			"(a.example|c.example) and $v -> drop",
 		"if network('Home') {\na.example -> redirect(c.example, port: 80, sites: b.example, for: renewed 10m)\n}": "var v = false\nif network('Home') {\na.example -> set($v, true, for: renewed 10m)\n}\nb.example and $v -> redirect(c.example, port: 80)",
 	} {
 		text := func(src string) string {

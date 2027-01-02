@@ -238,6 +238,7 @@ type Rule struct {
 	can      *proof   // what the variables of its text can be
 	start    *Trigger // what it starts with, if the line says so
 	made     bool     // by an action on other sites, see onOthers
+	past     bool     // its set(...) counts although the site is left out: it is for an exclude
 	plain    bool     // it asks no function of an extension
 }
 
@@ -262,6 +263,8 @@ type Set struct {
 	outside index
 	// contest: a line can come before one that leaves something out.
 	contest bool
+	// past: there is a rule that counts although the site is left out, see Past.
+	past bool
 	// whole is the set that these rules were joined to.
 	whole *Set
 	// shared are the vars that the rules of the other place have too.
@@ -398,6 +401,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	c.set.index = newIndex(c.set.Rules)
 	signs := 0 // the lines with !
 	for _, r := range c.set.Rules {
+		c.set.past = c.set.past || r.past
 		if r.Out {
 			c.set.leaving = append(c.set.leaving, r)
 			if src[r.Pos] == '!' {
@@ -439,7 +443,7 @@ func joined(sets []*Set, err error) (*Set, error) {
 	out := &Set{Vars: map[string]Value{}, shared: map[string]bool{}}
 	for i, s := range sets {
 		out.place, out.Lost = s.place, out.Lost || s.Lost
-		out.old = append(out.old, s.ordered(0))
+		out.old, out.past = append(out.old, s.ordered(0)), out.past || s.past
 		for _, r := range s.Rules {
 			r.Part = i
 		}
@@ -469,6 +473,7 @@ func joined(sets []*Set, err error) (*Set, error) {
 func (s *Set) Having(rules []*Rule) *Set {
 	out := &Set{Rules: rules, Vars: s.Vars, Lost: s.Lost, place: s.place, old: s.old, can: s.can, shared: s.shared, index: newIndex(rules)}
 	for _, r := range rules {
+		out.past = out.past || r.past
 		if r.Out {
 			out.leaving = append(out.leaving, r)
 		}
@@ -481,6 +486,9 @@ func (s *Set) Having(rules []*Rule) *Set {
 func (c *checker) fail(err error) {
 	if c.told[err] || c.often && err == c.tooOften {
 		return
+	}
+	if e, ok := err.(*Error); ok && !c.pre22 && slices.ContainsFunc(c.errs, func(o error) bool { o2, ok := o.(*Error); return ok && *o2 == *e }) {
+		return // of a line that an action on other sites made, or of a fn and its use
 	}
 	c.often = c.often || err == c.tooOften
 	c.errs = append(c.errs, err)

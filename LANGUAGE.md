@@ -756,8 +756,11 @@ video.example   ·  ├── routed for 1h ──┤
 | `^^` | all trigger sites | every site that the trigger names, whichever of them started the rule |
 | `a.example` | | a site, an address, a network, a group or a name of yours, with `\|` between several |
 
+- What `exclude` is for other sites counts although the first one is left out too, as with
+  `exclude(sites: ^|b.example, for: renewed 10m)`.
 - In `a.example, b.example -> ...` the comma makes two rules, so `^^` is one site in each.
-  What is behind `not` is left out of `^^`. If the trigger names no site, as `app("Slack")`,
+  What is behind `not` is left out of `^^`. What starts the rule without being named, as an app in
+  `a.example or app("Slack")`, still has the action done to it that once. If the trigger names no site, as `app("Slack")`,
   `^^` is refused.
 - Other sites need a `for:`: what started the rule is over at some time, and theirs is not.
   It is `renewed`, `fixed` or `forever`, which here is until Snake starts anew. `idle` is

@@ -33,7 +33,7 @@ func TestRouterVars(t *testing.T) {
 		"a.example -> set($n, $n + 1)":                              "",
 		"a.example -> route(b.example, for: renewed 1h)":            "if:<$started>;then:route:b.example",
 		"a.example -> drop(^|b.example, for: renewed 1h)":           "if:<$started>;then:drop:b.example\ndrop[ttl=1h]:a.example",
-		"(a.example|c.example) -> route(^^, for: renewed 1h)":       "if:<$started>;then:route:or:(a.example, c.example)\na.example\nc.example",
+		"(a.example|c.example) -> route(^^, for: renewed 1h)":       "a.example\nc.example\nif:<$started>;then:route:or:(a.example, c.example)",
 		// What cannot be done.
 		"a.example -> exclude(sites: b.example, for: renewed 1h)":             "!names of sites only",
 		"a.example -> redirect(c.example, sites: b.example, for: renewed 1h)": "!would count too late",

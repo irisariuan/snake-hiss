@@ -20,7 +20,7 @@ func TestSitesOfActions(t *testing.T) {
 		"a.example -> drop(b.example, for: fixed 10m)":                                         "var v = false\na.example -> set($v, true, for: fixed 10m)\nb.example and $v -> drop",
 		"a.example -> route(^|b.example, for: renewed 10m)\nc.example -> drop":                 "var v = false\na.example -> route(for: renewed 10m), set($v, true, for: renewed 10m)\nb.example and $v -> route\nc.example -> drop",
 		"(a.example|b.example) and port == 443 -> route(^^, for: renewed 10m)":                 "var v = false\n(a.example|b.example) and port == 443 -> set($v, true, for: renewed 10m)\n(a.example|b.example) and ($v or port == 443) -> route",
-		"c.example\na.example -> exclude(sites: ^|c.example, for: renewed 10m)\nb.example":     "var v = false\nc.example\na.example -> set($v, true, for: renewed 10m)\n!a.example\nc.example and $v -> exclude\nb.example",
+		"c.example\na.example -> exclude(sites: c.example, for: renewed 10m)\nb.example":       "var v = false\nc.example\na.example -> set($v, true, for: renewed 10m)\nc.example and $v -> exclude\nb.example",
 		"on lookup(a.example) -> route(b.example, for: renewed 10m)":                           "var v = false\non lookup(a.example) -> set($v, true, for: renewed 10m)\nb.example and $v -> route",
 		"a.example -> redirect(x.example, sites: b.example, for: forever)\nb.example -> route": "var v = false\na.example -> set($v, true)\nb.example and $v -> redirect(x.example)\nb.example -> route",
 		"a.example, c.example -> drop(b.example, for: renewed 10m), route\nb.example -> route": "var v = false\na.example|c.example -> route, set($v, true, for: renewed 10m)\nb.example and $v -> drop\nb.example -> route",
@@ -56,6 +56,45 @@ func TestSitesOfActions(t *testing.T) {
 		}
 		if did < 50 || did == 3000 {
 			t.Errorf("%s: only %d", short, did)
+		}
+	}
+}
+
+// What is left out stops the rest of the policy, but not that others are left out too.
+func TestExcludeOthers(t *testing.T) {
+	for rule, want := range map[string]string{ // of a.example, then b.example 4, 8 and 11 minutes later
+		"a.example -> exclude(sites: b.example, for: renewed 10m)":                                      "route leave leave route",
+		"a.example -> exclude(sites: ^|b.example, for: renewed 10m)":                                    "leave leave leave route",
+		"(a.example|b.example) and port == 443 -> exclude(sites: ^^, for: fixed 10m)":                   "leave leave leave route",
+		"a.example -> exclude(sites: **, for: renewed 10m)":                                             "leave leave leave route",
+		"a.example -> exclude(route, sites: ^|b.example, for: renewed 10m)":                             "leave leave leave route",
+		"!a.example\na.example -> exclude(sites: b.example, for: renewed 10m)":                          "leave leave leave route",
+		"a.example -> exclude(sites: ^|b.example, for: renewed 10m)\nb.example -> route, prioritize(1)": "leave route route route",
+	} {
+		now := time.Unix(1e9, 0)
+		s := NewSessions()
+		s.Now = func() time.Time { return now }
+		d := inHiss(t, "** -> route\n"+rule)
+		ask := func(name string, port float64) string {
+			f := Flow{Names: []string{name}, Dst: netip.MustParseAddr("192.0.2.1"), Opening: true, Sessions: s}
+			f.Facts = func(fact string, _ map[string]*hiss.Node) (hiss.Value, bool) {
+				return hiss.Value{Kind: hiss.Number, Num: port}, fact == "port"
+			}
+			switch Match(1, []*Rules{d}, f).What {
+			case Leave, None:
+				return "leave"
+			case Route:
+				return "route"
+			}
+			return "?"
+		}
+		got := ask("a.example", 443)
+		for _, m := range []time.Duration{4, 4, 3} {
+			now = now.Add(m * time.Minute)
+			got += " " + ask("b.example", 80)
+		}
+		if got != want {
+			t.Errorf("%s: %s", rule, got)
 		}
 	}
 }
