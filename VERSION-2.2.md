@@ -129,18 +129,23 @@ It goes away for policies in 2.2. Changing a policy shows its text first, as fro
   protection for an app hold too, where the box let it pass. The page says so before the change.
 
 **All Traffic** is about what the policy takes besides its rules. It goes by the lines that
-have only an app or a device, as `app("Slack")`, `!app("Safari")` or `device("tv")`:
+have only an app or a device, as `app("Slack")`, `!app("Safari")` or `device("tv")`. Only
+rules that take something count here: a `drop` or `set` for an app changes nothing about it.
 
 | In the text | All Traffic means |
 |---|---|
-| no rule for an app or a device | all traffic, as now |
+| no rule that takes an app or a device | all traffic, as now |
 | such lines | all traffic of those apps and devices |
 | only lines with `!` | all traffic but theirs; all traffic where the block is off |
-| apps or devices, but only with sites or conditions | nothing more than the rules |
-| apps, and the block is off here | nothing more than the rules, never that of every app (standard 8) |
+| takes apps or devices, but only with sites or conditions | nothing more than the rules |
+| takes apps, and the block is off here | nothing more than the rules, never that of every app (standard 8) |
 
 - If the box has apps and All Traffic is on, the text gets `app("Slack")` alone on a line too.
 - These lines also count while All Traffic is on and the other rules are kept but not used.
+- While All Traffic is on, such a line says for whom it is, and is no rule of its own: the
+  networks that the device is on stay out, as with the box.
+- A text in 2.1 with All Traffic, no apps in the box and a rule that takes an app only with
+  sites is not changed to 2.2. The page says which line.
 - This is the one exception to the law of blocks that are off (16).
 
 **The fields stay.** Add App, the lists of apps and the fields for sites write a new line into
