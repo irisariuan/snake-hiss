@@ -158,6 +158,8 @@ page gets no fields for apps, reads an app block and shows it as off.
 `use list "Work sites"` brings in a rule list. Inside of an `if` its policy rules count only
 while the `if` does, also its `!`.
 
+- The `if` asks for no site, as the list has its own. If the list has a rule
+  `on lookup(...)`, it asks for no port, protocol or extension either.
 - Its `const`, `var` and `fn`, its rules without a connection and its MITM block count as if
   the list were chosen for the policy: they never asked for an app.
 - The lists of a policy are those that its text names and those chosen beside it. One that is

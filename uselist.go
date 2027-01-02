@@ -14,9 +14,12 @@ import (
 //	}
 //
 // The text of the list is another one, which Snake gives together with that of the policy
-// (JoinLists). Its rules for connections count only where the line does. What starts a
-// rule of its own, on time(...) for instance, counts as if the line stood alone, as do its
-// names and its MITM block: there is no connection that the condition could be about.
+// (JoinLists). Its rules for connections and lookups count only where the line does. Those
+// without one, on time(...) for instance, count as if the line stood alone, as do its names
+// and its MITM block: there is nothing that the condition could be about.
+//
+// The condition is about who connects and how, never about a site: the sites are those of
+// the list, and which of its rules has the smaller one is known from its own text alone.
 
 const (
 	listWord = "list"
@@ -28,6 +31,7 @@ type ListUse struct {
 	Name string
 	// Block tells the { } of an if that it stands in from all others; 0: it stands in none.
 	// Only from ListUses.
+	// -1: that cannot be read.
 	Block    int
 	Pos, End int
 	// At and To are where the name stands, with its quotation marks.
@@ -68,6 +72,8 @@ func (c *checker) useList(st *stmt, cond *Node, had map[string]bool) {
 		c.fail(errAt(at, "a rule list can have rules for more than apps: it goes into @place policy { ... }"))
 	case c.seq > 0:
 		c.fail(errAt(at, "the rules of a list have no place in this order: write the line outside of sequence { }"))
+	case cond != nil && cond.first(isSite) != nil:
+		c.fail(errAt(at, "a rule list has its own sites: the if around it can ask for the app or the port, but not for a site"))
 	case had[u.Name]:
 		c.fail(errAt(at, "this rule list stands in the same { } already"))
 	default:
@@ -106,6 +112,14 @@ func ListUses(src string) (out []ListUse) {
 		}
 	}
 	walk(stmts, 0)
+	toks, _ := lex(src)
+	for i := range toks {
+		if isUseList(toks, i) && !slices.ContainsFunc(out, func(u ListUse) bool { return u.At == toks[i+2].pos }) {
+			t := toks[i+2]
+			out = append(out, ListUse{Name: t.text, Block: -1, Pos: toks[i].pos, End: t.end, At: t.pos, To: t.end})
+		}
+	}
+	slices.SortFunc(out, func(a, b ListUse) int { return a.Pos - b.Pos })
 	return out
 }
 
@@ -140,7 +154,9 @@ func JoinLists(names [][]string, sets ...*Set) (*Set, error) {
 			on = of
 		}
 		if len(on) > 0 {
-			s.onlyIf(on)
+			if err := s.onlyIf(on); err != nil {
+				return joined(sets, err)
+			}
 		}
 	}
 	for _, u := range own.Lists {
@@ -160,12 +176,13 @@ func (s *Set) usesOf(name string) (out []ListUse) {
 	return out
 }
 
-// onlyIf lets the rules for connections count only where one of these lines does.
-func (s *Set) onlyIf(uses []ListUse) {
+// onlyIf lets the rules for connections and lookups count only where one of these lines
+// does.
+func (s *Set) onlyIf(uses []ListUse) error {
 	any := &Node{Op: OpOr, m: newMatcher(more{})}
 	for _, u := range uses {
 		if u.cond == nil {
-			return
+			return nil
 		}
 		any.Kids = append(any.Kids, u.cond)
 	}
@@ -175,10 +192,19 @@ func (s *Set) onlyIf(uses []ListUse) {
 	}
 	asks := cond.first(func(n *Node) bool { return n.Op == OpCall }) != nil
 	for _, r := range s.Rules {
-		if r.Trigger != s.place.Triggers[0].Name {
+		t := r.start
+		if t == nil {
+			t = find(s.place.Triggers, r.Trigger, func(t Trigger) string { return t.Name })
+		}
+		if t.Of == Text || t.Of == Time { // no connection
 			continue
+		}
+		if x := cond.first(func(n *Node) bool { return unknownOn(t, n) }); x != nil && !r.Out {
+			u := uses[0]
+			return errAt(token{pos: u.Pos, end: u.End}, "the rule list %s has a rule on %s, and nothing is known of %s yet then", quote(u.Name, false), t.Name, x.Text)
 		}
 		r.Target = both(cond, r.Target)
 		r.plain = r.plain && !asks
 	}
+	return nil
 }

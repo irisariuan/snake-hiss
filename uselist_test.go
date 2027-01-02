@@ -25,7 +25,7 @@ func listed2(t *testing.T, names [][]string, texts ...string) (*Set, error) {
 // A list in an if counts as its rules would if they stood there.
 func TestUseList(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
-	conds := []string{`app("Slack")`, `!app("Slack")`, `app("Slack"|"Mail") and port == 443`, "b.example", `device("tv")`, "!(port == 80)"}
+	conds := []string{`app("Slack")`, `not app("Slack")`, `app("Slack"|"Mail") and port == 443`, "port == 22", `device("tv")`, "not (port == 80)"}
 	lines := []string{"a.example -> drop", "**.a.example", "b.example -> route(de)", "b.example -> redirect(c.example)", "!c.example", "port == 443 -> route(us)", "10.0.0.0/8 -> drop", "!(x.a.example)", "$k"}
 	pick := func(list []string) string { return list[r.IntN(len(list))] }
 	text := func() string {
@@ -127,6 +127,9 @@ func TestUseListMistakes(t *testing.T) {
 			t.Error(f)
 		}
 	}
+	if _, errs := Compile("@rules 2.2\nif app(\"x\") and not a.example { use list \"A\" }", Connections); len(errs) != 1 || !strings.Contains(errs[0].Error(), "its own sites") {
+		t.Error(errs)
+	}
 	own := "@rules 2.2\nif app(\"x\") { use list \"A\" }\nuse list \"B\""
 	if _, err := listed2(t, [][]string{nil, {"A"}}, own, "a.example"); err == nil || !strings.Contains(err.Error(), `no rule list called "B"`) {
 		t.Error(err)
@@ -148,8 +151,18 @@ func TestUseListMistakes(t *testing.T) {
 	if len(uses) != 3 || uses[0].Block != 0 || uses[1].Block == uses[2].Block || uses[2].Name != "A" {
 		t.Error(uses)
 	}
+	if uses := ListUses("@rules 2.2\nif app(\"x\") and { use list \"A\" }"); len(uses) != 1 || uses[0].Name != "A" || uses[0].Block != -1 {
+		t.Error(uses)
+	}
+	set, err := listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif app(\"x\") { use list \"A\" }", "@rules 2.2\non lookup(a.example) -> drop(for: 10m)")
+	if err != nil || !strings.Contains(set.Rules[0].Target.String(), "app") {
+		t.Error(err, set.Rules[0].Target)
+	}
+	if _, err = listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif port == 1 { use list \"A\" }", "@rules 2.2\non lookup(a.example) -> drop(for: 10m)"); err == nil || !strings.Contains(err.Error(), "has a rule on lookup") {
+		t.Error(err)
+	}
 	// A rule without a connection asks for no app.
-	set, err := listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif app(\"x\") { use list \"A\" }", "@rules 2.2\nvar n = 0\non join(\"Home\") -> set($n, 1)\na.example")
+	set, err = listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif app(\"x\") { use list \"A\" }", "@rules 2.2\nvar n = 0\non join(\"Home\") -> set($n, 1)\na.example")
 	if err != nil || strings.Contains(set.Rules[0].Target.String(), "app") || !strings.Contains(set.Rules[1].Target.String(), "app") {
 		t.Error(err, set.Rules[0].Target, set.Rules[1].Target)
 	}

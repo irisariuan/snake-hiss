@@ -459,10 +459,12 @@ if app("Slack") {
 }
 ```
 
-- In an `if` the rules of the list for connections count only while the `if` does, also those
-  with `!`.
-- Its names, its rules that start with something else, as `on time(8:00)`, and its
-  `@place mitm` block count as if the line stood in no `if`.
+- In an `if` the rules of the list for connections and lookups count only while the `if` does,
+  also those with `!`.
+- Its names, its rules without a connection, as `on time(8:00)`, and its `@place mitm` block
+  count as if the line stood in no `if`.
+- The `if` can ask for the app, the device, the port and the like, but not for a site: the
+  sites are those of the list.
 - Several lines for one list in several blocks: it counts where one of them does.
 - The line stands in the rules of a policy, outside of `sequence { }`. A rule list cannot
   bring in another one.

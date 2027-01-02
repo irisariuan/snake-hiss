@@ -728,7 +728,7 @@ func (c *checker) tooEarly(r *Rule) *Node {
 	}
 	var in func(n *Node) *Node
 	in = func(n *Node) *Node {
-		if n.Op == OpFact && slices.Contains(t.Without, n.Text) || n.Op == OpCall && slices.Contains(t.Without, "extension") {
+		if unknownOn(t, n) {
 			return n
 		}
 		for _, k := range n.Kids {
@@ -755,7 +755,14 @@ func (c *checker) noSite(r *Rule) *Node {
 	if t == nil || t.Of != Text && t.Of != Time || r.Out {
 		return nil
 	}
-	return r.Target.first(func(n *Node) bool { return n.Op == OpSite || n.Op == OpAddr || n.Op == OpNet })
+	return r.Target.first(isSite)
+}
+
+func isSite(n *Node) bool { return n.Op == OpSite || n.Op == OpAddr || n.Op == OpNet }
+
+// unknownOn: n asks for what a trigger knows nothing of.
+func unknownOn(t *Trigger, n *Node) bool {
+	return n.Op == OpFact && slices.Contains(t.Without, n.Text) || n.Op == OpCall && slices.Contains(t.Without, "extension")
 }
 
 // first is the first part of a node that is so.
