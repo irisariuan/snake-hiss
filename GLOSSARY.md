@@ -10,15 +10,56 @@ those of the product in the
 `doc_test.go` reads every example with the real checker, and tells when a trigger, a
 fact, an action or a type is missing here.
 
-1. [The parts of a rule](#the-parts-of-a-rule)
-2. [Collections](#collections)
-3. [Distributive rules](#distributive-rules)
-4. [Names that you give](#names-that-you-give)
-5. [Types](#types)
-6. [How a rule is decided](#how-a-rule-is-decided)
-7. [All triggers, facts and actions](#all-triggers-facts-and-actions)
-8. [Easy to mix up](#easy-to-mix-up)
-9. [What it was called in version 1](#what-it-was-called-in-version-1)
+1. [Statements](#statements)
+2. [The parts of a rule](#the-parts-of-a-rule)
+3. [Collections](#collections)
+4. [Distributive rules](#distributive-rules)
+5. [Names that you give](#names-that-you-give)
+6. [Types](#types)
+7. [How a rule is decided](#how-a-rule-is-decided)
+8. [All triggers, facts and actions](#all-triggers-facts-and-actions)
+9. [Easy to mix up](#easy-to-mix-up)
+10. [What it was called in version 1](#what-it-was-called-in-version-1)
+
+## Statements
+
+A text in Hiss is made of **statements**. There are three kinds:
+
+```
+                      statement
+       ┌──────────────────┼──────────────────┐
+     marker           definition            rule
+   begins with @      makes a name     trigger -> action
+       │                  │
+  ┌────┴────┐      ┌──────┼────────┐
+ version  place    │   function    use
+  line    line     │  definition   line
+               assignment
+```
+
+<!-- check: connections -->
+
+| Name | What it is | Example |
+|---|---|---|
+| **Statement** | One thing that a text says. It is a marker, a definition or a rule. | `a.example -> drop` |
+| **Marker** | It begins with `@` and says something about the text or the rules in it: their version, or where they go. | `@rules 2.1` |
+| **Definition** | It makes a name for later, and does nothing by itself. | `const shop = a.example`<br>`$shop -> drop` |
+| **Assignment** | A definition with a value: `const` or `var`, the name, `=` and the value. For a `var` it is the value to begin with. | `var guests = false`<br>`$guests and bank.example -> drop` |
+| **Function definition** | A definition with parameters: `fn`. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
+| **Rule** | One instruction, as `trigger -> action`. It may go over several lines. | `ads.example -> drop` |
+
+Two forms of a rule have no `->`: `a.example` has the default action, and `!a.example` is
+an exclusion.
+
+The rest is no kind of its own:
+
+| What | What it is |
+|---|---|
+| `if`, `else`, `sequence { }` | They hold rules, and say when or in which order these count. |
+| `@place mitm { }` | A marker that holds statements of its own. |
+| `use over_limit from extension "..."` | A definition: it makes a name that the extension explains. |
+| `use list "..."` | It stands for the rules of the list. |
+| `# ...` | A comment is for people and says nothing to Snake. |
 
 ## The parts of a rule
 
@@ -36,7 +77,6 @@ fact, an action or a type is missing here.
 
 | Name | What it is | Example |
 |---|---|---|
-| **Rule** | One instruction: a trigger, and what to do. It may go over several lines. | `ads.example -> drop` |
 | **Trigger** | What starts a rule. A site alone is short for `on connect(SITE)`, and in the MITM tab for `on request(SITE)`. | `on connect(a.example) -> drop` |
 | **Condition** | What has to be so for the rule to count: behind `and`, behind `if`, or alone in place of a site. | `a.example and port == 443` |
 | **Fact** | Something that Snake knows and a condition can ask for. | `a.example and network("Home")` |
@@ -53,9 +93,9 @@ fact, an action or a type is missing here.
 | **Proof** | How Snake finds out that two lines never say different things at once, from all values that a variable can have. Without one they are refused. | `@place mitm {`<br>`var v = "a"`<br>`a.example -> replace("$v", "x"), replace("b", "y")`<br>`}` |
 | **Then** | Between two actions: the second one is done only if the first one has succeeded. In the MITM tab. | `@place mitm {`<br>`a.example -> run("check-order", in: request) then record`<br>`}` |
 | **Comment** | Text for people, from `#` to the end of the line. | `a.example # my own site` |
-| **Version line** | The first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2.1` |
-| **Place line** | A line below it that says where all the rules go: `policy` or `mitm`. It can be left out. | `@place mitm` |
-| **Place block** | Rules with a place of their own: those between `{` and `}` go there, and all others are policy rules. | `@place mitm {`<br>`a.example`<br>`}` |
+| **Version line** | The marker on the first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2.1` |
+| **Place line** | A marker below it that says where all the rules go: `policy` or `mitm`. It can be left out. | `@place mitm` |
+| **Place block** | A marker with rules of its own: those between `{` and `}` go there, and all others are policy rules. | `@place mitm {`<br>`a.example`<br>`}` |
 | **App block** | A place block of policy rules that each name an app. A device that cannot tell apps apart leaves it out as a whole. | `@rules 2.2`<br>`@place app {`<br>`app("Slack")`<br>`}` |
 | **Global name** | A name that counts in the whole text. Every name is one, also without the word. | `global const nas = nas.example`<br>`$nas` |
 | **Local name** | A name that counts only in its place block: `local` in front of `const`, `var`, `fn` or `use`. | `@place mitm {`<br>`local const ads = "/ads/"`<br>`a.example and request_url contains $ads -> drop`<br>`}` |
@@ -394,6 +434,7 @@ In MITM rules:
 | **comma and `or`** | a comma stands between whole triggers, each with its own condition | `or` stands inside one trigger, so the condition behind `)` counts for all |
 | **constant and variable** | `const` never changes | `var` changes while Snake runs |
 | **parameter and argument** | the parameter is the name in the `fn` | the argument is what you give it |
+| **assignment and `set`** | an assignment is a definition: it makes the variable, with the value to begin with | `set($guests, true)` is an action: it gives the variable another value while Snake runs |
 | **fact and action** | a noun, in front of `->`: `status` asks | a verb, behind it: `drop` does |
 | **`*`** | alone: every site that this policy takes | in a name: any text up to the next dot |
 | **`drop`** | in a policy: no connection at all | in the MITM tab: this request only |
