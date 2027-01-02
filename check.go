@@ -2288,7 +2288,8 @@ func (c *checker) site(text string, t token) (*Node, error) {
 	}
 	n.m.site = pattern{Kind: p.Kind, Value: p.Value}
 	if p.Kind == match.Regex {
-		n.m.site.full = &p
+		whole := p // a copy, so that only these go on the heap
+		n.m.site.full = &whole
 	}
 	if stars := strings.Count(path, "*"); strings.Contains(path, "%") { // the path of a request is compared without
 		if path, err = url.PathUnescape(path); err != nil || strings.Count(path, "*") != stars {

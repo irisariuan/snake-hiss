@@ -9,7 +9,7 @@ import (
 
 // A list of 20,000 sites has to fit in the VPN of a phone, twice while it is saved.
 func TestSmallInMemory(t *testing.T) {
-	const lines, most = 20_000, 750
+	const lines, most = 20_000, 700
 	for _, line := range []string{"site%d.example -> drop\n", "site%d.example\n"} {
 		var b strings.Builder
 		b.WriteString("@rules 2.1\n")
