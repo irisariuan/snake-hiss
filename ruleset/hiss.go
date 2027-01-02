@@ -498,7 +498,7 @@ func (p *program) match(policy int, f Flow) Answer {
 	if left {
 		return Answer{What: Leave}
 	}
-	a.c.Outs = fit
+	a.c.Outs, a.c.CouldLeave = fit, outs
 	if f.PastDrops {
 		a.c.Without = "drop"
 	}
@@ -526,6 +526,7 @@ func (p *program) match(policy int, f Flow) Answer {
 		b.maybe = false
 		b.c.Ask, b.c.Call, b.c.Silent, b.c.Names = b.fact, b.call, b.silent, f.Names
 		a = &b
+		_, a.c.CouldLeave, _ = a.leaves(f.Names)
 		v = p.look(a, f)
 	}
 	d := &v.d
@@ -653,7 +654,7 @@ func (p *program) unsure(a *asked, v *view, open []*hiss.Rule, stop *hiss.Rule) 
 		}
 	}
 	for _, r := range open {
-		if d.Left != nil && p.set.Stops(d.Left, r) {
+		if d.Stopped(r) {
 			continue
 		}
 		if w := what(r); !r.Out && w != "" && w != "drop" {
@@ -1213,11 +1214,11 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 	var steps []hiss.Step
 	for _, f.Dst = range addrs {
 		a.c.Addr = f.Dst
-		left, _, fit := a.leaves(f.Names)
+		left, could, fit := a.leaves(f.Names)
 		if left {
 			continue
 		}
-		a.c.Outs = fit
+		a.c.Outs, a.c.CouldLeave = fit, could
 		d := p.set.Decide(&a.c)
 		steps = append(steps, p.set.Steps(&d, steps...)...)
 		x := kept{f: f}
@@ -1439,11 +1440,11 @@ func (d *Rules) RoutesByLookup(policy int, f Flow) bool {
 	p := d.hiss
 	f = Flow{Device: f.Device, Names: f.Names, Sessions: f.Sessions, Facts: f.Facts} // as in looked
 	a := p.ask(policy, f)
-	left, _, fit := a.leaves(f.Names)
+	left, could, fit := a.leaves(f.Names)
 	if left {
 		return false
 	}
-	a.c.Trigger, a.c.Outs = "lookup", fit
+	a.c.Trigger, a.c.Outs, a.c.CouldLeave = "lookup", fit, could
 	x := p.set.Decide(&a.c)
 	if r := blocks(&x); r != nil || what(x.One) != "route" {
 		return false

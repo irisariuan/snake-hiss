@@ -2,6 +2,7 @@ package ruleset
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 
 	hiss "github.com/irisariuan/snake-hiss"
@@ -46,12 +47,18 @@ func TestExclude(t *testing.T) {
 }
 
 func TestExcludeBesideWhatFailed(t *testing.T) {
+	unknown := "a.example -> route\na.example and port == 443 -> exclude(route), prioritize(1)\na.example -> drop, prioritize(-1)"
+	several := "a.example -> exclude(route)\na.example -> exclude(route), prioritize(5)\na.example and port == 443 -> route, prioritize(1)"
 	failed := &Said{}
 	failed.Set("x", Says{Failed: true})
 	for _, x := range []struct {
 		text, want string
 		f          Flow
 	}{
+		{unknown, "drop", Flow{}},
+		{strings.Replace(unknown, "port == 443", "extension('x') == 'yes'", 1), "route", Flow{}},
+		{several, "leave", Flow{}},
+		{"!a.example\na.example -> exclude(route), prioritize(5)\na.example and port == 443 -> route, prioritize(1)", "leave", Flow{}},
 		{"!a.example\na.example and extension('x') == 'yes' -> route, prioritize(1)", "none unsure", Flow{}},
 		{"!a.example\na.example and extension('x', on_fail: drop) == 'yes' -> route\nz.example -> route, prioritize(1)", "leave", Flow{}},
 		{"!a.example\na.example and extension('x', on_fail: drop) == 'yes' -> route, prioritize(1)", "drop", Flow{}},

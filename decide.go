@@ -41,6 +41,9 @@ type Case struct {
 	// Outs are lines with ! that are known to fit, as LeavesOut tells them. They are
 	// compared with the others, also with NoOuts.
 	Outs []*Rule
+	// CouldLeave are those that could fit once more is known: one of exclude(route) takes
+	// away the route that stands above a drop.
+	CouldLeave []*Rule
 	// Without leaves the rules out that do this, as drop.
 	Without string
 	// Path of the request, without escapes such as %20; "": not known yet.
@@ -553,6 +556,7 @@ type Decision struct {
 	// While one of them would come before One, One is not certain.
 	Open []*Rule
 	// waiting are those of them that could come before One.
+	stopped func(r *Rule) bool
 	waiting []*Rule
 	args    map[string]*Node
 	not     map[*Do]bool // of All: another line gives the variable its value
@@ -570,6 +574,9 @@ func (d *Decision) Arg(name string) *Node {
 	}
 	return nil
 }
+
+// Stopped: what left the connection out comes before this rule too.
+func (d *Decision) Stopped(r *Rule) bool { return d.stopped != nil && d.stopped(r) }
 
 // Waiting are the rules of Open that could change what One says.
 func (d *Decision) Waiting() []*Rule { return d.waiting }
@@ -726,7 +733,8 @@ func (s *Set) Decide(c *Case) (d Decision) {
 		}
 	}
 	d.not = s.beaten(fitting, ask)
-	list, by := s.withoutStopped(append(list, c.Outs...))
+	all := append(list, c.Outs...)
+	list, by := s.withoutStopped(all)
 	v := s.choose(list, ask)
 	if v.one == nil && by != nil || v.one != nil && v.one.Out {
 		if d.Left = v.one; v.one == nil {
@@ -734,8 +742,11 @@ func (s *Set) Decide(c *Case) (d Decision) {
 		} else {
 			d.All, d.not = nil, nil
 		}
+		d.stopped = func(r *Rule) bool {
+			return slices.ContainsFunc(all, func(o *Rule) bool { return o.Out && s.Stops(o, r) })
+		}
 		for _, r := range d.Open {
-			if r.Excludes() && !s.Stops(d.Left, r) {
+			if r.Excludes() && !d.stopped(r) {
 				d.waiting = append(d.waiting, r)
 			}
 		}
@@ -749,6 +760,15 @@ func (s *Set) Decide(c *Case) (d Decision) {
 	}
 	if v.waits {
 		d.waiting = append(d.waiting, d.One)
+	}
+	if s.contest && d.One != nil {
+		could := slices.DeleteFunc(slices.Concat(c.CouldLeave, d.Open), func(o *Rule) bool { return o.only == "" || !s.Stops(o, d.One) })
+		if len(could) > 0 {
+			rest, _ := s.withoutStopped(append(could, all...))
+			if w := s.choose(rest, ask); w.one != nil && w.one.does != d.One.does {
+				d.waiting = append(d.waiting, w.one)
+			}
+		}
 	}
 	return d
 }
