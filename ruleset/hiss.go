@@ -598,7 +598,7 @@ func (p *program) decided(d *hiss.Decision) Answer {
 	}
 	out := p.answer(d.One)
 	if out.What == Drop {
-		out.DropType, out.Cuts = typeOf(d.Arg("reply")), d.Cuts()
+		out.DropType, out.Cuts = typeOf(d.Arg("reply")), d.Cuts() && d.Sure()
 	}
 	return out
 }
@@ -606,7 +606,7 @@ func (p *program) decided(d *hiss.Decision) Answer {
 func (p *program) answer(r *hiss.Rule) Answer {
 	switch what(r) {
 	case "drop":
-		return Answer{What: Drop, Rule: p.text(r), DropType: dropType(r), Cuts: r.Cuts()}
+		return Answer{What: Drop, Rule: p.text(r), DropType: dropType(r)}
 	case "redirect":
 		to, port := r.Does("redirect").Leads()
 		return Answer{What: Route, Rule: p.text(r), To: to[0], Port: port, others: strings.Join(to[1:], " ")}
@@ -652,7 +652,7 @@ func (p *program) unsure(a *asked, v *view, open []*hiss.Rule, stop *hiss.Rule) 
 		return out
 	}
 	if stop != nil && !f.PastDrops {
-		return Answer{What: Drop, Rule: p.text(stop), Cuts: stop.Cuts()}
+		return Answer{What: Drop, Rule: p.text(stop)}
 	}
 	if !f.Lookup { // blocking is for connections
 		if r := cmp.Or(blocks(d), blocks(&v.lead)); r != nil {
@@ -814,7 +814,7 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 	if had {
 		before = Answer{What: Route, Rule: ShownRule(x.rule)}
 		if x.drop {
-			before.What, before.DropType, before.Cuts = Drop, x.dropType, slices.ContainsFunc(p.lasts[x.rule], (*hiss.Rule).Cuts)
+			before.What, before.DropType, before.Cuts = Drop, x.dropType, !x.keeps && slices.ContainsFunc(p.lasts[x.rule], (*hiss.Rule).Cuts)
 		}
 	}
 	stronger := strength(before) < strength(now)
@@ -998,7 +998,7 @@ func (p *program) lasting(a *asked, d *hiss.Decision) (out []action) {
 	for _, r := range d.With {
 		if x, lasts := p.kept(r, w); lasts {
 			if x.drop {
-				x.opts.Type = typeOf(d.Arg("reply"))
+				x.opts.Type, x.keeps = typeOf(d.Arg("reply")), !d.Cuts()
 			}
 			out = append(out, x)
 		}
@@ -1024,7 +1024,7 @@ func (p *program) kept(r *hiss.Rule, w string) (act action, ok bool) {
 	}
 	act = action{rule: p.key(r), drop: w == "drop", life: life, opts: match.Opts{TTL: seconds(long), Share: shared(do), OnLookup: r.Trigger == "lookup" && life != hiss.Idle}}
 	if act.drop {
-		act.opts.Type = dropType(r)
+		act.opts.Type, act.keeps = dropType(r), !r.Cuts()
 	}
 	return act, true
 }

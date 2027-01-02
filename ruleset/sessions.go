@@ -133,6 +133,7 @@ type session struct {
 	by        string // the device whose lookup or connection it was
 	drop      bool
 	dropType  string // its type=
+	keeps     bool   // and it ends no connection that is open
 	permanent bool   // ttl=-1
 	onLookup  bool
 	life      string // Hiss: when its time starts; "": as onLookup and drop say
@@ -390,7 +391,7 @@ func (s *Sessions) put(k devAddr, id site, x session) {
 	if len(x.share) > 0 {
 		add(s.named, k, 1)
 	}
-	if x.permanent && (!had || !old.permanent || old.drop != x.drop || old.dropType != x.dropType || old.rule != x.rule || old.name != x.name || old.reverse != x.reverse || !slices.Equal(old.share, x.share)) || had && old.permanent && !x.permanent {
+	if x.permanent && (!had || !old.permanent || old.drop != x.drop || old.dropType != x.dropType || old.keeps != x.keeps || old.rule != x.rule || old.name != x.name || old.reverse != x.reverse || !slices.Equal(old.share, x.share)) || had && old.permanent && !x.permanent {
 		s.dirty = true
 	}
 	if s.m[k] == nil {
@@ -529,6 +530,8 @@ type SavedSession struct {
 	Rule   string     `json:"rule"`
 	Drop   bool       `json:"drop,omitempty"`
 	Type   string     `json:"type,omitempty"` // of a drop, type=
+	// Keeps, of a drop in Hiss: it ends no connection that is open (Answer.Cuts).
+	Keeps bool `json:"keeps,omitempty"`
 	// Reverse: decided by the address's reverse DNS name.
 	Reverse bool      `json:"reverse,omitempty"`
 	At      time.Time `json:"at"`
@@ -552,7 +555,7 @@ func (s *Sessions) Permanent() []SavedSession {
 }
 
 func (x session) saved(k devAddr, id site) SavedSession {
-	return SavedSession{Policy: id.policy, Device: x.by, Shared: k.device == everyone, Share: x.share, Name: x.name, Addr: k.addr, Rule: x.rule, Drop: x.drop, Type: x.dropType, Reverse: x.reverse, At: x.at}
+	return SavedSession{Policy: id.policy, Device: x.by, Shared: k.device == everyone, Share: x.share, Name: x.name, Addr: k.addr, Rule: x.rule, Drop: x.drop, Type: x.dropType, Keeps: x.keeps, Reverse: x.reverse, At: x.at}
 }
 
 // Load adds sessions Permanent listed before.
@@ -567,7 +570,7 @@ func (s *Sessions) Load(list []SavedSession) {
 		if v.Shared {
 			k.device = everyone
 		}
-		s.put(k, s.siteOf(v.Policy, []string{v.Name}, v.Rule), session{rule: v.Rule, name: v.Name, by: v.Device, drop: v.Drop, dropType: v.Type, permanent: true, reverse: v.Reverse, share: v.Share, at: v.At, used: v.At})
+		s.put(k, s.siteOf(v.Policy, []string{v.Name}, v.Rule), session{rule: v.Rule, name: v.Name, by: v.Device, drop: v.Drop, dropType: v.Type, keeps: v.Keeps, permanent: true, reverse: v.Reverse, share: v.Share, at: v.At, used: v.At})
 	}
 	s.dirty = false
 }
@@ -670,7 +673,7 @@ func (s *Sessions) Restore(list []Session) {
 		if v.Shared {
 			k.device = everyone
 		}
-		x := session{rule: v.Rule, name: v.Name, by: v.Device, drop: v.Drop, dropType: v.Type, permanent: v.Permanent, onLookup: v.OnLookup, life: v.Life, reverse: v.Reverse, share: v.Share, ttl: v.TTL, at: v.At, used: now, until: v.Ends}
+		x := session{rule: v.Rule, name: v.Name, by: v.Device, drop: v.Drop, dropType: v.Type, keeps: v.Keeps, permanent: v.Permanent, onLookup: v.OnLookup, life: v.Life, reverse: v.Reverse, share: v.Share, ttl: v.TTL, at: v.At, used: now, until: v.Ends}
 		if !v.Ends.IsZero() {
 			x.used = v.Ends.Add(-v.TTL)
 		}
@@ -996,6 +999,7 @@ type action struct {
 	opts    match.Opts
 	reverse bool   // by a reverse DNS name
 	life    string // session.life
+	keeps   bool   // session.keeps
 }
 
 // actions are what the rules ask for with the connections open now.
@@ -1195,14 +1199,14 @@ func (a action) apply(s *Sessions, x *session, name, by string, now time.Time) *
 		return x
 	case same && x.permanent:
 		// A timed rule does not shorten a permanent session.
-		x.rule, x.name, x.dropType, x.reverse, x.share, x.at = a.rule, name, a.opts.Type, a.reverse, a.share(s), now
+		x.rule, x.name, x.dropType, x.keeps, x.reverse, x.share, x.at = a.rule, name, a.opts.Type, a.keeps, a.reverse, a.share(s), now
 		return x
 	}
 	ttl := a.opts.TTL
 	if ttl == 0 {
 		ttl = s.ttl()
 	}
-	y := &session{rule: a.rule, name: name, by: by, drop: a.drop, dropType: a.opts.Type, permanent: a.opts.Permanent(), onLookup: a.opts.OnLookup, life: a.life, reverse: a.reverse, share: a.share(s), ttl: ttl, at: now, used: now}
+	y := &session{rule: a.rule, name: name, by: by, drop: a.drop, dropType: a.opts.Type, keeps: a.keeps, permanent: a.opts.Permanent(), onLookup: a.opts.OnLookup, life: a.life, reverse: a.reverse, share: a.share(s), ttl: ttl, at: now, used: now}
 	if s.ByAddress && same && !x.onLookup {
 		y.until = x.ends()
 	}

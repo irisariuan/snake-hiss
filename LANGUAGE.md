@@ -749,7 +749,9 @@ call.example   ●──────┼──────────● goes on
 ```
 
 - `cut: true` is what counts without it. If one of two lines for a site says it, that counts.
-- What Snake does not know for sure, as an answer that an extension has not given, ends nothing.
+- What Snake does not know for sure, as an answer that an extension has not given, blocks new
+  connections and ends none. Where a policy and a list say different things, what
+  is open ends only if both say so.
 - In the apps, rules before version 2.2 leave open what is open. A router ends it in every version.
 
 ### What an action is done to

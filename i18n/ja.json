@@ -166,6 +166,7 @@
  "connections that are open already end at once: true, if it is left out": "すでに開いている接続をすぐに切断します。省略すると true です",
  "connects to another site or address instead": "別のサイトやアドレスに接続します",
  "contains goes with a text in quotation marks, and a fact that is a text": "contains は引用符付きのテキストと、値がテキストの項目に使います",
+ "cut: takes true or false, and no var: write a line for each, as in a.example and $quiet -> drop(cut: false)": "cut: には true か false を書きます。var は使えません。a.example and $quiet -> drop(cut: false) のように、それぞれ 1 行ずつ書いてください",
  "delays or slows it": "遅らせたり、遅くしたりします",
  "dns: true is for names: which of them leads to an address is not known before it is looked up": "dns: true は名前用です。どの名前がそのアドレスを指すかは、検索されるまで分かりません",
  "else between two sites goes only where redirect leads, as in redirect(x.example else y.example)": "2つのサイトの間の else は redirect の行き先にだけ書けます。例: redirect(x.example else y.example)",

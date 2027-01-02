@@ -16,7 +16,7 @@ func TestDropCuts(t *testing.T) {
 		"a.example -> drop(for: renewed 1h)":                                true,
 		"a.example -> drop(cut: false, for: renewed 1h)":                    false,
 		"~a.ex -> drop\na.example -> drop(cut: false)":                      false,
-		"app('x') and a.example -> drop":                                    true, // what is not known blocks
+		"app('x') and a.example -> drop":                                    false, // what is not known blocks, and ends nothing
 		"app('x') and a.example -> drop(cut: false)":                        false,
 		"@rules 2.1\na.example -> drop":                                     false,
 		"@rules 2\na.example -> drop":                                       false,
@@ -30,15 +30,31 @@ func TestDropCuts(t *testing.T) {
 		first := Match(1, []*Rules{d}, f)
 		now = now.Add(time.Minute)
 		f.Opening = false
-		if again := Match(1, []*Rules{d}, f); first.What != Drop || again.What != Drop || first.Cuts != want || again.Cuts != want || d.Cuts() != want && rules[0] != '~' {
+		if again := Match(1, []*Rules{d}, f); first.What != Drop || again.What != Drop || first.Cuts != want || again.Cuts != want || want && !d.Cuts() {
 			t.Errorf("%s: %+v, %+v, %v", rules, first, again, d.Cuts())
 		}
 	}
 	if d := inHiss(t, "a.example\nb.example -> exclude"); d.Cuts() {
 		t.Error("nothing is blocked there")
 	}
+	// Two lines that say different things, as a list can: only what both say ends it.
+	for list, want := range map[string]bool{"drop(reply: pretend)": true, "drop(reply: pretend, cut: false)": false, "redirect(d.example)": false} {
+		texts := []string{"@rules 2.2\na.example -> drop(reply: refuse)", "@rules 2.2\na.example -> " + list}
+		if list[0] == 'r' {
+			texts[0] = "@rules 2.2\na.example -> redirect(c.example)"
+		}
+		one, _ := hiss.Compile(texts[0], hiss.Connections)
+		two, _ := hiss.Compile(texts[1], hiss.Connections)
+		both, err := hiss.Join(one, two)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Match(1, []*Rules{compiled(both, texts, nil)}, onPort(80)); got.What != Drop || got.Against == "" || got.Cuts != want {
+			t.Errorf("%s: %+v", list, got)
+		}
+	}
 	// What was decided before still holds, and its rule says whether it cuts.
-	for rule, want := range map[string]bool{"a.example and port == 443 -> drop(for: renewed 1h)": true, "a.example and port == 443 -> drop(for: renewed 1h, cut: false)": false} {
+	for rule, want := range map[string]bool{"a.example and port == 443 -> drop(for: renewed 1h)": true, "a.example and port == 443 -> drop(for: renewed 1h, cut: false)": false, "a.example and port == 443 -> drop(for: renewed 1h)\na.example and port == 443 -> drop(cut: false)": false} {
 		d, s := inHiss(t, rule), NewSessions()
 		f := onPort(443)
 		f.Sessions, f.Opening = s, true

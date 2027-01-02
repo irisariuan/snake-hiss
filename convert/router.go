@@ -131,7 +131,15 @@ func forRouterUpTo(s *hiss.Set, left *int, had map[string]error) (rules []Router
 			slices.SortStableFunc(list, func(a, b RouterRule) int { return cmp.Compare(ttl(a.Line), ttl(b.Line)) })
 		}
 	}
-	return append(rules, last...), errs
+	rules = append(rules, last...)
+	keeps := map[string]bool{} // a line that says nothing of it goes by one that does
+	for _, x := range rules {
+		keeps[x.Line] = keeps[x.Line] || x.Keeps
+	}
+	for i := range rules {
+		rules[i].Keeps = keeps[rules[i].Line]
+	}
+	return rules, errs
 }
 
 // RouterError is why a rule cannot be done, and where it stands.

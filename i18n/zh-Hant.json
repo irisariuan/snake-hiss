@@ -166,6 +166,7 @@
  "connections that are open already end at once: true, if it is left out": "立即中斷已開啟的連線：省略時為 true",
  "connects to another site or address instead": "改為連線到另一個網站或位址",
  "contains goes with a text in quotation marks, and a fact that is a text": "contains 要與帶引號的文字一起使用，並且左邊的內容必須是文字",
+ "cut: takes true or false, and no var: write a line for each, as in a.example and $quiet -> drop(cut: false)": "cut: 只能是 true 或 false，不能用 var：請分別寫一行，例如 a.example and $quiet -> drop(cut: false)",
  "delays or slows it": "使其延遲或變慢",
  "dns: true is for names: which of them leads to an address is not known before it is looked up": "dns: true 只用於名稱：在查詢之前，無法知道哪個名稱指向某個位址",
  "else between two sites goes only where redirect leads, as in redirect(x.example else y.example)": "兩個網站之間的 else 只能用在 redirect 的目標裡，例如 redirect(x.example else y.example)",

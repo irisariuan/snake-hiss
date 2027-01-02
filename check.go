@@ -1721,6 +1721,9 @@ func (c *checker) args(name string, params []Param, args []Arg, t token, fact bo
 		} else if n, err = c.fits(n, *q); err != nil {
 			return nil, err
 		}
+		if q.Name == cutWord && (n.Op == OpRef || n.Op == OpCalc) {
+			return nil, errAt(a.Value.tok, "cut: takes true or false, and no var: write a line for each, as in a.example and $quiet -> drop(cut: false)")
+		}
 		if q.Max > 0 {
 			if v := n.Value().Num; v < 1 || v > q.Max || v != math.Trunc(v) {
 				return nil, errAt(n.tok, "%s: a whole number from 1 to %v goes here", q.Name, q.Max)
