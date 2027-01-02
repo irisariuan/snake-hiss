@@ -105,14 +105,14 @@ func TestLifetimesOfVars(t *testing.T) {
 	if x := open("x.example"); x != "none" {
 		t.Errorf("the second time: %s", x)
 	}
-	open("a.example") // 20 minutes: a new time, and the clock sets it in between
+	open("a.example") // a minute before the time of the second is over the clock sets it
 	clock := varKey{policy: 1, device: clockSets}
-	now = now.Add(5 * time.Minute)
-	s.setVars(clock, []varSet{{name: "n", v: hiss.Value{Kind: hiss.Number, Num: 50}}}, d.hiss.set, now)
-	now = now.Add(time.Minute)
+	now = now.Add(20 * time.Second)
+	s.setVars(clock, []varSet{{name: "n", v: hiss.Value{Kind: hiss.Number, Num: 50}, long: 10 * time.Second}}, d.hiss.set, now)
+	now = now.Add(20 * time.Second)
 	open("a.example")
 	now = now.Add(9 * time.Minute)
-	if got := s.varsOf(varKey{policy: 1}, d.hiss.set)["n"].Num; got != 51 {
+	if got := s.varsOf(varKey{policy: 1}, d.hiss.set)["n"].Num; got != 3 {
 		t.Errorf("after the clock: %v", got)
 	}
 	open("b.example") // it says nothing of how long

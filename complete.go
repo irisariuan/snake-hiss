@@ -139,13 +139,13 @@ func (c *completer) all() {
 		c.brings()
 	case w.header():
 		if !is("(") && !is(",") {
-			for _, t := range strings.Split(typeNames, ", ") {
+			for _, t := range strings.Split(typesOf(w.pre22), ", ") {
 				c.add("value", t, "")
 			}
 		}
 	case w.typing():
 		if !w.pre22 && p.kind == tWord && strings.HasSuffix(p.text, ":") || is("|") {
-			for _, t := range TypeNames() {
+			for _, t := range strings.Split(typeNames, ", ") { // without lifetime, which is none of several and no result
 				c.add("value", t, "")
 			}
 		}
@@ -459,6 +459,7 @@ func (c *completer) arguments(list []Param, prev token) {
 		}
 		return
 	}
+	list = timed(list, before22(c.src))
 	n := 0 // how many stand there without a name
 	if c.w.prev.text == "," || c.w.prev.text == "|" {
 		n = strings.Count(used, ",")

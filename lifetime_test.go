@@ -99,6 +99,11 @@ func TestLifetimesUpgrade(t *testing.T) {
 }
 
 func TestLifetimesSuggested(t *testing.T) {
+	for src, want := range map[string]bool{"fn p(x: ": true, "fn p(x: text, y: ": true, "fn p(): ": false, "fn p<T: ": false, "@rules 2.1\nfn p(x: ": false} {
+		if got := slices.ContainsFunc(Complete(src, len(src), Connections, Known{}).Items, func(x suggest.Item) bool { return x.Text == string(Life) }); got != want {
+			t.Errorf("%s: %v", src, got)
+		}
+	}
 	for src, want := range map[string]string{
 		"a.example -> route(for: ": "idle 10m, renewed 10m, fixed 10m, forever",
 		"a.example -> drop(for: ":  "renewed 10m, fixed 10m, forever",

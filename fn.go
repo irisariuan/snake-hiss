@@ -171,7 +171,11 @@ func (p *parser) kindOf(st *stmt, t token, name, first string) (typ Type, of []s
 	}
 	if of == nil {
 		if typ, err = ParseType(base + end); err != nil {
-			err = errAt(t, "%v", err)
+			text := err.Error()
+			if p.pre22 {
+				text = strings.Replace(text, typesOf(false), typesOf(true), 1)
+			}
+			err = errAt(t, "%s", text)
 		}
 		return typ, nil, err
 	}

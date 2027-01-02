@@ -1602,12 +1602,18 @@ func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set, now time.Tim
 			v.until = now.Add(x.long)
 		}
 		at := k.of(rules, x.name)
-		clock := at // what it set counts as another action
-		clock.device = clockSets
-		if o, had := s.vars[at]; had && x.fixed != "" && o.fixed == x.fixed && now.Before(o.until) && !s.vars[clock].at.After(o.at) {
+		if o, had := s.vars[at]; had && x.fixed != "" && o.fixed == x.fixed && now.Before(o.until) {
 			v.until = o.until
 		}
 		s.vars[at] = v
+		if k.device == clockSets { // another action for every device: the next time of a fixed is a first one
+			for o, v := range s.vars {
+				if o.device != clockSets && o.policy == at.policy && o.name == at.name && v.fixed != "" {
+					v.fixed = ""
+					s.vars[o] = v
+				}
+			}
+		}
 	}
 }
 
