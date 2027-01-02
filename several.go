@@ -227,21 +227,21 @@ func (c *checker) anyOf(n *Node, right *Node, in *scope, depth int) (*Node, erro
 		}
 		return nil, nil
 	}
-	kids := make([]*Node, len(right.Kids))
-	for i, k := range right.Kids {
-		kids[i] = asValue(k)
+	list := c.anys[right]
+	if list == nil {
+		list = &Node{Op: OpList, any: true, Kids: make([]*Node, len(right.Kids)), tok: right.tok, m: newMatcher(more{})}
+		for i, k := range right.Kids {
+			list.Kids[i] = asValue(k)
+		}
+		c.anys[right] = list
 	}
+	kids := list.Kids
 	switch n.Text {
 	case "in", "==", "!=":
 		if n.Text != "in" {
 			if i := slices.IndexFunc(kids, isRange); i >= 0 {
 				return nil, errAt(kids[i].tok, "a range goes with in, as in status in (404|500..599)")
 			}
-		}
-		list := c.anys[right]
-		if list == nil {
-			list = &Node{Op: OpList, any: true, Kids: kids, tok: right.tok}
-			c.anys[right] = list
 		}
 		out, err := c.compare(with("in", list), in, depth)
 		if err == nil && n.Text == "!=" {
@@ -260,6 +260,28 @@ func (c *checker) anyOf(n *Node, right *Node, in *scope, depth int) (*Node, erro
 		return out, c.grow(len(kids), n.tok)
 	}
 	return nil, errAt(n.Kids[1].tok, "one value goes here, not several with |")
+}
+
+// noneOfSeveral is a parameter for several values behind !=. The function is called once
+// for each, and one call that fits is enough: port != $n would be so for every port.
+func (c *checker) noneOfSeveral(st *stmt) (found *Node) {
+	if c.pre22 {
+		return nil
+	}
+	each([]*stmt{st}, func(*stmt) {}, func(n *Node, _ *stmt) {
+		if n.Op != OpCompare || n.Text != "!=" {
+			return
+		}
+		for _, k := range n.Kids {
+			k.first(func(k *Node) bool {
+				if k.Op == OpRef && slices.ContainsFunc(st.params, func(q param) bool { return q.name == k.Text && q.typ.Many }) {
+					found = k
+				}
+				return found != nil
+			})
+		}
+	})
+	return found
 }
 
 // someSites is a.example|$b in the place of a condition.

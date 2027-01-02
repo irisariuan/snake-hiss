@@ -2,6 +2,7 @@ package hiss
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strconv"
@@ -70,12 +71,18 @@ func Upgrade22(src string) (out Upgraded) {
 	out.Text = Format(ed.all())
 	keys := func(src string) (out []string, errs []error) {
 		a, b, errs := CompileBoth(src)
+		done := map[*Node]*Node{}
+		var blocks []string // a local name has the sum of its text behind it: here its block
+		for i := range 1 + strings.Count(src, placeWord) {
+			blocks = append(blocks, signOf(sha256.Sum256([]byte(src)), i), ofBlock+strconv.Itoa(i))
+		}
+		rename := strings.NewReplacer(blocks...)
 		for _, s := range []*Set{a, b} {
 			for _, r := range s.Rules {
 				if r.Out { // its number is told by exclusions
 					r.priority = aboveAll
 				}
-				r.Target = unordered(r.Target)
+				r.Target = unordered(r.Target, rename, done)
 				out = append(out, r.Key())
 			}
 			vars := []string{""}
@@ -145,7 +152,11 @@ func (e *edits) part(from, to int) string {
 	at := from
 	i, _ := slices.BinarySearchFunc(e.list, from, func(x change, from int) int { return x.from - from })
 	for ; i < len(e.list) && e.list[i].from <= to; i++ {
-		if x := e.list[i]; x.from >= at && x.to <= to {
+		x := e.list[i]
+		if x.from == to && to < len(e.src) {
+			break // it goes behind what this is a part of
+		}
+		if x.from >= at && x.to <= to {
 			b.WriteString(e.src[at:x.from] + x.text())
 			at = x.to
 		}
@@ -222,36 +233,29 @@ func several22(src string, toks []token, ed *edits) {
 		i := index[n.tok.pos]
 		one := len(n.Kids) == 1
 		sign := [2]string{"(", ")"}
-		if one {
+		// What goes on in another line stays in parentheses.
+		if end := closing(toks, i); one && !strings.Contains(src[toks[i].pos:toks[end].end], "\n") {
 			sign = [2]string{}
+		}
+		if one {
 			if i > 0 && toks[i-1].kind == tWord && toks[i-1].text == "in" && !isRange(n.Kids[0]) && n.Kids[0].Op != OpRef && n.Kids[0].Op != OpList {
 				ed.put(toks[i-1].pos, toks[i-1].end, "==")
 			}
 		}
 		ed.put(toks[i].pos, toks[i].end, sign[0])
-		for deep := 0; ; i++ {
-			t := toks[i]
-			if t.kind != tPunct {
-				continue
-			}
-			switch t.text {
-			case "(", "[":
+		end, deep := closing(toks, i), 0
+		ed.put(toks[end].pos, toks[end].end, sign[1])
+		for ; i < end; i++ {
+			switch t := toks[i]; {
+			case t.kind != tPunct:
+			case t.text == "(" || t.text == "[":
 				deep++
-			case ")", "]":
-				if deep--; deep == 0 {
-					ed.put(t.pos, t.end, sign[1])
-				}
-			case ",":
-				if deep == 1 {
-					sep := "|"
-					if toks[i+1].text == "]" {
-						sep = ""
-					}
-					ed.put(t.pos, t.end, sep)
-				}
-			}
-			if deep == 0 {
-				break
+			case t.text == ")" || t.text == "]":
+				deep--
+			case t.text == "," && deep == 1 && i+1 == end:
+				ed.put(t.pos, t.end, "")
+			case t.text == "," && deep == 1:
+				ed.put(t.pos, t.end, "|")
 			}
 		}
 	}
@@ -277,6 +281,7 @@ func several22(src string, toks []token, ed *edits) {
 			return
 		}
 		ed.list = append(ed.list, change{at.from, at.end, func() string {
+			open, end := "", ""
 			kid := func(i int) string { // with the comments around it
 				from, to := at.from, at.end
 				if i > 0 {
@@ -284,12 +289,12 @@ func several22(src string, toks []token, ed *edits) {
 				}
 				if i < len(at.signs) {
 					to = at.signs[i].pos
+					if strings.Contains(src[toks[index[to]-1].end:to], "#") { // it is the last of its line
+						open, end = "(", ")"
+						return strings.TrimSpace(ed.part(from, to)) + "\n"
+					}
 				}
-				s := strings.TrimSpace(ed.part(from, to))
-				if strings.Contains(src[from:to], "#") {
-					s += "\n"
-				}
-				return s
+				return strings.TrimSpace(ed.part(from, to))
 			}
 			var sites, rest []string
 			for i, is := range x.site {
@@ -299,25 +304,47 @@ func several22(src string, toks []token, ed *edits) {
 					rest = append(rest, kid(i))
 				}
 			}
-			return strings.Join(append([]string{strings.Join(sites, "|")}, rest...), " or ")
+			return open + strings.Join(append([]string{strings.Join(sites, "|")}, rest...), " or ") + end
 		}})
 	})
 }
 
+// closing is the ) or ] of the ( or [ at i.
+func closing(toks []token, i int) int {
+	for deep := 0; i < len(toks); i++ {
+		if t := toks[i]; t.kind == tPunct {
+			switch t.text {
+			case "(", "[":
+				deep++
+			case ")", "]":
+				if deep--; deep == 0 {
+					return i
+				}
+			}
+		}
+	}
+	return len(toks) - 1
+}
+
 // unordered is n with what has no order in one order, and a list of one value as that
 // value, so that two that mean the same have one key.
-func unordered(n *Node) *Node {
-	if len(n.Kids) == 0 {
+func unordered(n *Node, rename *strings.Replacer, done map[*Node]*Node) *Node {
+	if x := done[n]; x != nil {
+		return x
+	}
+	if len(n.Kids) == 0 && !strings.Contains(n.Text, ofBlock) {
 		return n
 	}
 	x := *n
+	done[n], x.Text = &x, rename.Replace(n.Text)
+	m := matcher{more: noMore}
 	if n.m != nil {
-		m := *n.m
-		m.key, x.m = "", &m
+		m = *n.m
 	}
+	m.key, x.m = "", &m // the keys of long lists are made once
 	x.Kids = nil
 	for _, k := range n.Kids {
-		k = unordered(k)
+		k = unordered(k, rename, done)
 		if (n.Op == OpOr || n.Op == OpAnd) && k.Op == n.Op {
 			x.Kids = append(x.Kids, k.Kids...)
 		} else {

@@ -250,7 +250,8 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | **Comma and `and`** | `a.example, b.example and port == 443` is refused, as people read it in two ways. It is `a.example, (b.example and port == 443)`, or `a.example\|b.example and port == 443`. So also for `(on time(22:00) and weekday == fri)`. |
 | **Refused** | `or` between two sites, `[ ]` for any of these, a condition beside `\|`; each with the form that is meant. |
 | **How many** | 1000 between `\|`, where 2.1 took 100. |
-| **From 2.1** | all of it is written anew: `in [80, 443]` as `in (80\|443)`, `in [80]` as `== 80`, `in [400..499]` as `in 400..499`, `or` between sites as `\|`, with sites that stood apart side by side, and parentheses around a trigger with `and` beside a comma. A list with more than 1000 values behind `in` has no form, and its policy stays in 2.1. |
+| **From 2.1** | all of it is written anew: `in [80, 443]` as `in (80\|443)`, `in [80]` as `== 80`, `in [400..499]` as `in 400..499`, `or` between sites as `\|`, with sites that stood apart side by side, and parentheses around a trigger with `and` beside a comma. No form have: more than 1000 sites or values in one place, a `const` with a list that stands behind `in` and is also given to an action, and `!=` in a function with a parameter for several (see below). Such a policy stays in 2.1, and the page says which line. |
+| **In a function** | One with a parameter for several, as `n: number[]`, counts for each of them by itself, so `f(80\|443)` is `f(80) or f(443)` (standard 16). `port != $n` in it would fit every port and is refused: `port == $n`, with `not f(80\|443)`. |
 
 ## Checked against the standards
 

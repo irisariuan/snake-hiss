@@ -694,6 +694,9 @@ func (c *checker) stands(st *stmt) (err error) {
 				return errAt(p.tok, "there is already something called %s", p.name)
 			}
 		}
+		if x := c.noneOfSeveral(st); x != nil {
+			return errAt(x.tok, "the function counts for each value of %s by itself, so != would fit as soon as one of them is another: write == here, and not in front of the function", x.String())
+		}
 		return st.each(func(as func(p param) string, result string) error { return c.standsAs(st, as, result) })
 	}
 	return err

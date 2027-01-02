@@ -353,6 +353,7 @@
  "the device that connects": "接続するデバイス",
  "the extension \"{0}\" declares no {1}": "拡張機能「{0}」は {1} を宣言していません",
  "the folder it stands in": "それがあるフォルダー",
+ "the function counts for each value of {0} by itself, so != would fit as soon as one of them is another: write == here, and not in front of the function": "関数は {0} の値ごとに別々に働くため、どれか 1 つでも違えば != が成り立ってしまいます。ここは == にして、関数の前に not を書いてください",
  "the group of devices, on a router, that the device is in": "デバイスが属するデバイスグループ（ルーター上）",
  "the higher one of two numbers": "2 つの数値のうち大きいほう",
  "the last quotation mark is missing": "最後の引用符がありません",

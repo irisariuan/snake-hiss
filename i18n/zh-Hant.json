@@ -353,6 +353,7 @@
  "the device that connects": "建立連線的裝置",
  "the extension \"{0}\" declares no {1}": "擴充功能「{0}」沒有宣告 {1}",
  "the folder it stands in": "它所在的資料夾",
+ "the function counts for each value of {0} by itself, so != would fit as soon as one of them is another: write == here, and not in front of the function": "函式對 {0} 的每個值分別生效，所以只要有一個值不同，!= 就會成立：這裡請寫 ==，並在函式前面寫 not",
  "the group of devices, on a router, that the device is in": "裝置所屬的裝置群組（在路由器上）",
  "the higher one of two numbers": "兩個數字中較大的一個",
  "the last quotation mark is missing": "缺少結尾的引號",
