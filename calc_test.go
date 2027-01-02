@@ -142,7 +142,7 @@ func TestCalcEdges(t *testing.T) {
 		"site(lowercase(request_url)) -> drop":                                              "has to be known when saving",
 		"fn same(t: text) = request_url == \"$t\"\na.example and same(request_url) -> drop": "cannot stand inside a text",
 		"@rules 2.1\na.example and status > -5 -> drop":                                     "needs quotation marks",
-		"a.example and status in [status + 1, 500] -> drop":                                 "",
+		"a.example and status in (status + 1|500) -> drop":                                  "",
 	} {
 		_, errs := Compile(in, Interception)
 		if len(errs) == 0 || !strings.Contains(errs[0].Error(), want) {
@@ -150,7 +150,7 @@ func TestCalcEdges(t *testing.T) {
 		}
 	}
 	for _, in := range []string{
-		"a.example and status in [400 + 4, 500] -> drop",
+		"a.example and status in (400 + 4|500) -> drop",
 		"site(joined(\"a\", \".example\")) -> drop",
 		"var n = $limit * 2\nconst limit = 10\na.example and $n > $limit -> drop",
 		"fn ten() = 5 * 2\nvar n = ten()\na.example and $n > 3 -> drop",

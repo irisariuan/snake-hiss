@@ -329,12 +329,12 @@ func TestHissKeptFor(t *testing.T) {
 				t.Error(by, x, got)
 			}
 		}
-		d = inHiss(t, "const sites = a.example or b.example\n$sites -> drop(for: forever)")
+		d = inHiss(t, "const sites = a.example|b.example\n$sites -> drop(for: forever)")
 		ask(d, "curl", "a.example")
 		if l := s.Permanent(); len(l) != 1 || ShownRule(l[0].Rule) != "$sites -> drop(for: forever)" {
 			t.Error(l)
 		}
-		all(inHiss(t, "# more\nconst sites = a.example or b.example\n\n$sites -> drop(for: forever)"))
+		all(inHiss(t, "# more\nconst sites = a.example|b.example\n\n$sites -> drop(for: forever)"))
 		if n := len(s.Permanent()); n != 1 {
 			t.Error("the same rule:", n)
 		}

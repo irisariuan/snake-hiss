@@ -46,8 +46,8 @@ func TestLimits(t *testing.T) {
 		"const list":         "const w = [1" + many(",1", 50000) + "]\n" + lines("h%d.example and port in $w -> drop", 150),
 		"wrong in ( )":       "a.example and (\n" + many("'x\n", 120000),
 		"text of a function": "fn f(x: text) = -> fake(\"" + many("x", 1<<20-10) + "$x\")\n" + lines("h%d.example -> f('a')", 1200),
-		"list of a function": "fn f(x: site) = $x and port in [1" + many(",1", 50000) + "]\n" + lines("f(h%d.example) -> drop", 300),
-		"list with a name":   "fn f(x: number) = port in [$x" + many(",1", 50000) + "]\n" + lines("f(%d) -> drop", 300),
+		"list of a function": "fn f(x: site) = $x and port in (1" + many("|1", 900) + ")\n" + lines("f(h%d.example) -> drop", 300),
+		"list with a name":   "fn f(x: number) = port in ($x" + many("|1", 900) + ")\n" + lines("f(%d) -> drop", 300),
 		"chain of groups":    "(x0" + strings.ReplaceAll(lines("|x%d", 99), "\n", "") + ")" + many(".(a)", 200000) + " -> drop",
 		"groups of globs":    lines("*.(a|b|c|d|e|f|g|h|i|j).(a|b|c|d|e|f|g|h|i|j).h%d.example -> drop", 200),
 		"nothing closed":     many("a.example -> fake('{\n", 50000),
@@ -96,11 +96,11 @@ func TestRefusedMeanings(t *testing.T) {
 		{Interception, "a.example and status in 499..400 -> drop"},
 		{Interception, `a.example and request_url contains /id=\d+/ -> drop`},
 		{Interception, "a.example and request_url == /x.*/ -> drop"},
-		{Interception, "a.example and request_url in [/x.*/, 'a'] -> drop"},
+		{Interception, "a.example and request_url in (/x.*/|'a') -> drop"},
 		{Interception, `a.example and status matches "4*" -> drop`},
 		{Interception, "a.example and method >= POST -> drop"},
 		{Interception, "a.example and method == post -> drop"},
-		{Interception, "a.example and method in [GET, post] -> drop"},
+		{Interception, "a.example and method in (GET|post) -> drop"},
 		{Interception, "a.example and connected(b.example/x) -> drop"},
 		{Interception, "a.example -> fake('x', status: [400, 401])"},
 		{Interception, "a.example -> fake('x', status: 400..401)"},
@@ -125,7 +125,7 @@ func TestRefusedMeanings(t *testing.T) {
 		{Connections, "var v = /x/\na.example"},
 		{Connections, "a.example and port == 99999 -> drop"},
 		{Connections, "a.example and port in 1..70000 -> drop"},
-		{Connections, "a.example and port in [80, 70000] -> drop"},
+		{Connections, "a.example and port in (80|70000) -> drop"},
 		{Connections, "@rules 1\na.example"},
 		{Connections, "@rules 3\na.example"},
 		{Connections, "a.example\n@rules 2"},
@@ -167,9 +167,9 @@ func TestDecideWhatIsMeant(t *testing.T) {
 		{Connections, "", nil, "@rules 2\na.example and port == 443 -> redirect(x.example)\na.example -> redirect(y.example)", "?"},
 		{Connections, "", nil, "@rules 2\na.example -> redirect(y.example)\na.example and port == 443 -> redirect(x.example)", "redirect(y.example)"},
 		{Connections, "", nil, "var s = false\na.example and port == 443 -> set($s, true)", ""},
-		{Interception, "status", num(404), "a.example and status in [400..499, 503] -> drop", "drop"},
-		{Interception, "status", num(503), "a.example and status in [400..499, 503] -> drop", "drop"},
-		{Interception, "status", num(500), "a.example and status in [400..499, 503] -> drop", ""},
+		{Interception, "status", num(404), "a.example and status in (400..499|503) -> drop", "drop"},
+		{Interception, "status", num(503), "a.example and status in (400..499|503) -> drop", "drop"},
+		{Interception, "status", num(500), "a.example and status in (400..499|503) -> drop", ""},
 		{Interception, "param", Value{}, `a.example and param("id") -> drop`, ""},
 		{Interception, "param", Value{}, `a.example and param("id") == "" -> drop`, ""},
 		{Interception, "param", Value{}, `a.example and param("id") != "1" -> drop`, "drop"},
@@ -224,7 +224,7 @@ func TestTooLargeStaysAlone(t *testing.T) {
 	for i := range 90000 {
 		fmt.Fprintf(&b, "web(h%d.example) -> drop\n", i)
 	}
-	s, errs := Compile("fn web(s: site) = $s and port in [80, 443]\n"+b.String()+"!bank.example", Connections)
+	s, errs := Compile("fn web(s: site) = $s and port in (80|443)\n"+b.String()+"!bank.example", Connections)
 	if n := len(s.Rules); n < 50000 || !s.Rules[n-1].Out || len(errs) == 0 {
 		t.Errorf("%d rules, the last is %v", n, s.Rules[n-1].Target)
 	}
@@ -319,7 +319,7 @@ func TestLineIsDoneOnce(t *testing.T) {
 	port := Value{Kind: Number, Num: 443}
 	known := false
 	c := &Case{Names: []string{"a.example"}, Ask: func(string, map[string]*Node) (Value, bool) { return port, known }}
-	s := must(t, "var n = false\na.example and port == 443, a.example -> set($n, not $n)", Connections)
+	s := must(t, "var n = false\n(a.example and port == 443), a.example -> set($n, not $n)", Connections)
 	d := s.Decide(c)
 	before := s.Steps(&d)
 	known = true

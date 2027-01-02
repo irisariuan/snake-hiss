@@ -109,7 +109,7 @@ var inside = [][2]string{
 	{"append:example.com;field:user.tags;value:new", `example.com -> append_field("user.tags", "new")`},
 	{`drop[param="id=1"]:example.com`, `example.com and param("id") == "1" -> drop`},
 	{`drop[respheader="Content-Type: text/html*"]:example.com`, `example.com and response_header("Content-Type") matches "text/html*" -> drop`},
-	{"drop[method=GET,POST;status=4xx]:example.com", "example.com and method in [GET, POST] and status in 400..499 -> drop"},
+	{"drop[method=GET,POST;status=4xx]:example.com", "example.com and method in (GET|POST) and status in 400..499 -> drop"},
 	{"rewrite:example.com/v1;to:/v2", `example.com/v1 -> rewrite("/v2")`},
 	{"extension:example.com;run:clean", `example.com -> run("clean")`},
 	{"drop[app=curl]:example.com;text:secret", `example.com and app("curl") and anywhere contains "secret" -> drop`},
@@ -353,7 +353,7 @@ func TestMistakes(t *testing.T) {
 		"const a = $b\nconst b = $a\n$a -> drop", "fn f(x: site) = f($x)\nf(a.example) -> drop", "$nope", "(a.example|port == 1) -> drop", "if a.example {\nb.example",
 		"a.example -> replace(\"a\", \"b\")", `a.example:8080`, "a.example -> set($x, true)", "const drop = a.example", "const on = a.example", "on lookup a.example -> drop", "on lookup(a.example) -> drop", "on lookup(a.example)", "on nothing(a.example) -> drop", "on join(\"Home\") -> drop", "on lookup(a.example) and port == 443 -> drop(for: 1m)", "if extension('x') == 'y' { on lookup(a.example) -> drop(for: 1m) }",
 		"on lookup(192.0.2.1) -> drop(for: 1m)", "on connect(port == 1) -> drop", "on connect(a.example) or b.example -> drop", "on join(a.example) -> drop", "on connect(a.example) -> drop\na.example -> route", "on every(5m) -> drop", "port", "port -> drop", "a.example and not time -> drop", "var n = 1\na.example and $n -> drop", "!a.example, b.example", "a.example, port == 1 and port == 2 -> drop", "var v = false\na.example -> set($v, true), drop, redirect(b.example)", "a.example -> route, drop", "a.example,, b.example", "on join(\"x\"), a.example -> drop", `a.example and port = 1 -> drop`, "not a.example", "}",
-		"a.example or b.example and port == 443 -> drop", "a.example and b.example -> drop", "a.example and not a.example -> drop", "port == 1 and port == 2 -> drop",
+		"a.example or app('x') and port == 443 -> drop", "a.example and b.example -> drop", "a.example and not a.example -> drop", "port == 1 and port == 2 -> drop",
 		"a.example -> drop\na.example -> route", "a.example -> drop, route", "fn f(x) = $x", "fn f(x: site) = $x\nf(\"text\") -> drop", "fn f(x: number) = **.$x and method == $x",
 		"var v = false\na.example -> set($v, \"yes\")", "fn unused(x: text) = -> drop(for: $x)", "time == 5 -> drop",
 	} {
@@ -569,7 +569,7 @@ func TestListOfHeaders(t *testing.T) {
 
 // * is what version 1 makes of it in a MITM tab: what the policy takes.
 func TestNamed(t *testing.T) {
-	rules := "a.example\nb.example -> drop\napp('curl') and c.example -> drop\napp('curl') and d.example\ne.example -> redirect(x.example)\n!no.a.example\n!(app('curl') and app.a.example)\n!app('wget')\nif connected(f.example) {\n  g.example\n}\n!(app('x') or h.a.example)\n~cdn and not bank.cdn.example and (.i.example or .j.example)"
+	rules := "a.example\nb.example -> drop\napp('curl') and c.example -> drop\napp('curl') and d.example\ne.example -> redirect(x.example)\n!no.a.example\n!(app('curl') and app.a.example)\n!app('wget')\nif connected(f.example) {\n  g.example\n}\n!(app('x') or h.a.example)\n~cdn and not bank.cdn.example and (.i.example|.j.example)"
 	mitm := must(t, "*\nm.example/x -> drop", Interception)
 	mitm.Also = []*Set{must(t, rules, Connections)}
 	for name, want := range map[string]bool{"a.example": true, "www.a.example": true, "b.example": false, "c.example": false, "d.example": true, "e.example": true, "x.example": false,
@@ -701,18 +701,18 @@ func TestRenameExtensions(t *testing.T) {
 // What reads as an address is one, however it is written.
 func TestAddresses(t *testing.T) {
 	for _, x := range [][2]string{
-		{"(10.0.0.1|10.0.0.2) -> drop", "(10.0.0.1 or 10.0.0.2) -> drop"},
-		{"10.0.0.(1|2) -> drop", "(10.0.0.1 or 10.0.0.2) -> drop"},
-		{"(10.0.0.2/31|a.example) -> drop", "(10.0.0.2/31 or a.example) -> drop"},
-		{"(as1|2001:db8::1|a.example) -> drop", "(AS1 or 2001:db8::1 or a.example) -> drop"},
-		{"(10.0.0.1|10.1.0.0)/16 -> drop", "(10.0.0.0/16 or 10.1.0.0/16) -> drop"},
-		{"const n = 1\n(10.0.0.$n|a.example) -> drop", "(10.0.0.1 or a.example) -> drop"},
+		{"(10.0.0.1|10.0.0.2) -> drop", "(10.0.0.1|10.0.0.2) -> drop"},
+		{"10.0.0.(1|2) -> drop", "(10.0.0.1|10.0.0.2) -> drop"},
+		{"(10.0.0.2/31|a.example) -> drop", "(10.0.0.2/31|a.example) -> drop"},
+		{"(as1|2001:db8::1|a.example) -> drop", "(AS1|2001:db8::1|a.example) -> drop"},
+		{"(10.0.0.1|10.1.0.0)/16 -> drop", "(10.0.0.0/16|10.1.0.0/16) -> drop"},
+		{"const n = 1\n(10.0.0.$n|a.example) -> drop", "(10.0.0.1|a.example) -> drop"},
 		{"fn h(n: number) = 10.0.0.$n\nh(1) -> drop", "10.0.0.1 -> drop"},
 		{"=10.0.0.1 -> drop", "10.0.0.1 -> drop"},
 		{"10.0.0.1/ -> drop", "10.0.0.1 -> drop"},
 		{"site('10.0.0.1') -> drop", "10.0.0.1 -> drop"},
-		{"(=as1|10.0.0.1) -> drop", "(/^as1$/ or 10.0.0.1) -> drop"},
-		{"** -> drop\n!(10.0.0.1|a.example)", "** -> drop\n!(10.0.0.1 or a.example)"},
+		{"(=as1|10.0.0.1) -> drop", "(/^as1$/|10.0.0.1) -> drop"},
+		{"** -> drop\n!(10.0.0.1|a.example)", "** -> drop\n!(10.0.0.1|a.example)"},
 	} {
 		a, b := must(t, x[0], Connections), must(t, x[1], Connections)
 		did := map[string]bool{}

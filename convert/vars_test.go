@@ -18,14 +18,14 @@ func TestRouterVars(t *testing.T) {
 	for src, want := range map[string]string{
 		"a.example and $work -> drop":                             "if:<$work>;then:drop:a.example",
 		"a.example and not $work":                                 "if:not:not:<$work>;then:route:=nothing.invalid;else:route:a.example",
-		"a.example and $work and $who in ['you', 'I']":            "if:and:(<$work>, <$who in ['you', 'I']>);then:route:a.example",
+		"a.example and $work and $who in ('you'|'I')":             "if:and:(<$work>, <$who in ('you'|'I')>);then:route:a.example",
 		"a.example and ($work or $who == 'you') -> drop":          "if:or:(<$work>, <$who == 'you'>);then:drop:a.example",
 		"~ads and not ok.example and $work -> drop":               "if:<$work>;then:drop:and:(~ads, not:ok.example)",
 		"a.example and $work -> route(for: 10m)":                  "if:<$work>;then:route[ttl=10m]:a.example",
 		"c.example\nconnected(c.example) and $work and a.example": "c.example\nif:and:(c.example, <$work>);then:route:a.example",
 		"a.example -> set($work, true)":                           "",
 		"a.example -> drop, set($work, not $work, for: 1h)":       "drop:a.example",
-		"on lookup(a.example or b.example) -> set($who, 'x')":     "",
+		"on lookup(a.example|b.example) -> set($who, 'x')":        "",
 		"a.example and $work -> set($day, weekday)":               "",
 		"a.example and time < 09:00 -> set($work, true)":          "",
 		"on time(22:00) and $work -> set($work, false)":           "",
@@ -95,7 +95,7 @@ func TestRouterVars(t *testing.T) {
 // Whatever the variables are, a router decides as the apps do.
 func TestVarsAsApps(t *testing.T) {
 	r := rand.New(rand.NewPCG(7, 8))
-	conds := []string{"$a", "$c", "not $c", "not $a", "$b", "$n == 2", "$n in [2, 3]", "not $n > 1", "$a == true", "time < 12:00"}
+	conds := []string{"$a", "$c", "not $c", "not $a", "$b", "$n == 2", "$n in (2|3)", "not $n > 1", "$a == true", "time < 12:00"}
 	sites := []string{"a.example", "b.example", "~x", "x.c.example", "c.example", "** and not a.example"}
 	names := []string{"a.example", "www.b.example", "x.example", "x.c.example", "c.example", "other.example"}
 	pick := func(list []string) string { return list[r.IntN(len(list))] }

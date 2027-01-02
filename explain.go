@@ -124,12 +124,18 @@ func (n *Node) String() string {
 	}
 	switch n.Op {
 	case OpAnd, OpOr:
+		if n.any {
+			return kids("|")
+		}
 		return kids(" " + string(n.Op) + " ")
 	case OpNot:
 		return "not " + kids("")
 	case OpCompare:
 		return kids(" " + n.Text + " ")
 	case OpList:
+		if n.any {
+			return "(" + kids("|") + ")"
+		}
 		return "[" + kids(", ") + "]"
 	case OpCalc:
 		return n.written()

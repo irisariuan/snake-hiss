@@ -291,7 +291,7 @@ func (f *formatter) begin(b token) {
 
 // goesOn: the rule above is not at its end yet.
 func (f *formatter) goesOn(b token) bool {
-	if b.kind == tPunct && (b.text == "->" || b.text == "=>") || b.kind == tWord && (b.text == "and" || b.text == "or" || b.text == thenWord) {
+	if b.kind == tPunct && (b.text == "->" || b.text == "=>" || b.text == "|") || b.kind == tWord && (b.text == "and" || b.text == "or" || b.text == thenWord) {
 		return true
 	}
 	return f.last
@@ -300,7 +300,9 @@ func (f *formatter) goesOn(b token) bool {
 func (f *formatter) end() {
 	if f.open {
 		if f.cur.text, f.cur.b = string(f.cur.b), nil; f.cur.text != "" {
-			f.last = slices.ContainsFunc([]string{"->", "=>", ",", " and", " or", " not"}, func(end string) bool { return strings.HasSuffix(f.cur.text, end) })
+			f.last = slices.ContainsFunc([]string{"->", "=>", ",", "|", " and", " or", " not"}, func(end string) bool {
+				return strings.HasSuffix(f.cur.text, end) || f.cur.text == strings.TrimSpace(end)
+			})
 			if s, ok := strings.CutSuffix(f.cur.text, " "+thenWord); ok && (f.cur.on || f.cur.arrow >= 0) && !strings.HasSuffix(s, "->") && !strings.HasSuffix(s, "=>") && !strings.HasSuffix(s, ",") {
 				f.last = true
 			}

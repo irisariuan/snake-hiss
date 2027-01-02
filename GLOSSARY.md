@@ -80,7 +80,7 @@ The rest is no kind of its own:
 | **Trigger** | What starts a rule. A site alone is short for `on connect(SITE)`, and in the MITM tab for `on request(SITE)`. | `on connect(a.example) -> drop` |
 | **Condition** | What has to be so for the rule to count: behind `and`, behind `if`, or alone in place of a site. | `a.example and port == 443` |
 | **Fact** | Something that Snake knows and a condition can ask for. | `a.example and network("Home")` |
-| **Comparison** | A fact or a variable, a sign or word, and a value. Which ones there are is below. | `a.example and port in [80, 443]` |
+| **Comparison** | A fact or a variable, a sign or word, and a value. Which ones there are is below. | `a.example and port == 443` |
 | **Action** | What is done, behind `->`. | `a.example -> route` |
 | **Default action** | What a rule without `->` does: `route` in a policy, `inspect` in the MITM tab. | `a.example` |
 | **Argument** | What an action, a fact or a function is given in its parentheses. | `a.example -> redirect(b.example)` |
@@ -108,7 +108,7 @@ In a comparison stands one of these:
 |---|---|---|
 | `==`, `!=` | every type | `a.example and method == POST` |
 | `<`, `>`, `<=`, `>=` | numbers and times | `a.example and status >= 400` |
-| `in` | a list or a range | `a.example and method in [GET, POST]` |
+| `in` | several values, a range, or both | `a.example and method in (GET\|POST)` |
 | `contains` | a text that is in it somewhere. Capital letters make no difference | `a.example and request_url contains "ads"` |
 | `matches` | a text with `*`, or a `/regular expression/` | `a.example and request_url matches "*/ads/*"` |
 
@@ -132,23 +132,26 @@ A **collection** is several things written as one. What it holds are its
 
 | Name | What it holds | Between the members | Example |
 |---|---|---|---|
-| **Group** | sites and addresses, or parts of a name | `\|` | `(a.example\|b.example)` |
-| **Choice** | sites or conditions, one of which has to fit | `or` | `(a.example or port == 443) -> drop` |
-| **List** | values of one type | `,` in `[ ]` | `a.example and port in [80, 443]` |
+| **Group** | any of these sites and addresses, or parts of a name | `\|` | `(a.example\|b.example)` |
+| **One-of value** | any of these values | `\|` | `a.example and port == (80\|443)` |
+| **Choice** | conditions, one of which has to fit | `or` | `(a.example or port == 443) -> drop` |
+| **List** | all of these values, in this order | `,` in `[ ]` | `@rules 2.2`<br>`@place mitm`<br>`a.example -> fake("x", header: ["A: 1", "B: 2"])` |
 | **Range** | all numbers or times from one to another | `..` | `a.example and time in 22:00..07:00` |
 | **Named collection** | any of these, under a name of your own | | `const shops = (a.example\|b.example)`<br>`$shops -> drop` |
 | **Star** | `*`: every site that this policy routes or redirects, or that its MITM tab names; not those it only blocks or leaves out. `**`: every website. | | `** -> drop` |
 
-Of sites alone, a group and a choice mean the same: `(a.example|b.example)` and
-`(a.example or b.example)`. Only a group
-can have a path or more of a name behind it, and it has to stand there itself:
-`(a.example|b.example)/news`, not `$shops/news`.
+Each sign means one thing: `,` a rule for each, `|` any of these, `[ ]` all of these, and `or`
+joins conditions. So `(a.example or b.example)` is refused, and is the group
+`(a.example|b.example)`. A group can have a path or more of a name behind it, and it has to
+stand there itself: `(a.example|b.example)/news`, not `$shops/news`.
 
-In the parentheses of a fact `|` stands between any values that it takes, also texts:
-`network("Home"|"Office")`. That is a **one-of value**.
+A one-of value also stands in the parentheses of a fact: `network("Home"|"Office")`.
 
 A comma in `( )` makes no collection of sites: `(a.example, b.example)` is refused.
 Commas stand between whole triggers, actions, arguments, and the values in `[ ]`.
+
+In version 2.1 a list stands for any of these behind `in`, as in `port in [80, 443]`, and `or`
+can also stand between sites.
 
 ## Distributive rules
 
@@ -162,13 +165,14 @@ itself. Both sides of each line decide the same:
 | a condition, over a group | `(a.example\|b.example) and port == 443 -> drop` | `a.example and port == 443 -> drop`<br>`b.example and port == 443 -> drop` |
 | a condition, over a named collection | `const shops = (a.example\|b.example)`<br>`$shops and port == 443 -> drop` | `a.example and port == 443 -> drop`<br>`b.example and port == 443 -> drop` |
 | the rest of a name, over a group | `(www\|api).a.example -> drop` | `www.a.example -> drop`<br>`api.a.example -> drop` |
-| a fact, over a list | `a.example and port in [80, 443] -> drop` | `a.example and port == 80 -> drop`<br>`a.example and port == 443 -> drop` |
+| a comparison, over a one-of value | `a.example and port == (80\|443) -> drop` | `a.example and port == 80 -> drop`<br>`a.example and port == 443 -> drop` |
 | an action, over several triggers | `a.example, b.example -> drop` | `a.example -> drop`<br>`b.example -> drop` |
 | the condition of an `if`, over its block | `if port == 443 {`<br>`a.example -> drop`<br>`b.example`<br>`}` | `a.example and port == 443 -> drop`<br>`b.example and port == 443` |
 | a fact, over a one-of value | `a.example and network("Home"\|"Office") -> drop` | `a.example and network("Home") -> drop`<br>`a.example and network("Office") -> drop` |
 | a fact, over a group | `a.example and connected(b.example\|c.example) -> drop` | `a.example and connected(b.example) -> drop`<br>`a.example and connected(c.example) -> drop` |
 | `!`, over a group | `**`<br>`!(a.example\|b.example)` | `**`<br>`!a.example`<br>`!b.example` |
-| `not`, over a choice: each has to be untrue | `** and not (a.example or b.example) -> drop` | `** and not a.example and not b.example -> drop` |
+| `not`, over a group: each has to be untrue | `** and not (a.example\|b.example) -> drop` | `** and not a.example and not b.example -> drop` |
+| `!=`, over a one-of value: it is none of them | `a.example and port != (80\|443) -> drop` | `a.example and port != 80 and port != 443 -> drop` |
 
 And in the MITM tab:
 
@@ -179,13 +183,14 @@ And in the MITM tab:
 | a path, over a group | `(a.example\|b.example)/news -> drop` | `a.example/news -> drop`<br>`b.example/news -> drop` |
 
 **Not distributive:** a condition counts only for its own trigger. A comma ends the
-trigger, so here the port counts for `b.example` only:
+trigger, so here the port counts for `b.example` only. The parentheses show it, and from
+version 2.2 on they have to be there:
 
 <!-- same: connections -->
 
 | | Written once | The same, one by one |
 |---|---|---|
-| a condition behind a comma | `a.example, b.example and port == 443 -> drop` | `a.example -> drop`<br>`b.example and port == 443 -> drop` |
+| a condition behind a comma | `a.example, (b.example and port == 443) -> drop` | `a.example -> drop`<br>`b.example and port == 443 -> drop` |
 
 ## Names that you give
 
@@ -193,7 +198,7 @@ trigger, so here the port counts for `b.example` only:
 
 | Name | What it is | Example |
 |---|---|---|
-| **Constant** | A name for something used more than once. It never changes. | `const web = [80, 443]`<br>`a.example and port in $web` |
+| **Constant** | A name for something used more than once. It never changes. | `const web = (80\|443)`<br>`a.example and port == $web` |
 | **Variable** | A value that Snake remembers for each device, and that `set` changes. | `var guests = false`<br>`door.example -> set($guests, true)`<br>`$guests and bank.example -> drop` |
 | **Function** | A name with parentheses, which can have parameters in them. It works out a site, a condition or what to do, and does nothing by itself. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
 | **Parameter** | What a function is to be given: a name and its type. What it then gets is the argument. | `fn quiet(time: duration = 10m) => drop(for: $time)`<br>`a.example -> quiet(1h)` |
@@ -311,7 +316,7 @@ In both places:
 | `port` | the port of the connection | `a.example and port == 443 -> drop` |
 | `protocol` | how it connects: `tcp`, `udp` or `quic` | `a.example and protocol == udp -> drop` |
 | `time` | the time of day | `a.example and time in 22:00..07:00 -> drop` |
-| `weekday` | the day: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` | `a.example and weekday in [sat, sun] -> drop` |
+| `weekday` | the day: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` | `a.example and weekday == (sat\|sun) -> drop` |
 | `night_of` | the day on which the night began, as `mon`, `tue`, `wed`, `thu`, `fri`, `sat` or `sun`: the night of `fri` goes from noon on Friday to noon on Saturday | `a.example and night_of == fri and time in 22:00..07:00 -> drop` |
 | `connected` | whether the device has a connection `to` that site now | `connected(a.example) and b.example -> drop` |
 
@@ -430,10 +435,10 @@ In MITM rules:
 | Word | Here | There |
 |---|---|---|
 | **group** | `(a.example\|b.example)`: sites written as one | `group("kids")`: devices on a router |
-| **list** | `[80, 443]`: values in a rule | a rule list: rules under a name |
+| **list** | `["A: 1", "B: 2"]`: values in a rule | a rule list: rules under a name |
 | **time** | the fact `time in 22:00..07:00`: rules count meanwhile | the trigger `on time(22:00)`: something happens once |
 | **`!` and `not`** | `!a.example` is a rule of its own and leaves the site out of all others | `not` is part of one rule and says nothing about others |
-| **comma and `or`** | a comma stands between whole triggers, each with its own condition | `or` stands inside one trigger, so the condition behind `)` counts for all |
+| **comma, `\|` and `or`** | a comma stands between whole triggers, each with its own condition | `\|` and `or` stand inside one trigger, so the condition behind them counts for all: `\|` between sites or values, `or` between conditions |
 | **constant and variable** | `const` never changes | `var` changes while Snake runs |
 | **parameter and argument** | the parameter is the name in the `fn` | the argument is what you give it |
 | **assignment and `set`** | an assignment is a definition: it makes the variable, with the value to begin with | `set($guests, true)` is an action: it gives the variable another value while Snake runs |

@@ -180,7 +180,7 @@ func TestChangesFound(t *testing.T) {
 		{[]string{"~exam -> rewrite('/x'), prioritize(1)\na.example -> rewrite('/x')"}, "/x", ""},
 		{[]string{"a.example -> rewrite('/n')\na.example/shop -> rewrite('/n')"}, "/n?q", ""},
 		{[]string{"a.example/shop -> rewrite('/n')\na.example -> rewrite('/n')"}, "/n?q", ""},
-		{[]string{"(a.example/shop or b.example/shop) -> rewrite('/n')", "(a.example/shop or c.example/shop or d.example/shop) -> rewrite('/n')"}, "/n?q", "drop"},
+		{[]string{"(a.example/shop|b.example/shop) -> rewrite('/n')", "(a.example/shop|c.example/shop|d.example/shop) -> rewrite('/n')"}, "/n?q", "drop"},
 		{[]string{"a.example and status == 200 -> replace('a', 'x', in: response_body)", "a.example -> replace('a', 'y', in: response_body)"}, "drop answer", ""},
 		{[]string{"b.example", "@rules 2\nvar v = '0'\na.example -> set($v, '1')\na.example -> set($v, '2')\na.example -> set_header('X-V', \"$v\", in: response)"}, "x-v: 2", ""},
 		{[]string{"b.example", "@rules 2\nvar v = '0'\na.example -> set($v, '1')\na.example and request_header('X-Foo') -> set($v, '2')\na.example -> set_header('X-V', \"$v\", in: response)"}, "x-v: 2", ""},

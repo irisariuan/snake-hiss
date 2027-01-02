@@ -32,8 +32,12 @@ fact, action or type gets its line there.
 
 ## Decided
 
-- `(a.example, b.example)` stays refused (2027-01-01). `|` and `or` say it already (3), and
-  a comma stands between whole triggers (2).
+- `(a.example, b.example)` stays refused (2027-01-01). `|` says it already (3), and a comma
+  stands between whole triggers (2).
+- Each "several" has one sign (2027-01-02): `,` a rule for each, `|` any of these sites or
+  values, `[ ]` all of these in this order, `or` one of these conditions (2, 3). A new form
+  that takes several uses the one that means it. Where `,` and `and` meet, parentheses say what
+  belongs together (6).
 - `@place policy` and `@place mitm` say where the rules of a text go (2027-01-01). The
   line can be left out, and never changes what a rule means: it only refuses rules in
   the wrong place (2, 6).

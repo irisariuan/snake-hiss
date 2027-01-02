@@ -40,6 +40,8 @@ type Node struct {
 	Args   []Arg
 	tok    token
 	called bool // ( ) stands behind its name
+	joined bool // of an or: it is written as one, not with |
+	any    bool // of a list, or an or of sites: any of these, written with |
 	late   bool // Fills, and all else is filled in
 	from   Op   // what this value was, see Own
 
@@ -100,13 +102,14 @@ type parser struct {
 	i       int
 	src     string
 	deep    int
-	unsure  int  // where a block around ends is not certain: so many { may be lost in it
-	old     bool // the text is in version 2, without what 2.1 brought
-	pre22   bool // the text is in version 2 or 2.1, without what 2.2 brought
-	whole   bool // it says @rules 2.1 or later, so it has the rules of both places
-	placed  bool // a place line stands above
-	inside  bool // in the { } of a place block, an if or a sequence
-	ordered bool // in those of a sequence
+	unsure  int             // where a block around ends is not certain: so many { may be lost in it
+	old     bool            // the text is in version 2, without what 2.1 brought
+	pre22   bool            // the text is in version 2 or 2.1, without what 2.2 brought
+	whole   bool            // it says @rules 2.1 or later, so it has the rules of both places
+	placed  bool            // a place line stands above
+	inside  bool            // in the { } of a place block, an if or a sequence
+	ordered bool            // in those of a sequence
+	joins   map[*Node]joint // for Upgrade22: where each or stands
 }
 
 // newer refuses what the version of the text does not have yet.
@@ -319,7 +322,11 @@ func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
 		st, err := p.stmt(errs)
 		if err == nil && p.cur().kind != tNewline && p.cur().kind != tEOF && !p.is("}") {
 			t := p.cur()
-			err = errAt(t, "unexpected %q: one line has one rule; several sites are joined with or", p.src[t.pos:t.end])
+			if p.pre22 {
+				err = errAt(t, "unexpected %q: one line has one rule; several sites are joined with or", p.src[t.pos:t.end])
+			} else {
+				err = errAt(t, "unexpected %q: one line has one rule, and several sites have | between them", p.src[t.pos:t.end])
+			}
 		}
 		if err != nil {
 			i := p.i
@@ -406,11 +413,12 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 		st.out = true
 	}
 	for {
+		from := p.i
 		q, err := p.trigger()
 		if err != nil {
 			return nil, err
 		}
-		q.end = p.toks[p.i-1].end
+		q.end, q.from, q.to = p.toks[p.i-1].end, from, p.i
 		if st.parts = append(st.parts, q); !p.is(",") {
 			break
 		}
@@ -418,6 +426,9 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 			return nil, errAt(p.cur(), "! leaves out one site or group: write a line for each, or !(a.example|b.example)")
 		}
 		p.next()
+	}
+	if err := p.apart(st.parts); err != nil {
+		return nil, err
 	}
 	a := p.cur()
 	if p.is("=>") {
@@ -514,15 +525,33 @@ type part struct {
 	cond *Node    // nil: always
 	tok  token
 	end  int
+	// its first token, and the one behind it
+	from, to int
 }
 
 func (p *parser) trigger() (part, error) {
 	q := part{tok: p.cur()}
 	var err error
-	if !p.eat("on") {
+	if x, ok, err := p.inBrackets(); ok {
+		return x, err
+	}
+	if !p.is("on") {
 		q.cond, err = p.expr()
 		return q, err
 	}
+	if q, err = p.on(); err != nil {
+		return q, err
+	}
+	if !p.is("->") && !p.is(",") {
+		return q, errAt(p.cur(), "behind what starts the rule goes and with a condition, or -> with what to do")
+	}
+	return q, nil
+}
+
+// on reads what starts a rule, with its condition.
+func (p *parser) on() (part, error) {
+	q := part{tok: p.next()}
+	var err error
 	t := p.next()
 	if t.kind != tWord || !nameRe.MatchString(t.text) {
 		return q, errAt(t, "what starts the rule goes behind on, as in on lookup(example.com) -> ...")
@@ -537,9 +566,6 @@ func (p *parser) trigger() (part, error) {
 		if q.cond, err = p.expr(); err != nil {
 			return q, err
 		}
-	}
-	if !p.is("->") && !p.is(",") {
-		return q, errAt(p.cur(), "behind what starts the rule goes and with a condition, or -> with what to do")
 	}
 	return q, nil
 }
@@ -676,7 +702,9 @@ func (p *parser) define(what string) (*stmt, error) {
 	}
 	switch t := p.cur(); {
 	case what == "var", t.kind == tString, p.is("["), p.is("true"), p.is("false"):
-		st.target, err = p.value()
+		if st.target, err = p.value(); err == nil && what == "const" {
+			st.target, err = p.several(st.target)
+		}
 	case t.kind == tWord && !strings.ContainsAny(t.text, ".*?~$/:") && t.text[0] != '=' && t.text != "not" && p.toks[p.i+1].kind == tNewline && t.text[0] >= '0' && t.text[0] <= '9':
 		st.target, err = p.value()
 	default:
@@ -768,6 +796,7 @@ func (p *parser) args() (out []Arg, err error) {
 // expr: and and or do not stand side by side without parentheses. What that
 // means is a rule of grammar that people get wrong.
 func (p *parser) expr() (*Node, error) {
+	from := p.cur().pos
 	n, err := p.unary()
 	if err != nil {
 		return nil, err
@@ -776,18 +805,23 @@ func (p *parser) expr() (*Node, error) {
 		if !p.is(string(op)) {
 			continue
 		}
-		n = &Node{Op: op, Kids: []*Node{n}, tok: n.tok}
-		for p.eat(string(op)) {
+		n = &Node{Op: op, Kids: []*Node{n}, tok: n.tok, joined: true}
+		var signs []token
+		for p.is(string(op)) {
+			signs = append(signs, p.next())
 			k, err := p.unary()
 			if err != nil {
 				return nil, err
 			}
 			n.Kids = append(n.Kids, k)
 		}
+		if p.joins != nil && op == OpOr {
+			p.joins[n] = joint{from, p.toks[p.i-1].end, signs}
+		}
 		break
 	}
 	if p.is("and") || p.is("or") {
-		return nil, errAt(p.cur(), "and and or together need parentheses, as in (a.example or b.example) and port == 443")
+		return nil, errAt(p.cur(), `and and or together need parentheses, as in (a.example or app("Mail")) and port == 443`)
 	}
 	return n, nil
 }
@@ -809,6 +843,9 @@ func (p *parser) unary() (*Node, error) {
 	if err == nil {
 		n, err = p.sum(n)
 	}
+	if err == nil {
+		n, err = p.several(n)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -822,6 +859,12 @@ func (p *parser) unary() (*Node, error) {
 	}
 	p.next()
 	v, err := p.value()
+	if err == nil {
+		v, err = p.several(v)
+	}
+	if err == nil {
+		v, err = p.values(v)
+	}
 	return &Node{Op: OpCompare, Text: op.text, Kids: []*Node{n, v}, tok: t}, err
 }
 
@@ -919,7 +962,12 @@ func (p *parser) group(t token, before string) (*Node, error) {
 		}
 		return n, nil
 	}
-	n := &Node{Op: OpOr, tok: t, Kids: []*Node{{Op: OpSite, Text: before, tok: t}}}
+	if before == "" {
+		if n, ok, err := p.neutral(t); ok {
+			return n, err
+		}
+	}
+	n := &Node{Op: OpOr, any: !p.pre22, tok: t, Kids: []*Node{{Op: OpSite, Text: before, tok: t}}}
 	for {
 		var out []*Node
 		for {
