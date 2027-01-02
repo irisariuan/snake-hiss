@@ -20,11 +20,12 @@ it does not, names the form that would.
 | 12 | **Same everywhere.** | it works on every platform, or is refused with the reason where it cannot | it is accepted and does nothing there |
 | 13 | **Never changes under a saved rule.** | what is saved means the same after an update | it does not: then it goes in the next version of the language |
 | 14 | **In the table.** Triggers, facts and actions are lines in `places.go`, functions in `calc.go`. | suggestions, colours, help and checks come from there, for every app | an app has its own list or its own parser |
-| 15 | **Passive.** What a rule does is triggered by the person, their traffic, or a time of day that they wrote down. A function only works out an answer. | it acts when traffic matches; memory that starts so (`var`, `for: 10m`) fits too. By the clock: something simple that the person could do with one tap and take back, as turning a policy on | it repeats in short steps, fetches or stores something: that is for an extension, which a rule can ask. By the clock: anything that blocks, sends or deletes by itself |
+| 15 | **Passive.** What a rule does is triggered by the person, their traffic, or a time of day that they wrote down. A function only works out an answer. | it acts when traffic matches; memory that starts so (`var`, `for: renewed 10m`) fits too. By the clock: something simple that the person could do with one tap and take back, as turning a policy on | it repeats in short steps, fetches or stores something: that is for an extension, which a rule can ask. By the clock: anything that blocks, sends or deletes by itself |
 | 16 | **Lawful.** A site or a condition is a set of connections, and the laws of sets hold for it: all ten rules of replacement, and that what stands over several is shared out to each. | its law stands in the tests, and holds for every answer, also "not known" | a short form means something else than the same written out |
 | 17 | **Everything is unordered.** An order exists only where you write it: with `then`, `sequence { }` or `else`. It is so for values, actions, lines and lists. | it is unordered, which is proven when it is saved, or it stands in one of these three | something happens first because it was written first |
+| 18 | **Everything says how long it lasts.** What a rule does ends with its connection, unless the rule says longer, and a variable lasts until it is set again. A time says when it starts: `fixed`, `renewed` or `idle`. | the end can be told from the text | it ends at a time that only the guide tells, or goes on for other sites without saying how long |
 
-A request that breaks 2, 5, 6, 8, 9, 13, 15, 16 or 17 is not built in that form. For the
+A request that breaks 2, 5, 6, 8, 9, 13, 15, 16, 17 or 18 is not built in that form. For the
 others the person can decide on an exception, which is written down here.
 
 New things are called by the names in the [glossary](GLOSSARY.md), and a new trigger,
@@ -38,6 +39,9 @@ fact, action or type gets its line there.
   values, `[ ]` all of these in this order, `or` one of these conditions (2, 3). A new form
   that takes several uses the one that means it. Where `,` and `and` meet, parentheses say what
   belongs together (6).
+- `for:` takes a lifetime, and no time without its word (2027-01-02): `for: 10m` meant three
+  things, by the action and the trigger (2, 6, 18). `idle` is for `route` alone, as nothing else
+  has a connection that stays open (12). Of `fixed 10m` nothing that happens later makes more.
 - `@place policy` and `@place mitm` say where the rules of a text go (2027-01-01). The
   line can be left out, and never changes what a rule means: it only refuses rules in
   the wrong place (2, 6).

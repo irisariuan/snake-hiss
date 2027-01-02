@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	hiss "github.com/irisariuan/snake-hiss"
 	"github.com/irisariuan/snake-hiss/match"
 )
 
@@ -134,7 +135,8 @@ type session struct {
 	dropType  string // its type=
 	permanent bool   // ttl=-1
 	onLookup  bool
-	reverse   bool // by the address's reverse DNS name (Flow.Reverse)
+	life      string // Hiss: when its time starts; "": as onLookup and drop say
+	reverse   bool   // by the address's reverse DNS name (Flow.Reverse)
 	ttl       time.Duration
 	share     []string  // of share=; without global, but with Sessions.ByAddress
 	at        time.Time // decided
@@ -143,6 +145,14 @@ type session struct {
 	// decided before for another site.
 	until time.Time
 }
+
+// whileOpen: it lasts as long as a connection that it routes is open.
+func (x session) whileOpen() bool {
+	return !x.drop && !x.onLookup && (x.life == "" || x.life == hiss.Idle)
+}
+
+// renews: a new connection, or an attempt, starts its time anew.
+func (x session) renews() bool { return !x.onLookup && x.life != hiss.Fixed }
 
 // ends is when it ends if it is not used again.
 func (x session) ends() time.Time {
@@ -287,7 +297,7 @@ func (c *Conn) end(at time.Time) {
 	use := func(k devAddr, id site, x session) {
 		// The connection is a use of a session that routes, not of
 		// one that blocks.
-		if !x.drop && !x.onLookup && at.After(x.used) {
+		if x.whileOpen() && at.After(x.used) {
 			x.used = at
 			s.m[k][id] = x
 		}
@@ -328,7 +338,7 @@ func (s *Sessions) alive(k devAddr, x session) bool {
 	if now.IsZero() {
 		now = s.Now()
 	}
-	return x.permanent || now.Before(x.ends()) || !x.drop && !x.onLookup && s.inUse(k, x)
+	return x.permanent || now.Before(x.ends()) || x.whileOpen() && s.inUse(k, x)
 }
 
 // inUse: a device the session is for has a connection to its address.
@@ -437,7 +447,7 @@ func (s *Sessions) trim(by string) {
 	}
 	for i, e := range all {
 		// used is only noted when a connection ends.
-		if !e.x.drop && !e.x.onLookup && s.inUse(e.k, e.x) {
+		if e.x.whileOpen() && s.inUse(e.k, e.x) {
 			all[i].x.used = now
 		}
 	}
@@ -568,7 +578,10 @@ type Session struct {
 	Permanent bool
 	// OnLookup: only a lookup makes it last longer, not a connection.
 	OnLookup bool
-	TTL      time.Duration
+	// Life is when its time starts, as a rule in Hiss says it (hiss.Fixed, ..); "": a
+	// route is hiss.Idle and a drop hiss.Renewed.
+	Life string
+	TTL  time.Duration
 	// InUse: a connection uses it now.
 	InUse bool
 	// Ends is when it ends if it is not used again (zero: Permanent).
@@ -657,7 +670,7 @@ func (s *Sessions) Restore(list []Session) {
 		if v.Shared {
 			k.device = everyone
 		}
-		x := session{rule: v.Rule, name: v.Name, by: v.Device, drop: v.Drop, dropType: v.Type, permanent: v.Permanent, onLookup: v.OnLookup, reverse: v.Reverse, share: v.Share, ttl: v.TTL, at: v.At, used: now, until: v.Ends}
+		x := session{rule: v.Rule, name: v.Name, by: v.Device, drop: v.Drop, dropType: v.Type, permanent: v.Permanent, onLookup: v.OnLookup, life: v.Life, reverse: v.Reverse, share: v.Share, ttl: v.TTL, at: v.At, used: now, until: v.Ends}
 		if !v.Ends.IsZero() {
 			x.used = v.Ends.Add(-v.TTL)
 		}
@@ -689,7 +702,7 @@ func (s *Sessions) Len() (n int) {
 
 // told is the session for List.
 func (s *Sessions) told(k devAddr, id site, x session) Session {
-	v := Session{SavedSession: x.saved(k, id), Permanent: x.permanent, OnLookup: x.onLookup, TTL: x.ttl}
+	v := Session{SavedSession: x.saved(k, id), Permanent: x.permanent, OnLookup: x.onLookup, Life: x.life, TTL: x.ttl}
 	if !x.permanent {
 		x, v.InUse = s.seen(k, x)
 		v.Ends = x.ends()
@@ -700,7 +713,7 @@ func (s *Sessions) told(k devAddr, id site, x session) Session {
 // seen is the session with the time a connection was last seen to use it, and
 // whether one does now.
 func (s *Sessions) seen(k devAddr, x session) (session, bool) {
-	if x.drop || x.onLookup || !s.inUse(k, x) {
+	if !x.whileOpen() || !s.inUse(k, x) {
 		return x, false
 	}
 	at := s.openAt
@@ -761,7 +774,7 @@ func (s *Sessions) Used(policy int, device string, addr netip.Addr) {
 	c := Conn{key: devAddr{device, addr.Unmap()}}
 	now := s.Now()
 	use := func(k devAddr, id site, x session) {
-		if id.policy == policy && x.drop && !x.onLookup && s.alive(k, x) {
+		if id.policy == policy && x.drop && x.renews() && s.alive(k, x) {
 			x.used = now
 			s.m[k][id] = x
 		}
@@ -981,7 +994,8 @@ type action struct {
 	rule    string
 	drop    bool
 	opts    match.Opts
-	reverse bool // by a reverse DNS name
+	reverse bool   // by a reverse DNS name
+	life    string // session.life
 }
 
 // actions are what the rules ask for with the connections open now.
@@ -1111,7 +1125,7 @@ func (t *steps) locked(s *Sessions, policy int, f Flow, acts []action, counts fu
 		})
 	}
 	if why != whenAsked && addr.IsValid() {
-		if why == whenOpened && win != nil && !win.onLookup {
+		if why == whenOpened && win != nil && win.renews() {
 			win.used = now
 			if theirs.k.addr.IsValid() {
 				s.m[theirs.k][theirs.id] = *win
@@ -1165,6 +1179,9 @@ func (s *Sessions) ttl() time.Duration {
 // becomes, as the router's AddSessions.
 func (a action) apply(s *Sessions, x *session, name, by string, now time.Time) *session {
 	same := x != nil && x.drop == a.drop
+	if same && a.life == hiss.Fixed && x.rule == a.rule {
+		return x // its time started before
+	}
 	mode := a.opts.SetMode()
 	switch {
 	case mode == match.SetOff || mode == match.SetToggle && same:
@@ -1185,7 +1202,7 @@ func (a action) apply(s *Sessions, x *session, name, by string, now time.Time) *
 	if ttl == 0 {
 		ttl = s.ttl()
 	}
-	y := &session{rule: a.rule, name: name, by: by, drop: a.drop, dropType: a.opts.Type, permanent: a.opts.Permanent(), onLookup: a.opts.OnLookup, reverse: a.reverse, share: a.share(s), ttl: ttl, at: now, used: now}
+	y := &session{rule: a.rule, name: name, by: by, drop: a.drop, dropType: a.opts.Type, permanent: a.opts.Permanent(), onLookup: a.opts.OnLookup, life: a.life, reverse: a.reverse, share: a.share(s), ttl: ttl, at: now, used: now}
 	if s.ByAddress && same && !x.onLookup {
 		y.until = x.ends()
 	}

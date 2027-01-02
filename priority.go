@@ -422,10 +422,15 @@ func saying(list []*Rule, value func(*Rule) string, is string) (out []*Rule) {
 	return out
 }
 
-// lasts is for how long a set(...) holds.
+// lasts is for how long a set(...) holds. Of two with the same time the one that is renewed
+// has more.
 func lasts(d *Do) float64 {
 	if n := d.Arg("for"); n != nil && n.Value().Num >= 0 {
-		return n.Value().Num
+		if v := n.Value(); v.Kind == Life && v.Text == Fixed {
+			return v.Num - 1e-6
+		} else {
+			return v.Num
+		}
 	}
 	return math.Inf(1)
 }

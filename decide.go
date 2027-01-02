@@ -118,7 +118,11 @@ func (v Value) String() string {
 	case Time:
 		return fmt.Sprintf("%02d:%02d", int(v.Num)/60, int(v.Num)%60)
 	}
-	return strconv.FormatFloat(v.Num, 'f', -1, 64)
+	n := strconv.FormatFloat(v.Num, 'f', -1, 64)
+	if v.Kind == Life {
+		return v.Text + " " + n + "s"
+	}
+	return n
 }
 
 // ParseValue reads a value as it stands in a rule; a text has no quotation

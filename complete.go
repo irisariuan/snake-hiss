@@ -125,6 +125,8 @@ func (c *completer) all() {
 	is := func(s string) bool { return (p.kind == tPunct || p.kind == tWord) && p.text == s }
 	switch {
 	case w.inName():
+	case !w.pre22 && w.do && w.depth > 0 && p.kind == tWord && slices.Contains(lifeWords, p.text):
+		c.values(Long, nil)
 	case w.first.text == placeWord:
 		if is(placeWord) {
 			c.add("value", Connections.Word, "the rules of a policy")
@@ -138,7 +140,9 @@ func (c *completer) all() {
 	case w.header():
 		if !is("(") && !is(",") {
 			for _, t := range strings.Split(typeNames, ", ") {
-				c.add("value", t, "")
+				if t != string(Life) || !w.pre22 {
+					c.add("value", t, "")
+				}
 			}
 		}
 	case w.typing():
@@ -336,6 +340,10 @@ func (c *completer) worked(k Kind) {
 
 // values are those of a parameter, with what can be worked out for it.
 func (c *completer) valuesOf(q *Param) {
+	if q.Kind == Life {
+		c.lifetimes()
+		return
+	}
 	c.values(q.Kind, q.Words)
 	name := c.w.calls[len(c.w.calls)-1].text
 	if before22(c.src) || q.Kind == Word {
@@ -663,7 +671,7 @@ func AtWith(src string, at int, place *Place, have Extensions) *Info {
 	case SpanAction:
 		place := placeAt(src, s.Start, place)
 		a := find(place.Actions, word, func(a Action) string { return a.Name })
-		info.Text, info.Doc, info.Number = a.Name+list(a.Params), a.Doc, a.Number
+		info.Text, info.Doc, info.Number = a.Name+list(timed(a.Params, before22(src))), a.Doc, a.Number
 	case SpanTrigger:
 		place := placeAt(src, s.Start, place)
 		t := find(place.Triggers, word, func(t Trigger) string { return t.Name })
@@ -732,7 +740,21 @@ func PlaceAt(src string, at int, place *Place) *Place { return placeAt(src, at, 
 func argument(src string, at int, name string, place *Place) *Param {
 	w := wordsAt(src, at, place)
 	c := completer{w: w, place: w.place}
-	return find(c.call(), name, func(q Param) string { return q.Name })
+	return find(timed(c.call(), before22(src)), name, func(q Param) string { return q.Name })
+}
+
+// timed are the parameters as the version of the text has them: see Life.
+func timed(list []Param, pre22 bool) []Param {
+	if !pre22 {
+		return list
+	}
+	list = slices.Clone(list)
+	for i := range list {
+		if list[i].Kind == Life {
+			list[i].Kind = Long
+		}
+	}
+	return list
 }
 
 func list(ps []Param) string {

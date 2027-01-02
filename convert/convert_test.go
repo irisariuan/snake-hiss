@@ -49,6 +49,9 @@ func TestAsDocumented(t *testing.T) {
 				want = "*\n" + want
 			}
 			r := f(in, Options{})
+			if strings.Contains(want, "for:") { // as it is from version 2.2 on
+				r.Text = strings.Replace(hiss.Upgrade22(hiss.Upgrade(r.Text, "").Text).Text, "2.2", "2", 1)
+			}
 			if got := plain(r.Text); !strings.HasPrefix(got, plain("@rules 2\n"+want)) {
 				t.Errorf("%s\n became %s\n and not  %s %v", old, got, want, r.Notes)
 			}

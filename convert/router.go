@@ -403,7 +403,14 @@ func (c *toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	o.OnLookup = r.Trigger == "lookup"
+	switch life, _, _ := r.Lifetime(do); {
+	case life == hiss.Fixed:
+		return nil, false, errors.New("a router cannot end it at a fixed time yet: write renewed or idle")
+	case life == hiss.Renewed && do.Name == "route" && r.Trigger != "lookup":
+		return nil, false, errors.New("a router does not see each new connection of a route: write idle, or begin the line with on lookup(...)")
+	case life != hiss.Idle:
+		o.OnLookup = r.Trigger == "lookup"
+	}
 	// What asks for a connection there is, and what for the site.
 	var when, names []*hiss.Node
 	for _, n := range split(r.Target, hiss.OpAnd) {

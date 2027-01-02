@@ -14,13 +14,24 @@ import (
 // gets another one, and several things have the sign for what is meant (see
 // several22). Where it could not do that a note is Lost, and the text is not to be
 // used.
-func Upgrade22(src string) (out Upgraded) {
+func Upgrade22(src string) Upgraded {
+	out, unsure := upgrade22(src, false)
+	if lost := func(u Upgraded) bool { return slices.ContainsFunc(u.Notes, func(n UpgradeNote) bool { return n.Lost }) }; unsure && lost(out) {
+		if o, _ := upgrade22(src, true); !lost(o) {
+			return o
+		}
+	}
+	return out
+}
+
+// upgrade22 is Upgrade22. unsure: looked makes a difference, see lives22.
+func upgrade22(src string, looked bool) (out Upgraded, unsure bool) {
 	head := headRe.FindString(src)
 	if v := versionRe.FindString(head); v != "2.1" {
 		if out.Text = src; v != "2.2" {
 			out.Notes = append(out.Notes, UpgradeNote{Rule: strings.TrimSpace(head), Text: "only rules in version 2.1 are changed to 2.2", Lost: true})
 		}
-		return out
+		return out, false
 	}
 	toks, _ := lex(src)
 	had, other := map[string]bool{}, map[string]string{}
@@ -67,7 +78,7 @@ func Upgrade22(src string) (out Upgraded) {
 			write(toks[i+1], "")
 		}
 	}
-	several22(src, toks, ed)
+	unsure = lives22(several22(src, toks, ed), ed, looked)
 	out.Text = Format(ed.all())
 	keys := func(src string) (out []string, errs []error) {
 		a, b, errs := CompileBoth(src)
@@ -83,6 +94,7 @@ func Upgrade22(src string) (out Upgraded) {
 					r.priority = aboveAll
 				}
 				r.Target = unordered(r.Target, rename, done)
+				r.alive()
 				out = append(out, r.Key())
 			}
 			vars := []string{""}
@@ -103,7 +115,7 @@ func Upgrade22(src string) (out Upgraded) {
 	if len(errs) == 0 && len(wrong) == 0 && !slices.Equal(was, is) {
 		out.Notes = append(out.Notes, UpgradeNote{Text: "these rules would mean something else in version 2.2", Lost: true})
 	}
-	return out
+	return out, unsure
 }
 
 // exclusions are the lines with ! of a text in 2.1 that stood above lines with a
@@ -167,8 +179,8 @@ func (e *edits) part(from, to int) string {
 
 // several22 gives each "several" its sign: in [80, 443] is in (80|443), sites are joined
 // with | in place of or, and in a line with commas an and with what it joins stands in
-// parentheses.
-func several22(src string, toks []token, ed *edits) {
+// parentheses. list are the lines.
+func several22(src string, toks []token, ed *edits) (list []*stmt) {
 	p := &parser{toks: toks, src: src, pre22: true, whole: true, joins: map[*Node]joint{}}
 	if p.cur().kind == tHead {
 		p.next()
@@ -177,7 +189,7 @@ func several22(src string, toks []token, ed *edits) {
 		p.i, p.placed = end, true
 	}
 	var errs []error
-	list := p.lines(false, &errs)
+	list = p.lines(false, &errs)
 	c := &checker{consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}}
 	index := map[int]int{} // where a token begins: which it is
 	for i, t := range toks {
@@ -307,6 +319,7 @@ func several22(src string, toks []token, ed *edits) {
 			return open + strings.Join(append([]string{strings.Join(sites, "|")}, rest...), " or ") + end
 		}})
 	})
+	return list
 }
 
 // closing is the ) or ] of the ( or [ at i.

@@ -46,7 +46,7 @@ var home = false
 on join("Home")  -> set($home, true)
 on leave("Home") -> set($home, false)
 
-on lookup(cdn.example) -> route(for: 10m)
+on lookup(cdn.example) -> route(for: renewed 10m)
 on connect(nas.example) and not $home -> drop
 ```
 
@@ -127,7 +127,7 @@ the line, and each of the actions is done.
 var seen = false
 
 ads.example, (track.example and port == 443), on lookup(cdn.example)
-  -> drop(for: 10m), set($seen, true)
+  -> drop(for: renewed 10m), set($seen, true)
 ```
 
 - A condition belongs to its own trigger: port 443 counts for `track.example` only. From
@@ -160,9 +160,9 @@ ads.example, (track.example and port == 443), on lookup(cdn.example)
 | `drop:or:(ads.example, track.example)` | `(ads.example\|track.example) -> drop` |
 | `drop:and:(~ads, not:ok.example)` | `~ads and not ok.example -> drop` |
 | `redirect:old.example;to:new.example` | `old.example -> redirect(new.example)` |
-| `route[ttl=10m]:cdn.example` | `cdn.example -> route(for: 10m)` |
+| `route[ttl=10m]:cdn.example` | `cdn.example -> route(for: idle 10m)` |
 | `route[matchReverseDNS=true]:**.example.com` | `**.example.com -> route(reverse_dns: true)` |
-| `route[ttl=10m;onlookup=true]:cdn.example` | `on lookup(cdn.example) -> route(for: 10m)` |
+| `route[ttl=10m;onlookup=true]:cdn.example` | `on lookup(cdn.example) -> route(for: renewed 10m)` |
 | `cidr:203.0.113.0/24` | `203.0.113.0/24` |
 | `drop:asn:13335` | `AS13335 -> drop` |
 | `app:name:curl` | `app("curl")` |
@@ -234,7 +234,7 @@ rule when it is saved, and never leaves a part of one out.
 | sites, addresses, `AS13335`, `!SITE`, `drop`, `redirect` | yes |
 | `redirect` with `else` | no: a router only says where a name leads, so it does not learn that a connection failed |
 | `redirect` with `port:` | yes: it moves every port, UDP too. The router goes by the address: while a device is led there, it goes to the new port for every site at that address. All redirects to one place need the same port |
-| `for:`, `share:`, `reply:`, `dns:`, `reverse_dns:`, `on lookup(...)` | yes; `for:` with names only |
+| `for:`, `share:`, `reply:`, `dns:`, `reverse_dns:`, `on lookup(...)` | yes; `for:` with names only. What of it goes there says [How long something lasts](#how-long-something-lasts) |
 | `~ads and not ok.example -> drop` | yes |
 | the same with `route` | with `for:`. Without it write `!ok.example` in a line of its own |
 | `connected(a.example)` | yes, if `a.example` has a line of its own, and no `drop` with `connected(...)` can have that site. It holds as long as the sessions of the router when `for:` does not say |
@@ -333,7 +333,7 @@ const browsers = app("/Applications/Safari.app") or app("Google Chrome*")
 const break    = 10m
 
 fn ads_of(name: site, word: text = "ads") = **.$name and ~$word
-fn quiet(time: duration) => drop(reply: pretend, for: $time)
+fn quiet(time: duration) => drop(reply: pretend, for: renewed $time)
 
 ads_of(news.example) -> quiet($break)
 ads_of(shop.example, word: "promo") -> drop
@@ -356,7 +356,7 @@ changes while Snake runs, for each device, and stays of the type it began with:
 var guests = false
 
 on lookup(switch.example) -> set($guests, not $guests)    # each lookup switches it
-door.example -> set($guests, true, for: 2h)
+door.example -> set($guests, true, for: renewed 2h)
 
 if $guests {
   bank.example -> drop
@@ -457,7 +457,7 @@ else does, that is told where the function is written, used or not:
 @rules 2.2
 fn below(name: site): site = **.$name
 fn nap(): duration = 10m
-fn quiet(time: duration = 10m) => drop(reply: pretend, for: $time)
+fn quiet(time: duration = 10m) => drop(reply: pretend, for: renewed $time)
 fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 
 below(a.example) -> quiet(nap())
@@ -507,11 +507,11 @@ line says which of them a text uses, and from which extension:
 <!-- check: connections -->
 
 ```
-@rules 2.1
+@rules 2.2
 use over_limit, risk as danger, lesson_done from extension "Kids time"
 var bonus = false
 
-on lesson_done("maths"|"art") -> set($bonus, true, for: 1h)
+on lesson_done("maths"|"art") -> set($bonus, true, for: renewed 1h)
 games.example and over_limit(60, on_fail: drop) and not $bonus -> drop
 chat.example and danger(5) > 7 -> drop
 ```
@@ -584,7 +584,7 @@ work.example and weekday in (sat|sun) -> drop
 example.com and port == 8443 and protocol == tcp -> drop
 
 if connected(video.example) {
-  **.cdn.example -> route(for: 10m)
+  **.cdn.example -> route(for: idle 10m)
 }
 ```
 
@@ -661,10 +661,9 @@ From version 2.2 on a value can be worked out of others:
 
 ## What a policy's rules remember and do not know
 
-- `for: 10m` keeps what a rule decided for that site at its address, for the device
-  (`share:` says who else). The time counts from when it was last used: for a
-  route, from the end of its last connection. For a rule behind `on lookup` it
-  counts from the lookup.
+- `for: renewed 10m` keeps what a rule decided for that site at its address, for the device
+  (`share:` says who else). [How long something lasts](#how-long-something-lasts) says when
+  the time starts.
 - What is remembered counts as if its rule still fitted, in the same order: a kept
   `drop` before a `redirect` before a kept `route`. It counts only for sites and
   apps that the rule is for. A line with `!` ends it, and so does a change of the
@@ -683,6 +682,51 @@ From version 2.2 on a value can be worked out of others:
 - After a `redirect`, a `drop` for addresses goes by the new address too, also by one
   that a line with `!` leaves out, and by the new port if there is one.
 - `AS13335` fits nothing until its list of addresses is loaded; the app says so.
+
+### How long something lasts
+
+What a rule does ends with its connection, unless the rule says longer with `for:`. A
+variable keeps its value until it is set again. `for:` takes a **lifetime**: a length of
+time with the word for when it starts, or `forever`.
+
+```
+opens:     ●─────●──────●═══╗ the last one closes
+fixed      ├──35m──┤
+renewed    ·     ·      ├──35m──┤
+idle       ·     ·          ├──35m──┤
+```
+
+| | The time starts | Goes with |
+|---|---|---|
+| `fixed 35m` | the first time, and nothing makes it longer. Once it is over, the next time is a first one again | `route`, `drop`, `set` |
+| `renewed 35m` | again each time: at every new connection to the site, also one that is blocked. Behind `on lookup` at every lookup, and for `set` each time it is done | `route`, `drop`, `set` |
+| `idle 35m` | once no connection to the site is open any more | `route` |
+| `forever` | | all |
+
+<!-- check: connections -->
+
+```
+@rules 2.2
+var tries = 0
+fn rest(time: lifetime = renewed 10m) => drop(reply: pretend, for: $time)
+
+video.example             -> route(for: idle 10m)
+on lookup(cdn.example)    -> route(for: renewed 1h)
+ads.example               -> rest
+games.example             -> set($tries, $tries + 1, for: fixed 1h)
+games.example and $tries > 5 -> rest(fixed 2h)
+```
+
+- A time without its word is refused: `for: 10m` does not say when it starts.
+- `fixed` counts from the first time of that action, whatever value `set` gives each time. So
+  `$tries` above counts the connections of one hour, and then begins again. If another action
+  sets the variable in between, a new time starts.
+- Behind the word can stand a name or a function for the length of time, as in
+  `for: renewed $time`. If that is `none`, the `for:` counts as left out.
+- Before version 2.2 a time had no word. It meant `idle` for a `route`, and `renewed` for
+  `drop`, for `set` and behind `on lookup`. The change to 2.2 writes these words.
+- On a router a `route` takes `idle`, or `renewed` behind `on lookup`, and a `drop` takes
+  `renewed`.
 
 ## Where redirect leads
 
@@ -823,7 +867,8 @@ www.a.example    -> redirect(y.example)     # the smaller site: it counts here
 - It is the same for two answers of `fake`, two addresses of `rewrite`, two values that `set`
   gives a variable, and for an argument of `drop`. What one line leaves out, the
   other can say: `~ads -> drop` and `a.example -> drop(reply: pretend)` go together. Of two
-  lengths of time for `for:` the longer one counts, also for the same value of `set`.
+  lengths of time for `for:` the longer one counts, whatever its word, also for the same
+  value of `set`.
 - An extension that fails with `on_fail: drop` has not decided anything: what it was asked
   about is blocked in any case, and no `prioritize` of another line changes that.
 - While a line that would come first is not known yet, the traffic waits or stops. A line that

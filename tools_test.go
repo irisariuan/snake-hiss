@@ -127,6 +127,8 @@ func TestComplete(t *testing.T) {
 		{"a.example -> drop(|", false, "for: reply: dns:", "drop", ""},
 		{"a.example -> drop(for: 1m, |", false, "reply:", "for:", ""},
 		{"a.example -> drop(reply: |", false, "refuse pretend", "for:", ""},
+		{"a.example -> route(for: idle |", false, "10m 1h", "forever", ""},
+		{"@rules 2.1\na.example -> route(for: |", false, "10m 1h", "forever", ""},
 		{"a.example -> drop(reply: pr|", false, "pretend", "refuse", "pr"},
 		{"var g = true\nconst c = 1m\na.example -> set(|", false, "$g", "$c", ""},
 		{"fn q() = -> drop\nfn w() = a.example\nb.example -> |", false, "q", "w", ""},
@@ -209,7 +211,7 @@ func TestHeader(t *testing.T) {
 
 func TestAt(t *testing.T) {
 	src := "const a = b.example\nfn f(x: site) = $x\n$a and port == 1 -> drop(for: 1m)\nf(c.example)\n** -> route"
-	for word, want := range map[string]string{"$a and": "const a = b.example", "port": "port: number", "drop": "drop(", "for:": "for: duration?", "f(c": "fn f(x: site) = $x", "**": "**"} {
+	for word, want := range map[string]string{"$a and": "const a = b.example", "port": "port: number", "drop": "drop(", "for:": "for: lifetime?", "f(c": "fn f(x: site) = $x", "**": "**"} {
 		i := At(src, strings.Index(src, word), Connections)
 		if i == nil || !strings.HasPrefix(i.Text, want) {
 			t.Errorf("%s: %+v", word, i)

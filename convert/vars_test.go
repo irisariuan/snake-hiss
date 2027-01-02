@@ -16,21 +16,21 @@ import (
 func TestRouterVars(t *testing.T) {
 	const head = "@rules 2.2\nvar n = 0\nvar work = false\nvar who = 'me'\nvar day = mon\n"
 	for src, want := range map[string]string{
-		"a.example and $work -> drop":                             "if:<$work>;then:drop:a.example",
-		"a.example and not $work":                                 "if:not:not:<$work>;then:route:=nothing.invalid;else:route:a.example",
-		"a.example and $work and $who in ('you'|'I')":             "if:and:(<$work>, <$who in ('you'|'I')>);then:route:a.example",
-		"a.example and ($work or $who == 'you') -> drop":          "if:or:(<$work>, <$who == 'you'>);then:drop:a.example",
-		"~ads and not ok.example and $work -> drop":               "if:<$work>;then:drop:and:(~ads, not:ok.example)",
-		"a.example and $work -> route(for: 10m)":                  "if:<$work>;then:route[ttl=10m]:a.example",
-		"c.example\nconnected(c.example) and $work and a.example": "c.example\nif:and:(c.example, <$work>);then:route:a.example",
-		"a.example -> set($work, true)":                           "",
-		"a.example -> drop, set($work, not $work, for: 1h)":       "drop:a.example",
-		"on lookup(a.example|b.example) -> set($who, 'x')":        "",
-		"a.example and $work -> set($day, weekday)":               "",
-		"a.example and time < 09:00 -> set($work, true)":          "",
-		"on time(22:00) and $work -> set($work, false)":           "",
-		"a.example and $n + 1 == 3 -> drop":                       "if:<$n + 1 == 3>;then:drop:a.example",
-		"a.example -> set($n, $n + 1)":                            "",
+		"a.example and $work -> drop":                               "if:<$work>;then:drop:a.example",
+		"a.example and not $work":                                   "if:not:not:<$work>;then:route:=nothing.invalid;else:route:a.example",
+		"a.example and $work and $who in ('you'|'I')":               "if:and:(<$work>, <$who in ('you'|'I')>);then:route:a.example",
+		"a.example and ($work or $who == 'you') -> drop":            "if:or:(<$work>, <$who == 'you'>);then:drop:a.example",
+		"~ads and not ok.example and $work -> drop":                 "if:<$work>;then:drop:and:(~ads, not:ok.example)",
+		"a.example and $work -> route(for: idle 10m)":               "if:<$work>;then:route[ttl=10m]:a.example",
+		"c.example\nconnected(c.example) and $work and a.example":   "c.example\nif:and:(c.example, <$work>);then:route:a.example",
+		"a.example -> set($work, true)":                             "",
+		"a.example -> drop, set($work, not $work, for: renewed 1h)": "drop:a.example",
+		"on lookup(a.example|b.example) -> set($who, 'x')":          "",
+		"a.example and $work -> set($day, weekday)":                 "",
+		"a.example and time < 09:00 -> set($work, true)":            "",
+		"on time(22:00) and $work -> set($work, false)":             "",
+		"a.example and $n + 1 == 3 -> drop":                         "if:<$n + 1 == 3>;then:drop:a.example",
+		"a.example -> set($n, $n + 1)":                              "",
 		// What cannot be done.
 		"a.example and port + 1 == 81 -> drop":                   "!the port",
 		"a.example -> set($n, port + 1)":                         "!the port",
@@ -44,7 +44,7 @@ func TestRouterVars(t *testing.T) {
 		"a.example and port == 80 -> set($work, true)":           "!the port",
 		"on time(22:00) -> set($work, true), route":              "!nothing else",
 		"a.example -> drop, prioritize(-1)\na.example and $work -> route\nx.example -> set($work, true)": "!or a variable, and these two",
-		"a.example and $work -> drop(for: 1h)\na.example and not $work -> route":                         "!too early",
+		"a.example and $work -> drop(for: renewed 1h)\na.example and not $work -> route":                 "!too early",
 	} {
 		s, bad := hiss.Compile(head+src, hiss.Connections)
 		if len(bad) > 0 {

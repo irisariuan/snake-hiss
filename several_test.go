@@ -40,7 +40,7 @@ func TestSeveralSigns(t *testing.T) {
 		"const s = a.example\n$s or b.example -> drop":                                   "between sites goes |",
 		"fn f(s: site) = $s or b.example":                                                "between sites goes |",
 		"fn g() = a.example\ng or b.example -> drop":                                     "between sites goes |",
-		"on lookup(a.example or b.example) -> drop(for: 1m)":                             "between sites goes |",
+		"on lookup(a.example or b.example) -> drop(for: renewed 1m)":                     "between sites goes |",
 		"if a.example or b.example {\nport == 1 -> drop\n}":                              "between sites goes |",
 		"(a.example|app('x')) -> drop":                                                   "| joins sites",
 		"a.example and port in [80, 443] -> drop":                                        "[ ] is all of these",
@@ -63,7 +63,7 @@ func TestSeveralSigns(t *testing.T) {
 			t.Errorf("%q: %v", in, errs)
 		}
 	}
-	s := must(t, "a.example|b.example|c.example, (on lookup(a.example) and time > 08:00) -> drop(for: 1m)", Connections)
+	s := must(t, "a.example|b.example|c.example, (on lookup(a.example) and time > 08:00) -> drop(for: renewed 1m)", Connections)
 	if len(s.Rules) != 2 || s.Rules[1].Trigger != "lookup" {
 		t.Error(s.Rules)
 	}

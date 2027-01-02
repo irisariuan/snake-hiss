@@ -10,14 +10,14 @@ import (
 func TestFunctionHeads(t *testing.T) {
 	const head = "@rules 2.2\n"
 	for _, in := range []string{
-		"fn quiet(time: duration = 10m) => drop(reply: pretend, for: $time)\na.example -> quiet(1h)\nb.example -> quiet",
+		"fn quiet(time: duration = 10m) => drop(reply: pretend, for: renewed $time)\na.example -> quiet(1h)\nb.example -> quiet",
 		"fn long(t: text) = length($t) > 3\na.example and long(protocol) -> drop", "fn big(n: number): condition = $n * 2 > 6\na.example and big(port) -> drop",
 		"var v = true\nfn f(): condition = $v\na.example and f() -> drop",
 		"fn quiet() =>\n  drop(reply: pretend)\na.example -> quiet",
 		"fn below(name: site): site = **.$name\nbelow(a.example) -> drop",
 		"fn shops(): site = (a.example|b.example)\nshops() -> drop",
 		"fn home():site = a.example\nhome -> drop",
-		"fn nap(): duration = 10m\na.example -> drop(for: nap())",
+		"fn nap(): duration = 10m\na.example -> drop(for: renewed nap())",
 		"fn word(): text = \"Home\"\na.example and network(word()) -> drop",
 		"fn two(n: number): number = $n * 2\na.example and port == two(4) -> drop",
 		"fn same(n: number): number = $n\na.example and port == same(4) -> drop",

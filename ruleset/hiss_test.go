@@ -111,10 +111,10 @@ func TestHissAnswers(t *testing.T) {
 		{"!(a.example and extension('x') != 'bad')\na.example", "192.0.2.1", "route"},
 		{"!(a.example and extension('x', on_fail: drop) == 'ok')\na.example", "192.0.2.1", "drop"},
 		// What an on lookup or for: rule keeps outlasts it, and lookups go there.
-		{"on lookup(a.example) -> route(for: 10m)", "", "route"},
-		{"var g = false\nif $g { a.example -> route(for: 1h) }", "", "route"},
+		{"on lookup(a.example) -> route(for: renewed 10m)", "", "route"},
+		{"var g = false\nif $g { a.example -> route(for: idle 1h) }", "", "route"},
 		{"var g = false\nif $g { a.example -> route }", "", "none"},
-		{"if app('nc') { a.example -> route(for: 1h) }", "", "none"},
+		{"if app('nc') { a.example -> route(for: idle 1h) }", "", "none"},
 	} {
 		f := Flow{Names: []string{"a.example"}, Lookup: x.addr == "", Facts: know(here)}
 		if x.addr != "" {
@@ -248,7 +248,7 @@ func TestHissRemembers(t *testing.T) {
 	}
 
 	// A route that a condition began holds for its time, also by the address.
-	d := inHiss(t, "if connected(v.example) { cdn.example -> route(for: 10m) }")
+	d := inHiss(t, "if connected(v.example) { cdn.example -> route(for: idle 10m) }")
 	want("nothing open", ask(d, true, "cdn.example"), "none")
 	v := s.Opened("", []string{"v.example"}, netip.MustParseAddr("192.0.2.9"))
 	want("only asked", ask(d, false, "cdn.example"), "route")
@@ -265,21 +265,21 @@ func TestHissRemembers(t *testing.T) {
 	want("over", ask(d, false, "cdn.example"), "none")
 
 	// drop comes before route, whichever was first; a line with ! before both.
-	d = inHiss(t, "on lookup(sw.example) -> drop(for: 10m)\nsw.example -> route(for: 1h)")
+	d = inHiss(t, "on lookup(sw.example) -> drop(for: renewed 10m)\nsw.example -> route(for: idle 1h)")
 	d.Looked(1, Flow{Names: []string{"sw.example"}, Sessions: s}, []netip.Addr{at})
 	want("dropped by a lookup", ask(d, true, "sw.example"), "drop")
 	now = now.Add(5 * time.Minute)
 	want("still", ask(d, true, "sw.example"), "drop")
 	now = now.Add(6 * time.Minute)
 	want("a connection does not make it longer", ask(d, true, "sw.example"), "route")
-	want("left out", ask(inHiss(t, "!sw.example\nsw.example -> route(for: 1h)"), true, "sw.example"), "leave")
+	want("left out", ask(inHiss(t, "!sw.example\nsw.example -> route(for: idle 1h)"), true, "sw.example"), "leave")
 
 	// Rules that are gone take what they decided with them.
-	s.Prune(func(int) map[string]bool { return inHiss(t, "x.example -> route(for: 1h)").Texts() })
+	s.Prune(func(int) map[string]bool { return inHiss(t, "x.example -> route(for: idle 1h)").Texts() })
 	want("pruned", ask(d, false), "none")
 
 	// A variable, for each device, that a lookup switches.
-	d = inHiss(t, "var lit = false\non lookup(sw.example) -> set($lit, not $lit)\nx.example and $lit -> drop\ny.example -> route, set($lit, true, for: 2h)\non join('Home') -> set($lit, true)\non leave -> set($lit, false)")
+	d = inHiss(t, "var lit = false\non lookup(sw.example) -> set($lit, not $lit)\nx.example and $lit -> drop\ny.example -> route, set($lit, true, for: renewed 2h)\non join('Home') -> set($lit, true)\non leave -> set($lit, false)")
 	look := func(device string) {
 		d.Looked(1, Flow{Device: device, Names: []string{"sw.example"}, Sessions: s}, []netip.Addr{at})
 	}
@@ -323,7 +323,7 @@ func TestHissKeptFor(t *testing.T) {
 			return Match(1, []*Rules{d}, f).short()
 		}
 		all := func(d *Rules) { s.Prune(func(int) map[string]bool { return d.Texts() }) }
-		d := inHiss(t, "if app('curl') { a.example -> drop(for: 10m) }")
+		d := inHiss(t, "if app('curl') { a.example -> drop(for: renewed 10m) }")
 		for _, x := range [][3]string{{"curl", "a.example", "drop"}, {"curl", "", "drop"}, {"wget", "a.example", "none"}, {"wget", "", "none"}, {"curl", "b.example", "none"}, {"curl", "a.example", "drop"}} {
 			if got := ask(d, x[0], x[1]); got != x[2] {
 				t.Error(by, x, got)
@@ -360,7 +360,7 @@ func TestHissKeptApart(t *testing.T) {
 	ask := func(d *Rules, device, facts string) string {
 		return Match(1, []*Rules{d}, Flow{Device: device, Names: []string{"a.example"}, Dst: at, Sessions: s, Opening: true, Facts: know(facts)}).short()
 	}
-	d := inHiss(t, "if app('curl') and connected(v.example) { a.example -> drop(for: 1h) }\nif app('wget') { a.example -> route(for: 10m) }")
+	d := inHiss(t, "if app('curl') and connected(v.example) { a.example -> drop(for: renewed 1h) }\nif app('wget') { a.example -> route(for: idle 10m) }")
 	v := s.Opened("", []string{"v.example"}, netip.MustParseAddr("192.0.2.9"))
 	first := ask(d, "", "app=curl")
 	v.Close()
@@ -381,7 +381,7 @@ func TestHissKeptApart(t *testing.T) {
 	for _, share := range []string{"'phone'", "global"} {
 		s = NewSessions()
 		s.Member = func(share, device string) bool { return share == device }
-		d = inHiss(t, "if device('tv') { a.example -> drop(for: 10m, share: "+share+") }")
+		d = inHiss(t, "if device('tv') { a.example -> drop(for: renewed 10m, share: "+share+") }")
 		if a, b, c := ask(d, "tv", "device=tv"), ask(d, "phone", "device=phone"), ask(d, "pc", "device=pc"); a != "drop" || b != "drop" || (c == "drop") != (share == "global") {
 			t.Error(share, a, b, c)
 		}
@@ -392,7 +392,7 @@ func TestHissKeptApart(t *testing.T) {
 // place of another site's route, and no route that of a drop.
 func TestHissByAddress(t *testing.T) {
 	at := netip.MustParseAddr("192.0.2.1")
-	d := inHiss(t, "a.example -> route(for: 10m)\non lookup(b.example) -> drop(for: 10m)")
+	d := inHiss(t, "a.example -> route(for: idle 10m)\non lookup(b.example) -> drop(for: renewed 10m)")
 	for _, first := range []string{"a.example", "b.example"} {
 		s := NewSessions()
 		s.ByAddress = true
@@ -437,7 +437,7 @@ func TestHissAsksAll(t *testing.T) {
 	}
 	// The addresses that a lookup led to are known then.
 	s := NewSessions()
-	d := inHiss(t, "on lookup(a.example) and 192.0.2.0/24 -> drop(for: 10m)")
+	d := inHiss(t, "on lookup(a.example) and 192.0.2.0/24 -> drop(for: renewed 10m)")
 	d.Looked(1, Flow{Names: []string{"a.example"}, Sessions: s}, []netip.Addr{lead, at})
 	for addr, want := range map[netip.Addr]string{at: "drop", lead: "none"} {
 		if got := Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: addr, Sessions: s}).short(); got != want {
@@ -449,7 +449,7 @@ func TestHissAsksAll(t *testing.T) {
 // Rules ask what Sessions know, and platforms may lock what they like.
 func TestHissLocks(t *testing.T) {
 	s := NewSessions()
-	d := inHiss(t, "on lookup(a.example) -> route(for: 10m)\n!(192.0.2.0/24 and connected(v.example))\na.example and connected(v.example) and app('curl') -> drop(for: 10m)")
+	d := inHiss(t, "on lookup(a.example) -> route(for: renewed 10m)\n!(192.0.2.0/24 and connected(v.example))\na.example and connected(v.example) and app('curl') -> drop(for: renewed 10m)")
 	f := Flow{Names: []string{"a.example"}, Sessions: s, Opening: true, Facts: func(string, map[string]*hiss.Node) (hiss.Value, bool) {
 		if !s.mu.TryLock() {
 			t.Error("Sessions are locked")
@@ -567,14 +567,14 @@ func TestRoutesByLookup(t *testing.T) {
 		rules string
 		want  bool
 	}{
-		{"on lookup(a.example) -> route(for: 10m)", true},
-		{"b.example, on lookup(a.example) -> route(for: 10m)", true},
-		{"on lookup(b.example) -> route(for: 10m)", false},
-		{"a.example -> route(for: 10m)", false},
+		{"on lookup(a.example) -> route(for: renewed 10m)", true},
+		{"b.example, on lookup(a.example) -> route(for: renewed 10m)", true},
+		{"on lookup(b.example) -> route(for: renewed 10m)", false},
+		{"a.example -> route(for: idle 10m)", false},
 		{"a.example and network('Office')", false},
-		{"on lookup(a.example) and network('Office') -> route(for: 10m)", false},
-		{"on lookup(a.example) -> route(for: 10m)\non lookup(a.example) and network('Office') -> drop(for: 10m)", false},
-		{"on lookup(a.example) -> route(for: 10m)\n!a.example", false},
+		{"on lookup(a.example) and network('Office') -> route(for: renewed 10m)", false},
+		{"on lookup(a.example) -> route(for: renewed 10m)\non lookup(a.example) and network('Office') -> drop(for: renewed 10m)", false},
+		{"on lookup(a.example) -> route(for: renewed 10m)\n!a.example", false},
 		{"var x = false\non lookup(a.example) -> set($x, true)\na.example and $x", false},
 	} {
 		d := inHiss(t, x.rules)
@@ -669,7 +669,7 @@ $night and a.example -> drop`, nil)
 	// It counts for each device, until that sets the variable itself.
 	now := on(5, 22, 0, 0)
 	s.Now = func() time.Time { return now }
-	d, _ = CompileHiss("var night = false\non time(22:00) -> set($night, true, for: 2h)\nday.example -> set($night, false)\nif $night { a.example -> drop }", nil)
+	d, _ = CompileHiss("var night = false\non time(22:00) -> set($night, true, for: renewed 2h)\nday.example -> set($night, false)\nif $night { a.example -> drop }", nil)
 	drops := func(device string) bool {
 		v := s.varsOf(varKey{policy: 2, device: device}, d.hiss.set)
 		return v["night"].Num == 1
@@ -727,7 +727,7 @@ func TestClockAtMidnight(t *testing.T) {
 
 // What is shared with all devices is still so after a restart.
 func TestSharedKept(t *testing.T) {
-	d := inHiss(t, "if device('tv') { a.example -> drop(for: 10m, share: global) }")
+	d := inHiss(t, "if device('tv') { a.example -> drop(for: renewed 10m, share: global) }")
 	ask := func(s *Sessions, device string) string {
 		f := Flow{Device: device, Names: []string{"a.example"}, Dst: netip.MustParseAddr("192.0.2.1"), Opening: true, Sessions: s, Facts: know("device=" + device)}
 		return Match(1, []*Rules{d}, f).short()
@@ -954,9 +954,9 @@ func TestHissUnorderedKept(t *testing.T) {
 	now := time.Unix(1e9, 0)
 	at := netip.MustParseAddr("192.0.2.1")
 	for _, x := range []struct{ rules, after5m, after30m string }{
-		{"a.example -> route(for: 10m)\n~a -> route(for: 1h)", "route", "route"},
-		{"~a -> route(for: 1h)\na.example -> route(for: 10m)", "route", "route"},
-		{"~a -> drop(for: 1h)\na.example -> route(for: 10m), prioritize(1)", "route", "none"},
+		{"a.example -> route(for: idle 10m)\n~a -> route(for: idle 1h)", "route", "route"},
+		{"~a -> route(for: idle 1h)\na.example -> route(for: idle 10m)", "route", "route"},
+		{"~a -> drop(for: renewed 1h)\na.example -> route(for: idle 10m), prioritize(1)", "route", "none"},
 	} {
 		s := NewSessions()
 		s.Now = func() time.Time { return now }
@@ -976,7 +976,7 @@ func TestHissUnorderedKept(t *testing.T) {
 		now = time.Unix(1e9, 0)
 	}
 	// While a drop is not known there is none that decides.
-	for _, x := range []string{"a.example and port == 443 -> drop(for: 10m)", "@rules 2\na.example and port == 443 -> drop(for: 10m)"} {
+	for _, x := range []string{"a.example and port == 443 -> drop(for: renewed 10m)", "@rules 2\na.example and port == 443 -> drop(for: 10m)"} {
 		if got := Match(1, []*Rules{inHiss(t, x)}, Flow{Names: []string{"a.example"}, Dst: at, Sessions: NewSessions(), Opening: true}).short(); got != "drop" {
 			t.Errorf("%s: %s", x, got)
 		}
@@ -1002,7 +1002,7 @@ func TestHissUnorderedKept(t *testing.T) {
 	}
 	// What the reverse name routes is kept.
 	s := NewSessions()
-	d := inHiss(t, "a.example -> route(reverse_dns: true, for: 1h)")
+	d := inHiss(t, "a.example -> route(reverse_dns: true, for: idle 1h)")
 	first := Match(1, []*Rules{d}, Flow{Dst: at, Reverse: []string{"a.example"}, Sessions: s, Opening: true}).short()
 	if then := Match(1, []*Rules{d}, Flow{Dst: at, Sessions: s}).short(); first != "route" || then != "route" {
 		t.Error(first, then)

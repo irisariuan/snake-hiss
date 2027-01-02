@@ -814,7 +814,7 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 			stronger = was > n
 		}
 	}
-	if had && f.Opening && !x.onLookup && (stronger || before.What == now.What) {
+	if had && f.Opening && x.renews() && (stronger || before.What == now.What) {
 		x.used = s.Now()
 		s.m[k][id] = x
 	}
@@ -1002,11 +1002,11 @@ func (p *program) lasting(a *asked, d *hiss.Decision) (out []action) {
 // kept is what is kept of a rule that says for how long.
 func (p *program) kept(r *hiss.Rule, w string) (act action, ok bool) {
 	do := r.Does(w)
-	n := do.Arg("for")
-	if n == nil {
+	life, long, ok := r.Lifetime(do)
+	if !ok {
 		return act, false
 	}
-	act = action{rule: p.key(r), drop: w == "drop", opts: match.Opts{TTL: seconds(n.Value().Num), Share: shared(do), OnLookup: r.Trigger == "lookup"}}
+	act = action{rule: p.key(r), drop: w == "drop", life: life, opts: match.Opts{TTL: seconds(long), Share: shared(do), OnLookup: r.Trigger == "lookup" && life != hiss.Idle}}
 	if act.drop {
 		act.opts.Type = dropType(r)
 	}
@@ -1102,7 +1102,9 @@ func newVar(rules *hiss.Set, do *hiss.Do, value, plain func(n *hiss.Node) (hiss.
 		}
 	}
 	if n := do.Arg("for"); n != nil && n.Value().Num >= 0 {
-		x.long = seconds(n.Value().Num)
+		if x.long = seconds(n.Value().Num); n.Value().Text == hiss.Fixed {
+			x.fixed = do.String()
+		}
 	}
 	return x, true
 }
@@ -1490,6 +1492,7 @@ type varValue struct {
 	v     hiss.Value
 	at    time.Time
 	until time.Time // zero: as long as Snake runs
+	fixed string    // of its varSet
 }
 
 // of is the key of one variable of the rules. One that the policy's connections have too
@@ -1507,6 +1510,9 @@ type varSet struct {
 	turn *hiss.Node          // instead of v
 	safe func(string) string // for the texts that turn works out, see Set.Safely
 	long time.Duration       // 0: as long as Snake runs
+	// fixed is the action that says for: fixed. Its time goes on, whatever value it gives, until
+	// something else sets the variable.
+	fixed string
 }
 
 // varsOf are the variables that were set and still hold. One that the rules now
@@ -1577,7 +1583,7 @@ func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set, now time.Tim
 		}
 	}
 	for _, x := range set {
-		v := varValue{v: x.v, at: now}
+		v := varValue{v: x.v, at: now, fixed: x.fixed}
 		if x.turn != nil {
 			at := &hiss.Case{Var: func(name string) (hiss.Value, bool) { v, ok := was[name]; return v, ok }}
 			if x.safe != nil && x.turn.Op == hiss.OpCalc {
@@ -1595,7 +1601,11 @@ func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set, now time.Tim
 		if x.long > 0 {
 			v.until = now.Add(x.long)
 		}
-		s.vars[k.of(rules, x.name)] = v
+		at := k.of(rules, x.name)
+		if o, had := s.vars[at]; had && x.fixed != "" && o.fixed == x.fixed && now.Before(o.until) {
+			v.until = o.until
+		}
+		s.vars[at] = v
 	}
 }
 

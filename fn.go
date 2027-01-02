@@ -70,7 +70,7 @@ func (p *parser) generics(st *stmt) error {
 		if slices.ContainsFunc(st.generics, func(g generic) bool { return g.name == name }) {
 			return errAt(t, "there is already something called %s", name)
 		}
-		g := generic{name: name, of: TypeNames(), tok: t}
+		g := generic{name: name, of: slices.DeleteFunc(TypeNames(), func(t string) bool { return t == string(Life) }), tok: t}
 		if bound {
 			var err error
 			if g.of, err = p.oneOf(t, of, nil); err != nil {
@@ -100,6 +100,11 @@ func (p *parser) oneOf(at token, first string, st *stmt) (out []string, err erro
 				return nil, errAt(at, "%s stands by itself: what it can be goes behind its name, as in fn of<%s: text|number>(...)", name, name)
 			}
 			return nil, errAt(at, "there is no type %q: write one of %s", first, typeNames)
+		}
+		if name == string(Life) {
+			if err := newer22(p.pre22, at); err != nil {
+				return nil, err
+			}
 		}
 		if slices.Contains(out, name) {
 			return nil, errAt(at, "%s stands there twice", name)
@@ -155,6 +160,11 @@ func (p *parser) kindOf(st *stmt, t token, name, first string) (typ Type, of []s
 	}
 	if strings.ContainsAny(end, "?[<") {
 		if err := newer(p.old, t); err != nil {
+			return typ, nil, err
+		}
+	}
+	if base == string(Life) {
+		if err := newer22(p.pre22, t); err != nil {
 			return typ, nil, err
 		}
 	}
