@@ -579,6 +579,38 @@ func (d *Decision) Arg(name string) *Node {
 	return nil
 }
 
+// Cuts: what One blocks also ends where it is open already. In version 2.2 a drop does so
+// unless a line says cut: false; before that it only blocked new connections.
+func (d *Decision) Cuts() bool {
+	switch {
+	case d.One == nil || d.One.does != "drop":
+		return false
+	case d.Against != nil: // each has to say so by itself
+		return d.One.Cuts() && d.Against.Cuts()
+	}
+	if n := d.Arg(cutWord); n != nil {
+		return n.Value().Num != 0
+	}
+	return !d.One.pre22 || slices.ContainsFunc(d.With, func(r *Rule) bool { return !r.pre22 })
+}
+
+// Cuts: the rule blocks, and ends what is open already.
+func (r *Rule) Cuts() bool {
+	do := r.Does("drop")
+	if do == nil {
+		return false
+	}
+	if n := do.Arg(cutWord); n != nil {
+		return n.Value().Num != 0
+	}
+	return !r.pre22
+}
+
+// Cuts: a connection that is open can end because of a rule (Decision.Cuts).
+func (s *Set) Cuts() bool {
+	return slices.ContainsFunc(s.Rules, (*Rule).Cuts)
+}
+
 // Stopped: what left the connection out comes before this rule too.
 func (d *Decision) Stopped(r *Rule) bool { return d.stopped != nil && d.stopped(r) }
 
@@ -591,6 +623,9 @@ func (r *Rule) order(o *Rule) int { return cmp.Or(r.Part-o.Part, r.Pos-o.Pos) }
 // Sure: nothing that is still open can change what One says. Until then a
 // place waits or stops the traffic; it never goes on as if the answer were no.
 func (d *Decision) Sure() bool { return len(d.waiting) == 0 }
+
+// CouldChange: r, of which it is not known whether it fits, could change what One says.
+func (s *Set) CouldChange(r *Rule, d *Decision, c *Case) bool { return s.waits(r, d, &asking{Case: c}) }
 
 // waits: r is not known yet, and could come before what was found.
 func (s *Set) waits(r *Rule, d *Decision, ask *asking) bool {

@@ -24,6 +24,9 @@ type RouterRule struct {
 	Line string
 	// Port is where a redirect leads, if it is another port; version 1 has no word for it.
 	Port int
+	// Keeps: it is a drop that leaves open connections alone, as drop(cut: false). A router
+	// ends them otherwise, whatever the version of the text.
+	Keeps bool
 }
 
 // ForRouter writes the rules of a policy in Hiss as rules of version 1. A router
@@ -96,6 +99,9 @@ func forRouterUpTo(s *hiss.Set, left *int, had map[string]error) (rules []Router
 				break
 			}
 			x := RouterRule{Pos: r.Pos, End: r.End, Part: r.Part, Line: l}
+			if do := r.Does("drop"); do != nil && do.Arg("cut") != nil {
+				x.Keeps = !r.Cuts()
+			}
 			if do := r.Does("redirect"); do != nil {
 				_, x.Port = do.Leads()
 			}
@@ -125,7 +131,15 @@ func forRouterUpTo(s *hiss.Set, left *int, had map[string]error) (rules []Router
 			slices.SortStableFunc(list, func(a, b RouterRule) int { return cmp.Compare(ttl(a.Line), ttl(b.Line)) })
 		}
 	}
-	return append(rules, last...), errs
+	rules = append(rules, last...)
+	keeps := map[string]bool{} // a line that says nothing of it goes by one that does
+	for _, x := range rules {
+		keeps[x.Line] = keeps[x.Line] || x.Keeps
+	}
+	for i := range rules {
+		rules[i].Keeps = keeps[rules[i].Line]
+	}
+	return rules, errs
 }
 
 // RouterError is why a rule cannot be done, and where it stands.
@@ -694,6 +708,7 @@ func options(do *hiss.Do) (o match.Opts, err error) {
 		switch a.Name {
 		case "reply":
 			o.Type = map[string]string{"refuse": match.TypeReject, "pretend": match.TypePretend}[v.Text]
+		case "cut": // RouterRule.Keeps
 		case "dns":
 			o.BlockDNS = v.Num != 0
 		case "reverse_dns":

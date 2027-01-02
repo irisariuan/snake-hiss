@@ -391,7 +391,7 @@ In policy rules:
 | Name | What it does | Arguments | Example |
 |---|---|---|---|
 | `exclude` | leaves it to the other policies: nothing of `drop`, `redirect`, `route` and `set` is done | `action`: with `route` only that is stopped, so a `drop` or `redirect` still counts. `sites` and `for`, as for `route` | `a.example -> exclude`<br>`b.example -> exclude(route)` |
-| `drop` | blocks it | `sites`, as for `route`. `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: renewed 10m)` |
+| `drop` | blocks it | `sites`, as for `route`. `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `cut`: open connections end at once, which `cut: false` leaves out. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: renewed 10m)` |
 | `redirect` | connects to another site or address | `to`, and with `else` where to if that fails. `port`: the port there. `sites` and `for`, as for `route` | `a.example -> redirect(b.example else 192.0.2.1, port: 8443)` |
 | `route` | sends it through this policy | `sites`: what it is done to, `^` if left out. For other sites it needs `for`. `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: idle 10m, share: global)`<br>`a.example -> route(b.example, for: renewed 10m)` |
 | `set` | gives a variable a value | `var`, `to`, `for` | `var open = false`<br>`a.example -> set($open, true, for: renewed 2h)` |

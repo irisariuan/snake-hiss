@@ -42,3 +42,16 @@ func TestRouterPort(t *testing.T) {
 		}
 	}
 }
+
+func TestRouterKeepsOpen(t *testing.T) {
+	s, errs := hiss.Compile("@rules 2.2\na.example -> drop(cut: false)\nb.example -> drop\nc.example -> drop(cut: true, for: renewed 1h)\na.example -> drop(dns: true)\na.example -> drop", hiss.Connections)
+	rules, bad := ForRouter(s)
+	if len(errs)+len(bad) > 0 || len(rules) != 5 {
+		t.Fatal(errs, bad, rules)
+	}
+	for _, r := range rules {
+		if r.Keeps != (r.Line == "drop:a.example") {
+			t.Errorf("%+v", r)
+		}
+	}
+}

@@ -230,6 +230,9 @@ func (d *Rules) Set() *hiss.Set {
 	return d.hiss.set
 }
 
+// Cuts reports whether the rules can end connections that are open (Answer.Cuts).
+func (d *Rules) Cuts() bool { return d.hiss != nil && d.hiss.set.Cuts() }
+
 // About says whether rules in Hiss can do something for who opens the flow, and
 // whether one takes all that it opens, as app("curl") alone does. Only f.Facts
 // is looked at.
@@ -544,9 +547,11 @@ func (p *program) match(policy int, f Flow) Answer {
 			out.Unsure = unsure
 		}
 	}
+	sure := p.sure(a, d, open)
 	if !f.Lookup && out.What != Leave {
-		out = p.remember(a, d, f, out)
+		out = p.remember(a, d, f, out, sure)
 	}
+	out.Cuts = out.Cuts && sure
 	if f.Opening && f.Sessions != nil {
 		if p.do(a, p.set.Steps(d)); d.Left != nil && d.Left.Stops() == "" {
 			p.past(a)
@@ -564,6 +569,12 @@ func (p *program) past(a *asked) {
 			a.f.Sessions.Changed()
 		}
 	}
+}
+
+// sure: none of these rules, of which it is not known whether they fit, can change what was
+// decided. Only then does a drop end what is open.
+func (p *program) sure(a *asked, d *hiss.Decision, open []*hiss.Rule) bool {
+	return d.Sure() && !slices.ContainsFunc(open, func(r *hiss.Rule) bool { return p.set.CouldChange(r, d, &a.c) })
 }
 
 // matters: what an extension says about r could change the decision. Nothing is
@@ -591,11 +602,11 @@ func what(r *hiss.Rule) string {
 // nothing tells which counts, the connection is blocked.
 func (p *program) decided(d *hiss.Decision) Answer {
 	if d.Against != nil {
-		return Answer{What: Drop, Rule: p.text(d.One), Against: p.text(d.Against)}
+		return Answer{What: Drop, Rule: p.text(d.One), Against: p.text(d.Against), Cuts: d.Cuts()}
 	}
 	out := p.answer(d.One)
 	if out.What == Drop {
-		out.DropType = typeOf(d.Arg("reply"))
+		out.DropType, out.Cuts = typeOf(d.Arg("reply")), d.Cuts() && d.Sure()
 	}
 	return out
 }
@@ -792,7 +803,7 @@ func strength(a Answer) int {
 
 // remember joins what the rules say now with what they said before for as long
 // as for: tells, and keeps it when the connection is opened.
-func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answer {
+func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer, sure bool) Answer {
 	s := f.Sessions
 	if s == nil || len(p.steps.rules) == 0 || !f.Dst.IsValid() {
 		return now
@@ -811,7 +822,7 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 	if had {
 		before = Answer{What: Route, Rule: ShownRule(x.rule)}
 		if x.drop {
-			before.What, before.DropType = Drop, x.dropType
+			before.What, before.DropType, before.Cuts = Drop, x.dropType, !x.keeps && slices.ContainsFunc(p.lasts[x.rule], (*hiss.Rule).Cuts)
 		}
 	}
 	stronger := strength(before) < strength(now)
@@ -835,7 +846,7 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 		return before
 	}
 	for _, act := range acts {
-		act.reverse = f.reverse
+		act.reverse, act.keeps = f.reverse, act.keeps || !sure
 		s.keep(p, a.policy, f, act, fits)
 	}
 	return now
@@ -995,7 +1006,7 @@ func (p *program) lasting(a *asked, d *hiss.Decision) (out []action) {
 	for _, r := range d.With {
 		if x, lasts := p.kept(r, w); lasts {
 			if x.drop {
-				x.opts.Type = typeOf(d.Arg("reply"))
+				x.opts.Type, x.keeps = typeOf(d.Arg("reply")), !d.Cuts() || !d.Sure()
 			}
 			out = append(out, x)
 		}
@@ -1021,7 +1032,7 @@ func (p *program) kept(r *hiss.Rule, w string) (act action, ok bool) {
 	}
 	act = action{rule: p.key(r), drop: w == "drop", life: life, opts: match.Opts{TTL: seconds(long), Share: shared(do), OnLookup: r.Trigger == "lookup" && life != hiss.Idle}}
 	if act.drop {
-		act.opts.Type = dropType(r)
+		act.opts.Type, act.keeps = dropType(r), !r.Cuts()
 	}
 	return act, true
 }
@@ -1240,10 +1251,16 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 		// While something is not known, what blocks does.
 		if r := blocks(&d); r != nil && r != d.One {
 			if act, lasts := p.kept(r, "drop"); lasts {
+				act.keeps = true
 				x.acts = []action{act}
 			}
 		} else {
 			x.acts = p.lasting(a, &d)
+			if !p.sure(a, &d, could) {
+				for i := range x.acts {
+					x.acts[i].keeps = true
+				}
+			}
 		}
 		if len(x.acts) > 0 {
 			x.fits = p.stillFit(a, f)

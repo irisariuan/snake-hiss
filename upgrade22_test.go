@@ -2,6 +2,7 @@ package hiss
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +27,15 @@ func TestUpgrade22(t *testing.T) {
 	for _, in := range []string{"@rules 2\na.example", "a.example", "@rules 2.1\nfn length() = a.example\nfn x(a: text) = app($a)\nx(length) -> drop"} {
 		if u := Upgrade22(in); !slices.ContainsFunc(u.Notes, func(n UpgradeNote) bool { return n.Lost }) {
 			t.Errorf("%s: %v", in, u)
+		}
+	}
+}
+
+func TestUpgradeTellsOfCut(t *testing.T) {
+	for src, want := range map[string]bool{"a.example -> drop": true, "if network('x') {\na.example -> drop(reply: pretend)\n}": true, "a.example": false, "@place mitm {\na.example -> drop\n}": false} {
+		out := Upgrade22("@rules 2.1\n" + src)
+		if told := slices.ContainsFunc(out.Notes, func(n UpgradeNote) bool { return strings.Contains(n.Text, "cut: false") && !n.Lost && n.Rule != "" }); told != want {
+			t.Errorf("%s: %+v", src, out.Notes)
 		}
 	}
 }

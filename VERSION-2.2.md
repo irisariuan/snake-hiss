@@ -19,6 +19,7 @@ The one list of what `@rules 2.2` brings. What a word means stands in the
 | 12 | One sign for each "several" | `,` a rule for each, `\|` any of these, `[ ]` all of these, `or` joins conditions |
 | 13 | `for:` says when the time starts | `fixed 10m`, `renewed 10m`, `idle 10m` |
 | 14 | Actions for other sites than the one that started the rule | `a.example -> route(^\|b.example, for: renewed 10m)` |
+| 15 | `drop` ends connections that are open | `drop(cut: false)` only blocks new ones |
 
 ```
 @rules 2.2
@@ -278,6 +279,16 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | **Not in** | the MITM block, an app block for other sites, and rules of `on join`, `on leave` and `on time`. |
 | **On a router** | as far as a variable goes there: with `route` and `drop`, not with `redirect` and `exclude`. |
 | **From 2.1** | nothing changes. |
+
+## 15. What is open when a drop starts
+
+| | |
+|---|---|
+| **`drop`** | blocks new connections, and ends those that are open as soon as it fits: by the clock, a variable, the network, or a saved change. |
+| **`drop(cut: false)`** | only blocks new ones, as every `drop` in the apps did before. |
+| **Two lines** | what one leaves out the other can say, as with `reply:`. `cut: true` and `cut: false` for one site are an error. |
+| **From 2.1** | the text stays as it is, and a note says that open connections end from then on. |
+| **On a router** | `drop` ends them in every version of the rules. `cut: false` goes there too. |
 
 ## Checked against the standards
 
