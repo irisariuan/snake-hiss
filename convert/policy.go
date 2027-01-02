@@ -888,7 +888,7 @@ func app(s string) (string, error) {
 	word, v = strings.ToLower(word), strings.TrimSpace(v)
 	if !ok || !slices.Contains(appWords, word+":") || word == "path" || word == "name" {
 		if ok && word == "path" && v != "" && !fullPath(v) {
-			return "", fmt.Errorf("%q is no full path, so it fits no app", v)
+			return "", fmt.Errorf("%q is no full path", v)
 		}
 		if word == "path" || word == "name" && ok {
 			s = v
@@ -897,8 +897,8 @@ func app(s string) (string, error) {
 			return "", errors.New("write the app's name or path")
 		}
 		if word == "name" && ok {
-			if s = appName(s); s[0] == '/' {
-				return "", fmt.Errorf("%q is a folder, no name", s)
+			if s = appName(s); fullPath(s) {
+				return "", fmt.Errorf("%q is a path, no name", s)
 			}
 		}
 		return "app(" + text(s) + more + ")", nil
