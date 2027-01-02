@@ -45,7 +45,7 @@ A text in Hiss is made of **statements**. There are three kinds:
 | **Marker** | It begins with `@` and says something about the text or the rules in it: their version, or where they go. | `@rules 2.1` |
 | **Definition** | It makes a name for later, and does nothing by itself. | `const shop = a.example`<br>`$shop -> drop` |
 | **Assignment** | A definition with a value: `const` or `var`, the name, `=` and the value. For a `var` it is the value to begin with. | `var guests = false`<br>`$guests and bank.example -> drop` |
-| **Function definition** | A definition with parameters: `fn`. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
+| **Function definition** | A definition of a function: `fn`, its name, the parameters in `( )`, which can be none, and what it stands for. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
 | **Rule** | One instruction, as `trigger -> action`. It may go over several lines. | `ads.example -> drop` |
 
 Two forms of a rule have no `->`: `a.example` has the default action, and `!a.example` is
@@ -94,7 +94,7 @@ The rest is no kind of its own:
 | **Then** | Between two actions: the second one is done only if the first one has succeeded. In the MITM tab. | `@place mitm {`<br>`a.example -> run("check-order", in: request) then record`<br>`}` |
 | **Comment** | Text for people, from `#` to the end of the line. | `a.example # my own site` |
 | **Version line** | The marker on the first line, which says the version of the rules. Without it, the rules are in version 1. | `@rules 2.1` |
-| **Place line** | A marker below it that says where all the rules go: `policy` or `mitm`. It can be left out. | `@place mitm` |
+| **Place line** | A marker below it that says where all the rules go: `policy`, `mitm` or, from version 2.2 on, `app`. It can be left out. | `@place mitm` |
 | **Place block** | A marker with rules of its own: those between `{` and `}` go there, and all others are policy rules. | `@place mitm {`<br>`a.example`<br>`}` |
 | **App block** | A place block of policy rules that each name an app. A device that cannot tell apps apart leaves it out as a whole. | `@rules 2.2`<br>`@place app {`<br>`app("Slack")`<br>`}` |
 | **Global name** | A name that counts in the whole text. Every name is one, also without the word. | `global const nas = nas.example`<br>`$nas` |
@@ -195,7 +195,7 @@ trigger, so here the port counts for `b.example` only:
 |---|---|---|
 | **Constant** | A name for something used more than once. It never changes. | `const web = [80, 443]`<br>`a.example and port in $web` |
 | **Variable** | A value that Snake remembers for each device, and that `set` changes. | `var guests = false`<br>`door.example -> set($guests, true)`<br>`$guests and bank.example -> drop` |
-| **Function** | A name with parameters. It works out a site, a condition or what to do, and does nothing by itself. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
+| **Function** | A name with parentheses, which can have parameters in them. It works out a site, a condition or what to do, and does nothing by itself. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
 | **Parameter** | What a function is to be given: a name and its type. What it then gets is the argument. | `fn quiet(time: duration = 10m) => drop(for: $time)`<br>`a.example -> quiet(1h)` |
 | **Result type** | The type of what comes out of a function, behind its `)`. | `@rules 2.2`<br>`fn below(name: site): site = **.$name`<br>`below(a.example) -> drop` |
 | **Generic type** | A type of a function that is found from what is given. It has a name with a capital letter. | `@rules 2.2`<br>`fn same<T: text\|number>(a: T, b: T) = $a == $b`<br>`a.example and same(port, 443) -> drop` |
