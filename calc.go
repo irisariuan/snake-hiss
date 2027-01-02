@@ -342,8 +342,11 @@ func (c *checker) calculate(n *Node, in *scope, depth int) (*Node, error) {
 		return n, nil
 	}
 	if fn := c.fns[n.Text]; fn != nil && n.Op == OpFact {
+		if err := c.inLoop(n.Text, c.consts); err != nil {
+			return nil, err
+		}
 		if depth > maxDepth {
-			return nil, errAt(n.tok, "%s leads back to itself, or goes too deep", n.Text)
+			return nil, tooDeep(n.tok)
 		}
 		in, err := c.bind(fn, n.Args, in, n.tok, depth)
 		if err != nil {

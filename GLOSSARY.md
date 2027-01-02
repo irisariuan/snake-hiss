@@ -45,6 +45,8 @@ fact, an action or a type is missing here.
 | **Default action** | What a rule without `->` does: `route` in a policy, `inspect` in the MITM tab. | `a.example` |
 | **Argument** | What an action, a fact or a function is given in its parentheses. | `a.example -> redirect(b.example)` |
 | **Named argument** | An argument with its name and a `:` in front. | `a.example -> drop(reply: pretend)` |
+| **Call** | The name of an action, a fact or a function with its parentheses. | `a.example and network("Home") -> drop(reply: pretend)` |
+| **Implicit call** | A call without the parentheses. It goes where nothing has to be given: `drop` and `drop()` are the same. | `a.example -> drop` |
 | **Exclusion** | A rule with `!` in front. What fits it is left out, whatever the other rules say: a site, an app, or in the MITM tab with a path only those requests. | `!bank.example` |
 | **Block** | The rules between `{` and `}` behind an `if` or an `else`. | `if network("Home") {`<br>`nas.example`<br>`}` |
 | **Sequence** | Lines that are done from top to bottom, each with what those before it made. All other lines have no order. | `var n = 0`<br>`sequence {`<br>`a.example -> set($n, 1)`<br>`b.example -> set($n, 2)`<br>`}` |

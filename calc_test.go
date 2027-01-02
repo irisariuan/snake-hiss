@@ -100,7 +100,7 @@ func TestCalcMistakes(t *testing.T) {
 		"fn length(a: text) = a.example\na.example":                              "means something already",
 		"var n = 0\na.example -> set($n, 1KB + 1)":                               "a number goes here",
 		"a.example and length(request_url) + 1 == \"a\" -> drop":                 "length(request_url) + 1 is a number",
-		"const a = $a + 1\na.example and $a > 1 -> drop":                         "stands for itself",
+		"const a = $a + 1\na.example and $a > 1 -> drop":                         "leads back to itself",
 		"const a = status + 1\na.example -> fake(\"$a\")":                        "worked out when the rule is used",
 		"a.example -> fake(\"a\", status: status + 1)":                           "worked out when the rule is used",
 		"fn f(a: number) = status + $a > 3\na.example and f(status * 2) -> drop": "a number goes here",
@@ -166,6 +166,16 @@ func TestCalcEdges(t *testing.T) {
 			if _, errs = Compile(in, Interception); len(errs) > 0 {
 				t.Errorf("%q: %v", in, errs)
 			}
+		}
+	}
+	for _, in := range []string{ // one mistake, told once
+		"fn f(n: number) = f($n) + 1\na.example and f(status) > 1 -> drop",
+		"fn f(n: number) = g($n) * 2\nfn g(n: number) = f($n)\na.example and g(1) == 2 -> drop",
+		"var v = $a\nconst a = $b\nconst b = $a\na.example",
+		"const a = status + $b\nconst b = $a + 1\na.example and $b > 1 -> drop",
+	} {
+		if _, errs := Compile(in, Interception); len(errs) != 1 || !strings.Contains(errs[0].Error(), "leads back to itself: ") {
+			t.Errorf("%q: %v", in, errs)
 		}
 	}
 	if v, ok := workedOut(t, "remainder(1, by: 0.1)", nil); !ok || v.Num != 0 {

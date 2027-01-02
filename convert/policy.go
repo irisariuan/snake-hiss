@@ -685,7 +685,10 @@ func (c *converter) findTags(lines []string) {
 		t := c.tags[o.tag]
 		if t == nil {
 			name := strings.Trim(wordRe.ReplaceAllString(o.tag, "_"), "_")
-			if name == "" || name[0] >= '0' && name[0] <= '9' || taken(name) {
+			if name == "" { // no letter a-z in it, as in Japanese
+				name = "tagged"
+			}
+			if name[0] >= '0' && name[0] <= '9' || taken(name) {
 				name = strings.TrimSuffix("app_"+name, "_")
 			}
 			t = &tag{name: c.free(name), line: i + 1}
