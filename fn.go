@@ -19,22 +19,31 @@ type generic struct {
 
 var genericRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 
-// maxTried is how often the functions of a text are called, in all, while each is checked
-// with every type that it can have.
+// maxTried is how often the functions of a text are called, in all: while each is checked
+// with every type that it can have, and in the rules. A longer text can have more, one for
+// each letter.
 const maxTried = 50_000
 
-// tried counts one of those calls.
+// tried counts one of those calls. Before version 2.2 a function gives no value and has one
+// type at a place, and the size of the conditions is limit enough.
 func (c *checker) tried(t token) error {
-	if !c.trying {
+	if c.pre22 {
 		return nil
 	}
-	if c.calling++; c.calling <= maxTried {
+	if c.calling++; c.calling <= maxTried+len(c.src) {
 		return nil
 	}
 	if c.tooOften == nil {
-		c.tooOften = errAt(t, "the functions up to here are called too often while they are checked with all their types: say what the types can be, as in <T: text|number>")
+		c.tooOften = errAt(t, "functions are called too often up to here: let them call fewer others, or have fewer types, as in <T: text|number>")
 	}
 	return c.tooOften
+}
+
+// walked counts a list that is looked through while functions are tried.
+func (c *checker) walked(v Value) {
+	if c.trying {
+		c.calling += len(v.List) / 100
+	}
 }
 
 // maxTypes is how many combinations of types a function is checked for.

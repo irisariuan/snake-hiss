@@ -93,10 +93,41 @@ func TestFunctionsTried(t *testing.T) {
 	for i := range 50 {
 		b.WriteString("fn g" + strconv.Itoa(i) + "<A, B>(a: A, b: B): A = f6($a, $b)\n")
 	}
-	at := time.Now()
-	_, errs := Compile(b.String(), Connections)
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "too often") || time.Since(at) > 5*time.Second {
-		t.Error(len(errs), errs, time.Since(at))
+	refused := func(src string) {
+		t.Helper()
+		at := time.Now()
+		_, errs := Compile(src, Connections)
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), "too often") || time.Since(at) > 5*time.Second {
+			t.Error(len(errs), errs, time.Since(at))
+		}
+		t.Log(time.Since(at))
 	}
-	t.Log(time.Since(at))
+	refused(b.String())
+	// The same in the rules,
+	b.Reset()
+	b.WriteString("@rules 2.2\nfn f0(a: number, b: number, c: number, d: number, e: number): number = $a\n")
+	for i := 1; i < 6; i++ {
+		one := "f" + strconv.Itoa(i-1) + "($a, $b, $c, $d, $e)"
+		b.WriteString("fn f" + strconv.Itoa(i) + "(a: number, b: number, c: number, d: number, e: number): number = f" + strconv.Itoa(i-1) + "(" + strings.Repeat(one+", ", 4) + one + ")\n")
+	}
+	for i := range 500 {
+		b.WriteString("a" + strconv.Itoa(i) + ".example and port == f5(1, 1, 1, 1, 1) -> drop\n")
+	}
+	refused(b.String())
+	// and with a long list.
+	b.Reset()
+	b.WriteString("@rules 2.2\nconst l = [0" + strings.Repeat(", 7", 50_000) + "]\n")
+	for i := range 600 {
+		b.WriteString("fn g" + strconv.Itoa(i) + "<A, B>(a: A, b: B) = port in $l\n")
+	}
+	refused(b.String())
+	// What was good in an older version stays so.
+	b.Reset()
+	b.WriteString("@rules 2\nfn f0(a: number) = port == $a\n")
+	for i := 1; i < 15; i++ {
+		b.WriteString("fn f" + strconv.Itoa(i) + "(a: number) = f" + strconv.Itoa(i-1) + "($a) or f" + strconv.Itoa(i-1) + "($a)\n")
+	}
+	if _, errs := Compile(b.String(), Connections); len(errs) > 0 {
+		t.Error(errs)
+	}
 }

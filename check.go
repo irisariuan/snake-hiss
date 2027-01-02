@@ -308,7 +308,8 @@ type checker struct {
 	old       bool                        // the text is in version 2
 	pre22     bool                        // the text is in version 2 or 2.1
 	calling   int                         // see tried
-	tooOften  error                       // told of once
+	tooOften  error                       // the error of it
+	often     bool                        // that was told of
 	trying    bool                        // a function with samples: how many destinations it gets, and which, is known at its calls
 	dated     bool                        // it may ask for a day, see nights
 	uses      map[string]*used
@@ -435,9 +436,10 @@ func (s *Set) Having(rules []*Rule) *Set {
 }
 
 func (c *checker) fail(err error) {
-	if c.told[err] {
+	if c.told[err] || c.often && err == c.tooOften {
 		return
 	}
+	c.often = c.often || err == c.tooOften
 	c.errs = append(c.errs, err)
 }
 
@@ -2271,6 +2273,7 @@ func (c *checker) compareAsked(n, l, right *Node, v Value, done map[string]*Node
 
 // comparedTo is the comparison of l with what stands on the right, v, if they go together.
 func (c *checker) comparedTo(n, l, right *Node, v Value) (*Node, error) {
+	c.walked(v)
 	left, name := n.Kids[0], n.Kids[0].Text
 	if l.Op == OpCalc {
 		name = l.brief()
