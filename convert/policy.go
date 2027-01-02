@@ -780,7 +780,7 @@ func appOptions(s string) (o appOpts, rest string, err error) {
 		case "tag":
 			o.tag = v
 		case "route":
-			o.limited = v == "false"
+			o.limited = v == "false" || v == "0"
 			o.in = "route"
 		default:
 			return o, "", fmt.Errorf("unknown option %q", k)

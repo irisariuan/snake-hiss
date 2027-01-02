@@ -124,7 +124,7 @@ func TestAppsTakeTheSame(t *testing.T) {
 
 func TestAppsBox(t *testing.T) {
 	want := `const web = app('/Applications/Safari.app') or app('curl*')`
-	r := Apps("@rules 2.1\na.example", Box{Apps: []string{"[tag=web]:/Applications/Safari.app", "[tag=web;route=false]:name:curl*", "children[depth=2]:name:/^py/"}})
+	r := Apps("@rules 2.1\na.example", Box{Apps: []string{"[tag=web]:/Applications/Safari.app", "[tag=web;route=0]:name:curl*", "children[depth=2]:name:/^py/"}})
 	if !strings.Contains(r.Text, want) || !strings.Contains(r.Text, `if app('/Applications/Safari.app') or app('re:^py', children: 2) {`) {
 		t.Error(r.Text, r.Notes)
 	}

@@ -15,10 +15,11 @@ type Beside struct {
 	// Named are conditions that only get a name: the text has it, if it is free.
 	Named []NamedApp
 	// Lists are the rule lists of the policy, and ListsRoute says that they have a rule
-	// that takes a site.
-	Lists      []string
-	ListsRoute bool
-	// All: the policy takes all traffic, of these apps if there are some.
+	// that takes a site, ListsLookup one on lookup(...).
+	Lists                   []string
+	ListsRoute, ListsLookup bool
+	// All: the policy takes all traffic, of these apps if there are some. In version 2.2
+	// the lines of its own text say for whom that is, those of its lists do not.
 	All bool
 }
 
@@ -43,7 +44,8 @@ func IntoText(src string, b Beside) Upgraded {
 		src = "@rules 2.2\n"
 	}
 	out := Upgrade22(src)
-	if out.lost() || len(b.Apps)+len(b.Devices)+len(b.Left)+len(b.Named) == 0 {
+	boxed := len(b.Apps)+len(b.Devices)+len(b.Left)+len(b.Named) > 0
+	if out.lost() || !boxed && !b.All {
 		return out
 	}
 	out.Text = strings.TrimRight(out.Text, "\n") + "\n"
@@ -53,13 +55,40 @@ func IntoText(src string, b Beside) Upgraded {
 	for _, err := range errs {
 		m.lose(err.(*Error).Pos, err.Error())
 	}
+	if out.lost() {
+		return out
+	}
 	routes := b.ListsRoute
 	s, _ := Compile(m.src, Connections)
-	for _, r := range s.Rules {
-		routes = routes || r.Does("route") != nil || r.Does("redirect") != nil
-	}
 	who := oneOf(slices.Concat(b.Apps, b.Devices))
 	limited := who != ""
+	apps := len(b.Apps) > 0 || slices.ContainsFunc(b.Left, isAppCond)
+	facts := &factsOnly{facts: []string{"app", "device", "group"}, made: map[*Node]*Node{}, and: map[*Node]*Node{}}
+	for _, r := range s.Rules {
+		takes := r.Does("route") != nil || r.Does("redirect") != nil
+		routes = routes || takes
+		switch {
+		case b.All && !limited && takes && facts.of(r.Target) != nil:
+			m.lose(r.Pos, "with All Traffic a line that takes an app or a device says for whom that is from version 2.2 on, so this policy would take less")
+		case apps && r.Trigger == "lookup":
+			m.lose(r.Pos, onLookup)
+		}
+	}
+	if apps && b.ListsLookup {
+		out.Notes = append(out.Notes, UpgradeNote{Text: onLookup, Lost: true})
+	}
+	if limited && (b.All || !routes) {
+		// What blocks is stronger than the line with the apps alone, but not with a number
+		// below zero.
+		for _, r := range s.Rules {
+			if !r.Out && r.priority < 0 && r.Does("drop") != nil {
+				m.lose(r.Pos, "the line that takes the apps would win over this one, as its number is below 0")
+			}
+		}
+	}
+	if out.lost() || !boxed {
+		return out
+	}
 	if limited {
 		m.policy(stmts, main, who)
 	}
@@ -68,15 +97,15 @@ func IntoText(src string, b Beside) Upgraded {
 	}
 	// The block for apps, and what goes beside it: rule lists, and all if a device is among
 	// them.
-	var apps, all []string
+	var own, all []string
 	for _, l := range b.Left {
-		if strings.HasPrefix(l, "app(") {
-			apps = append(apps, "!"+l)
+		if isAppCond(l) {
+			own = append(own, "!"+l)
 		} else {
 			all = append(all, "!"+l)
 		}
 	}
-	to := &apps
+	to := &own
 	if len(b.Devices) > 0 {
 		to = &all
 	}
@@ -98,15 +127,20 @@ func IntoText(src string, b Beside) Upgraded {
 		}
 	}
 	add := ""
+	taken := map[string]bool{}
+	for _, d := range definitions(m.src) {
+		taken[d.Name] = true
+	}
 	for _, n := range b.Named {
 		name := n.Name
-		for taken := definitions(m.src); slices.ContainsFunc(taken, func(d Definition) bool { return d.Name == name }); {
+		for taken[name] {
 			name += "_2"
 		}
+		taken[name] = true
 		add += "const " + name + " = " + n.Cond + "\n"
 	}
-	if len(apps) > 0 {
-		add += placeWord + " " + appWord + " {\n" + strings.Join(apps, "\n") + "\n}\n"
+	if len(own) > 0 {
+		add += placeWord + " " + appWord + " {\n" + strings.Join(own, "\n") + "\n}\n"
 	}
 	if len(all) > 0 {
 		if text := strings.Join(all, "\n"); main == Connections {
@@ -123,6 +157,10 @@ func IntoText(src string, b Beside) Upgraded {
 	return out
 }
 
+func isAppCond(cond string) bool { return strings.HasPrefix(cond, appWord+"(") }
+
+const onLookup = "which app looks a name up did not matter here, but it would once the apps are in the text, and often a service of the system looks up for all of them"
+
 // inBlocks is a text with a block in place of the line that says where all rules go. Rules
 // for connections need none.
 func inBlocks(src string) string {
@@ -132,7 +170,10 @@ func inBlocks(src string) string {
 		return src
 	}
 	from := strings.LastIndexByte(src[:value.pos], '\n') + 1
-	_, rest, _ := strings.Cut(src[from:], "\n")
+	line, rest, _ := strings.Cut(src[from:], "\n")
+	if i := strings.IndexByte(line, '#'); i >= 0 {
+		rest = line[i:] + "\n" + rest
+	}
 	if goesIn(value) == Interception {
 		return src[:from] + placeWord + " " + Interception.Word + " {\n" + rest + "}\n"
 	}
@@ -183,7 +224,10 @@ type edit struct {
 }
 
 func (m *mover) lose(pos int, why string) {
-	m.out.Notes = append(m.out.Notes, UpgradeNote{Rule: lineAt(m.src, pos), Text: why, Lost: true})
+	n := UpgradeNote{Rule: lineAt(m.src, pos), Text: why, Lost: true}
+	if l := m.out.Notes; len(l) == 0 || l[len(l)-1] != n { // one line can be many rules
+		m.out.Notes = append(l, n)
+	}
 }
 
 // write is the text with the edits, and add where the first rule stood.
@@ -209,7 +253,7 @@ func edited(src string, from, to int, all []edit) string {
 func (m *mover) policy(stmts []*stmt, main *Place, who string) {
 	for _, st := range stmts {
 		from, to := m.span(st)
-		was := len(m.edits)
+		was, moved, lists := len(m.edits), len(m.moved), len(m.lists)
 		switch {
 		case st.what != "place" && main == Connections:
 			m.take(st)
@@ -223,6 +267,13 @@ func (m *mover) policy(stmts []*stmt, main *Place, who string) {
 				m.take(in)
 			}
 			if len(st.body) > 0 && len(m.edits)-was == len(st.body) { // nothing is left in it
+				// Its own comments go along too.
+				first := m.edits[was]
+				list, at := &m.moved, moved
+				if len(m.moved) == moved {
+					list, at = &m.lists, lists
+				}
+				*list = append(slices.Insert(*list, at, comments(m.src[from:first.from])...), comments(edited(m.src, first.from, to, m.edits[was:]))...)
 				m.edits = append(m.edits[:was], edit{from, to, ""})
 			}
 		}
@@ -230,6 +281,16 @@ func (m *mover) policy(stmts []*stmt, main *Place, who string) {
 			m.at = from
 		}
 	}
+}
+
+// comments are those in a text that has nothing else with a # in it.
+func comments(text string) (out []string) {
+	for line := range strings.Lines(text) {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			out = append(out, strings.TrimRight(line[i:], "\n"))
+		}
+	}
+	return out
 }
 
 // within puts the if into a place block.

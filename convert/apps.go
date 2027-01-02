@@ -16,6 +16,7 @@ type Box struct {
 	Apps, ExcludeApps []string
 	Lists             []string // its rule lists
 	ListsRoute        bool     // one of them has a rule that takes a site
+	ListsLookup       bool     // one of them has a rule on lookup(...)
 	All               bool     // it takes all traffic
 }
 
@@ -27,7 +28,7 @@ func Apps(text string, b Box) Result {
 	lose := func(rule, why string) {
 		out.Notes = append(out.Notes, Note{Text: rule + ": " + why, Lost: true})
 	}
-	to := hiss.Beside{Lists: b.Lists, ListsRoute: b.ListsRoute, All: b.All}
+	to := hiss.Beside{Lists: b.Lists, ListsRoute: b.ListsRoute, ListsLookup: b.ListsLookup, All: b.All}
 	tags := map[string][]string{}
 	var order []string
 	limited := false

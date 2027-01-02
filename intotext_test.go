@@ -37,6 +37,24 @@ func TestIntoText(t *testing.T) {
 			t.Errorf("%s: %s", src, got.Text)
 		}
 	}
+	for src, b := range map[string]Beside{
+		"@rules 2.2\non lookup(a.example) -> route(for: 10m)":              slack,
+		"@rules 2.2\non lookup(b.example) -> set($n, true)\nvar n = false": {Left: slack.Apps},
+		"@rules 2.2\na.example":                                      {Apps: slack.Apps, Lists: []string{"A"}, ListsLookup: true},
+		"@rules 2.2\na.example -> drop, prioritize(-3)":              slack,
+		"@rules 2.2\napp(\"Mail\") and a.example":                    {All: true},
+		"@rules 2.2\napp(\"Mail\")":                                  {All: true, Left: slack.Apps},
+		"@rules 2.2\n@place policy {\nlocal const s = b.example\n$s": slack,
+		"@rules 2.2\n@place app {":                                   slack,
+	} {
+		if got := IntoText(src, b); !got.lost() || len(got.Notes) != 1 {
+			t.Errorf("%s: %v", src, got)
+		}
+	}
+	got := IntoText("@rules 2.2\nconst web = a.example\n# 1\n@place policy { # 2\n$web # 3\n\n# 4\n} # 5\nb.example", Beside{Apps: slack.Apps, Named: []NamedApp{{"web", `app("A")`}, {"web_2", `app("B")`}}})
+	if !strings.Contains(got.Text, "# 1\n    # 2\n    $web  # 3\n    # 4\n    # 5\n    b.example") || !strings.Contains(got.Text, `const web_2_2 = app("B")`) || got.lost() {
+		t.Error(got)
+	}
 	if got := IntoText("@rules 2.1\na.example", Beside{}); got.Text != "@rules 2.2\na.example\n" || !strings.Contains(got.Text, "2.2") {
 		t.Error(got)
 	}
