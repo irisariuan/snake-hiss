@@ -37,9 +37,10 @@ type program struct {
 	lasts      map[string][]*hiss.Rule
 	extensions []string
 	shares     []string
-	dns        bool  // a rule refuses lookups
-	lookups    bool  // a rule starts with a lookup
-	minutes    []int // of the day, at which a rule starts
+	dns        bool      // a rule refuses lookups
+	lookups    bool      // a rule starts with a lookup
+	minutes    []int     // of the day, at which a rule starts
+	all        *hiss.All // see AllTraffic
 }
 
 // whom are the facts that say who connects.
@@ -252,6 +253,34 @@ func (d *Rules) Ends() bool {
 // is looked at.
 func (d *Rules) About(f Flow) (some, whole bool) {
 	return d.hiss.about.Ask(func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
+		if f.Facts == nil {
+			return hiss.Value{}, false
+		}
+		return f.Facts(fact, in)
+	})
+}
+
+// AllTraffic are these rules for a policy that takes all traffic besides what they take,
+// where lines like app("Slack") say whose (hiss.Set.AllTraffic). It is for a policy whose
+// text is in version 2.2 or a later one. used: the policy's other rules count too.
+func (d *Rules) AllTraffic(used bool) *Rules {
+	if d.hiss == nil {
+		return d
+	}
+	p := d.hiss
+	set, all := p.set.AllTraffic(used, whom...)
+	out := compiled(set, p.srcs, func(asn int) *Prefixes { return p.asns["AS"+strconv.Itoa(asn)] })
+	out.hiss.all = all
+	return out
+}
+
+// TakesAll says whether all traffic of who opens the flow is taken, and whether a line names
+// them for that. Only f.Facts is looked at. Without AllTraffic it is that of everybody.
+func (d *Rules) TakesAll(f Flow) (sure hiss.Sure, named bool) {
+	if d.hiss == nil || d.hiss.all == nil {
+		return hiss.YesSure, false
+	}
+	return d.hiss.all.Of(func(fact string, in map[string]*hiss.Node) (hiss.Value, bool) {
 		if f.Facts == nil {
 			return hiss.Value{}, false
 		}
