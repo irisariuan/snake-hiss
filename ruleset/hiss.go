@@ -230,6 +230,9 @@ func (d *Rules) Set() *hiss.Set {
 	return d.hiss.set
 }
 
+// Cuts reports whether the rules can end connections that are open (Answer.Cuts).
+func (d *Rules) Cuts() bool { return d.hiss != nil && d.hiss.set.Cuts() }
+
 // About says whether rules in Hiss can do something for who opens the flow, and
 // whether one takes all that it opens, as app("curl") alone does. Only f.Facts
 // is looked at.
@@ -591,11 +594,11 @@ func what(r *hiss.Rule) string {
 // nothing tells which counts, the connection is blocked.
 func (p *program) decided(d *hiss.Decision) Answer {
 	if d.Against != nil {
-		return Answer{What: Drop, Rule: p.text(d.One), Against: p.text(d.Against)}
+		return Answer{What: Drop, Rule: p.text(d.One), Against: p.text(d.Against), Cuts: d.Cuts()}
 	}
 	out := p.answer(d.One)
 	if out.What == Drop {
-		out.DropType = typeOf(d.Arg("reply"))
+		out.DropType, out.Cuts = typeOf(d.Arg("reply")), d.Cuts()
 	}
 	return out
 }
@@ -603,7 +606,7 @@ func (p *program) decided(d *hiss.Decision) Answer {
 func (p *program) answer(r *hiss.Rule) Answer {
 	switch what(r) {
 	case "drop":
-		return Answer{What: Drop, Rule: p.text(r), DropType: dropType(r)}
+		return Answer{What: Drop, Rule: p.text(r), DropType: dropType(r), Cuts: r.Cuts()}
 	case "redirect":
 		to, port := r.Does("redirect").Leads()
 		return Answer{What: Route, Rule: p.text(r), To: to[0], Port: port, others: strings.Join(to[1:], " ")}
@@ -649,7 +652,7 @@ func (p *program) unsure(a *asked, v *view, open []*hiss.Rule, stop *hiss.Rule) 
 		return out
 	}
 	if stop != nil && !f.PastDrops {
-		return Answer{What: Drop, Rule: p.text(stop)}
+		return Answer{What: Drop, Rule: p.text(stop), Cuts: stop.Cuts()}
 	}
 	if !f.Lookup { // blocking is for connections
 		if r := cmp.Or(blocks(d), blocks(&v.lead)); r != nil {
@@ -811,7 +814,7 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 	if had {
 		before = Answer{What: Route, Rule: ShownRule(x.rule)}
 		if x.drop {
-			before.What, before.DropType = Drop, x.dropType
+			before.What, before.DropType, before.Cuts = Drop, x.dropType, slices.ContainsFunc(p.lasts[x.rule], (*hiss.Rule).Cuts)
 		}
 	}
 	stronger := strength(before) < strength(now)

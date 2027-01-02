@@ -24,6 +24,9 @@ type RouterRule struct {
 	Line string
 	// Port is where a redirect leads, if it is another port; version 1 has no word for it.
 	Port int
+	// Keeps: it is a drop that leaves open connections alone, as drop(cut: false). A router
+	// ends them otherwise, whatever the version of the text.
+	Keeps bool
 }
 
 // ForRouter writes the rules of a policy in Hiss as rules of version 1. A router
@@ -96,6 +99,9 @@ func forRouterUpTo(s *hiss.Set, left *int, had map[string]error) (rules []Router
 				break
 			}
 			x := RouterRule{Pos: r.Pos, End: r.End, Part: r.Part, Line: l}
+			if do := r.Does("drop"); do != nil && do.Arg("cut") != nil {
+				x.Keeps = !r.Cuts()
+			}
 			if do := r.Does("redirect"); do != nil {
 				_, x.Port = do.Leads()
 			}
@@ -694,6 +700,7 @@ func options(do *hiss.Do) (o match.Opts, err error) {
 		switch a.Name {
 		case "reply":
 			o.Type = map[string]string{"refuse": match.TypeReject, "pretend": match.TypePretend}[v.Text]
+		case "cut": // RouterRule.Keeps
 		case "dns":
 			o.BlockDNS = v.Num != 0
 		case "reverse_dns":

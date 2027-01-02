@@ -239,6 +239,7 @@ type Rule struct {
 	start    *Trigger // what it starts with, if the line says so
 	made     bool     // by an action on other sites, see onOthers
 	past     bool     // its set(...) counts although the site is left out: it is for an exclude
+	pre22    bool     // its text is in version 2 or 2.1
 	plain    bool     // it asks no function of an extension
 }
 
@@ -944,7 +945,7 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 
 // rule makes the rule for one of the triggers of a line.
 func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) {
-	r := &Rule{Apps: st.apps, Seq: c.seq, Out: st.out, Pos: st.pos, End: st.end, Trigger: c.place.Triggers[0].Name}
+	r := &Rule{pre22: c.pre22, Apps: st.apps, Seq: c.seq, Out: st.out, Pos: st.pos, End: st.end, Trigger: c.place.Triggers[0].Name}
 	n := &Node{Op: OpAnd, m: newMatcher(more{})} // always
 	if w := q.cond; st.apps && w != nil && (w.Op == OpWord || w.Op == OpFact && len(w.Args) == 0 && c.fact(w.Text) == nil && !c.known(w.Text)) {
 		return nil, errAt(w.tok, `an app stands in app( ), as in app("%s")`, w.Text)

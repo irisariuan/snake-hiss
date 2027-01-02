@@ -579,6 +579,32 @@ func (d *Decision) Arg(name string) *Node {
 	return nil
 }
 
+// Cuts: what One blocks also ends where it is open already. In version 2.2 a drop does so
+// unless a line says cut: false; before that it only blocked new connections.
+func (d *Decision) Cuts() bool {
+	if n := d.Arg(cutWord); n != nil {
+		return n.Value().Num != 0
+	}
+	return d.One != nil && !d.One.pre22 || d.Against != nil && !d.Against.pre22 || slices.ContainsFunc(d.With, func(r *Rule) bool { return !r.pre22 })
+}
+
+// Cuts: the rule blocks, and ends what is open already.
+func (r *Rule) Cuts() bool {
+	do := r.Does("drop")
+	if do == nil {
+		return false
+	}
+	if n := do.Arg(cutWord); n != nil {
+		return n.Value().Num != 0
+	}
+	return !r.pre22
+}
+
+// Cuts: a connection that is open can end because of a rule (Decision.Cuts).
+func (s *Set) Cuts() bool {
+	return slices.ContainsFunc(s.Rules, func(r *Rule) bool { return r.Cuts() || len(s.old) > 1 && r.Excludes() && !r.pre22 })
+}
+
 // Stopped: what left the connection out comes before this rule too.
 func (d *Decision) Stopped(r *Rule) bool { return d.stopped != nil && d.stopped(r) }
 

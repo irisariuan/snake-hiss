@@ -210,6 +210,9 @@ type Answer struct {
 	// Against is a rule that says something else than Rule, where nothing tells
 	// which of the two counts: the flow is blocked. One of them is from a list.
 	Against string
+	// Cuts: the flow is blocked, and if it is open already it ends. false: only new ones are
+	// blocked, as with drop(cut: false) and in every rule before version 2.2.
+	Cuts bool
 }
 
 // Else are the names and addresses to try, in this order, if no connection to To can be

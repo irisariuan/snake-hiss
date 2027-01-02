@@ -728,6 +728,30 @@ games.example and $tries > 5 -> rest(fixed 2h)
 - On a router a `route` takes `idle`, or `renewed` behind `on lookup`, and a `drop` takes
   `renewed`.
 
+### What is open when a drop starts
+
+A `drop` can begin to fit while a site is connected: the clock comes to a time, a variable changes,
+the device comes onto another network, or you save the rule. Then the connection ends at once.
+
+<!-- check: connections -->
+
+```
+@rules 2.2
+games.example and time in 22:00..07:00 -> drop
+call.example and time in 22:00..07:00  -> drop(cut: false)
+```
+
+```
+                    22:00
+games.example  ●──────┤ ended, and new ones are blocked
+call.example   ●──────┼──────────● goes on until it ends by itself
+                      │ new ones are blocked
+```
+
+- `cut: true` is what counts without it. If one of two lines for a site says it, that counts.
+- What Snake does not know for sure, as an answer that an extension has not given, ends nothing.
+- In the apps, rules before version 2.2 leave open what is open. A router ends it in every version.
+
 ### What an action is done to
 
 `route`, `drop`, `redirect` and `exclude` are done to the site that started the rule. They take
@@ -766,7 +790,7 @@ video.example   ·  ├── routed for 1h ──┤
   It is `renewed`, `fixed` or `forever`, which here is until Snake starts anew. `idle` is
   refused, as it asks for connections of the site that started the rule.
 - It holds for the device that started it, and begins with the next connection to the other
-  site. So `share:` does not go with other sites.
+  site. A `drop` also ends those that are open. So `share:` does not go with other sites.
 - It is short for a variable. The first line is:
 
 <!-- check: connections -->

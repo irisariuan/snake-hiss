@@ -102,6 +102,11 @@ func Upgrade22(src string) (out Upgraded) {
 		e := err.(*Error)
 		out.Notes = append(out.Notes, UpgradeNote{Rule: lineAt(out.Text, e.Pos), Text: e.Text, Lost: true})
 	}
+	if s, _, errs := CompileBoth(out.Text); len(errs) == 0 {
+		if i := slices.IndexFunc(s.Rules, func(r *Rule) bool { return r.Does("drop") != nil }); i >= 0 {
+			out.Notes = append(out.Notes, UpgradeNote{Rule: lineAt(out.Text, s.Rules[i].Pos), Text: "a drop now also ends connections that are open already. To block only new ones write drop(cut: false)"})
+		}
+	}
 	if len(errs) == 0 && len(wrong) == 0 && len(lost) == 0 && !slices.Equal(was, is) {
 		out.Notes = append(out.Notes, UpgradeNote{Text: "these rules would mean something else in version 2.2", Lost: true})
 	}

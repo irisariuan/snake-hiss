@@ -53,7 +53,7 @@ func claims(r *Rule) (out []claim) {
 		switch d.Name {
 		case "drop": // of route the longest time and all that share it count
 			for _, a := range d.Args {
-				if a.Name == "reply" || a.Name == "dns" {
+				if a.Name == "reply" || a.Name == "dns" || a.Name == cutWord {
 					out = append(out, claim{a.Name, key(a.Value), a.Value})
 				}
 			}

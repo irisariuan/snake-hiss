@@ -37,6 +37,9 @@ var priority = Action{Name: prioritize, Doc: "says which line counts where two d
 // exclude is the action that leaves out what its trigger names. !SITE is its short form.
 const exclude = "exclude"
 
+// cutWord is the parameter of drop that says whether open connections end.
+const cutWord = "cut"
+
 func lasting(more ...Param) []Param {
 	return append(more,
 		Param{Name: "for", Doc: "how long it holds, and from when", Kind: Life, Named: true},
@@ -66,7 +69,7 @@ var Connections = &Place{
 	Facts: append([]Fact{{Name: "extension", Doc: "what an extension answers", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}}}, connectionFacts...),
 	Actions: []Action{
 		{Name: exclude, Doc: "leaves it to the other policies", Number: 40, New22: true, Params: []Param{{Name: "action", Doc: "route: nothing but route is stopped, so a drop or a redirect still counts", Kind: Word, Words: []string{"route"}}, onSites(true), forSites}},
-		{Name: "drop", Doc: "blocks it", Number: 30, Params: lasting(onSites(false), Param{Name: "reply", Doc: "what the app sees: refuse, or pretend that nothing answers", Kind: Word, Named: true, Words: []string{"refuse", "pretend"}}, Param{Name: "dns", Doc: "lookups of the name are blocked too", Kind: Bool, Named: true})},
+		{Name: "drop", Doc: "blocks it", Number: 30, Params: lasting(onSites(false), Param{Name: "reply", Doc: "what the app sees: refuse, or pretend that nothing answers", Kind: Word, Named: true, Words: []string{"refuse", "pretend"}}, Param{Name: "dns", Doc: "lookups of the name are blocked too", Kind: Bool, Named: true}, Param{Name: cutWord, Doc: "connections that are open already end at once: true, if it is left out", Kind: Bool, Named: true, New22: true})},
 		{Name: "redirect", Doc: "connects to another site or address instead", Number: 20, Asked: true, Params: []Param{{Name: "to", Doc: "the site or address, and with else those to try if it fails", Kind: Target, Must: true, Order: true}, {Name: "port", Doc: "the port to connect to there", Kind: Number, Named: true, Max: 65535, New: true}, onSites(true), forSites}},
 		{Name: "route", Doc: "sends it through this policy", Number: 10, Params: lasting(onSites(false), Param{Name: "reverse_dns", Doc: "an address counts by its own name too", Kind: Bool, Named: true})},
 		set,

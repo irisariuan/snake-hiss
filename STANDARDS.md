@@ -45,6 +45,8 @@ fact, action or type gets its line there.
 - An action takes the sites that it is done to, `^` if nothing is said (2027-01-02). For other
   sites it says how long (6), and is short for a variable and a second rule, so nothing new has to
   be known of priorities or of what is not known yet (8, 16).
+- `drop` ends what is open, and `cut: false` says otherwise (2027-01-02): a block that lets the
+  most used connection go on is not what its name says (2, 8).
 - `@place policy` and `@place mitm` say where the rules of a text go (2027-01-01). The
   line can be left out, and never changes what a rule means: it only refuses rules in
   the wrong place (2, 6).
