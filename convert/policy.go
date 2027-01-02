@@ -854,6 +854,27 @@ func (c *converter) appLine(r *rule) error {
 
 var childrenRe = regexp.MustCompile(`(?i)^children(?:\[\s*depth\s*=\s*(\d+)\s*\])?:`)
 
+// fullPath: on a Mac or Linux, or with the drive or server of Windows.
+func fullPath(s string) bool {
+	return s[0] == '/' || strings.HasPrefix(s, `\\`) || len(s) > 2 && s[1] == ':' && (s[2] == '\\' || s[2] == '/')
+}
+
+// appName is what stood behind name: in a form that is a name without that word too:
+// /x/ would be a path, and id:x an id.
+func appName(s string) string {
+	if n := len(s) - 1; n > 1 && s[0] == '/' && s[n] == '/' {
+		return "re:" + s[1:n]
+	}
+	lo := strings.ToLower(s)
+	if !childrenRe.MatchString(s) && !slices.ContainsFunc(appWords, func(w string) bool { return strings.HasPrefix(lo, w) }) {
+		return s
+	}
+	if strings.ContainsAny(s, "*?[") {
+		return "[" + s[:1] + "]" + s[1:]
+	}
+	return "=" + s
+}
+
 // app writes an app rule without options.
 func app(s string) (string, error) {
 	more := ""
@@ -866,11 +887,19 @@ func app(s string) (string, error) {
 	word, v, ok := strings.Cut(s, ":")
 	word, v = strings.ToLower(word), strings.TrimSpace(v)
 	if !ok || !slices.Contains(appWords, word+":") || word == "path" || word == "name" {
+		if ok && word == "path" && v != "" && !fullPath(v) {
+			return "", fmt.Errorf("%q is no full path, so it fits no app", v)
+		}
 		if word == "path" || word == "name" && ok {
 			s = v
 		}
 		if s == "" {
 			return "", errors.New("write the app's name or path")
+		}
+		if word == "name" && ok {
+			if s = appName(s); s[0] == '/' {
+				return "", fmt.Errorf("%q is a folder, no name", s)
+			}
 		}
 		return "app(" + text(s) + more + ")", nil
 	}
