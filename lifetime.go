@@ -73,6 +73,8 @@ func (c *checker) lasting(name string, n, was *Node) (*Node, error) {
 	}
 	if v.List == nil && !v.Range {
 		switch {
+		case v.Kind == Life && v.Num == 0:
+			return nil, errAt(n.tok, "0 is no time: leave for: out, or write how long")
 		case v.Kind == Long && v.Num < 0 || v.Kind == Life && (v.Text != Idle || name == "route"):
 			return &Node{Op: n.Op, Text: n.Text, Kids: n.Kids, tok: n.tok, m: newMatcher(more{value: v})}, nil
 		case v.Kind == Life && name == "set":
@@ -124,32 +126,52 @@ func lifeOf(action, trigger string) string {
 	return Renewed
 }
 
-// lives22 writes the word in front of each length of time of a for:. In a function that says
-// what to do, it is behind when one of its uses starts with a lookup.
-func lives22(list []*stmt, ed *edits, looked bool) (unsure bool) {
-	each(list, func(st *stmt) {
-		trigger := ""
+const twoStarts = "behind on lookup the time of a route starts at the lookup, else once no connection is open any more. This is used for both, so first write one for each"
+
+// lives22 writes the word in front of each length of time of a for:. What has no one word is
+// told.
+func lives22(list []*stmt, src string, ed *edits) (notes []UpgradeNote) {
+	starts := func(st *stmt) (looked, other bool) {
 		for _, q := range st.parts {
-			if q.on != nil {
-				trigger = q.on.name
+			if q.on != nil && q.on.name == "lookup" {
+				looked = true
+			} else {
+				other = true
 			}
+		}
+		return looked, other
+	}
+	type uses struct{ looked, other bool }
+	of := map[string]uses{} // of each function
+	each(list, func(st *stmt) {
+		looked, other := starts(st)
+		for _, d := range st.do {
+			x := of[d.Name]
+			of[d.Name] = uses{x.looked || looked, x.other || other}
+		}
+	}, func(*Node, *stmt) {})
+	each(list, func(st *stmt) {
+		looked, other := starts(st)
+		if st.what == "fn" {
+			looked, other = of[st.name].looked, of[st.name].other
 		}
 		for _, d := range st.do {
 			for _, a := range d.Args {
 				if a.Name != "for" || a.Value.Op == opNone || strings.TrimSpace(a.Value.Text) == "none" || a.Value.Text == "forever" && a.Value.Op != OpRef {
 					continue
 				}
-				word := lifeOf(d.Name, trigger)
-				if st.what == "fn" && d.Name == "route" {
-					if unsure = true; looked {
-						word = Renewed
-					}
+				trigger := ""
+				if looked {
+					trigger = "lookup"
 				}
-				ed.put(a.Value.tok.pos, a.Value.tok.pos, word+" ")
+				if looked && other && d.Name == "route" {
+					notes = append(notes, UpgradeNote{Rule: lineAt(src, st.pos), Text: twoStarts, Lost: true})
+				}
+				ed.put(a.Value.tok.pos, a.Value.tok.pos, lifeOf(d.Name, trigger)+" ")
 			}
 		}
 	}, func(*Node, *stmt) {})
-	return unsure
+	return notes
 }
 
 // lifetimes suggests what goes behind for:.

@@ -4,6 +4,8 @@ import (
 	"net/netip"
 	"testing"
 	"time"
+
+	hiss "github.com/irisariuan/snake-hiss"
 )
 
 // What for: says of the first, each and the last connection: each minute one of them opens
@@ -102,6 +104,16 @@ func TestLifetimesOfVars(t *testing.T) {
 	now = now.Add(9 * time.Minute)
 	if x := open("x.example"); x != "none" {
 		t.Errorf("the second time: %s", x)
+	}
+	open("a.example") // 20 minutes: a new time, and the clock sets it in between
+	clock := varKey{policy: 1, device: clockSets}
+	now = now.Add(5 * time.Minute)
+	s.setVars(clock, []varSet{{name: "n", v: hiss.Value{Kind: hiss.Number, Num: 50}}}, d.hiss.set, now)
+	now = now.Add(time.Minute)
+	open("a.example")
+	now = now.Add(9 * time.Minute)
+	if got := s.varsOf(varKey{policy: 1}, d.hiss.set)["n"].Num; got != 51 {
+		t.Errorf("after the clock: %v", got)
 	}
 	open("b.example") // it says nothing of how long
 	now = now.Add(time.Hour)

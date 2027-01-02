@@ -257,10 +257,10 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 
 | | |
 |---|---|
-| **Type** | `lifetime`: `fixed`, `renewed` or `idle` with a length of time behind it, or `forever`. `for:` takes one, and a parameter of a `fn` can be one. |
+| **Type** | `lifetime`: `fixed`, `renewed` or `idle` with a length of time behind it, or `forever`. `for:` takes one, and a parameter of a `fn` can be one. It is no result of a `fn`, and none of several types. |
 | **When the time starts** | `fixed`: the first time, never made longer. `renewed`: again each time. `idle`: once no connection is open any more, for `route` only. |
 | **No plain time** | `for: 10m` is refused, and the message shows the forms. |
-| **From 2.1** | `route(for: 10m)` becomes `idle 10m`; behind `on lookup`, and for `drop` and `set`, `renewed 10m`. That is what they did. A `fn` that routes and is used both behind `on lookup` and without it has no one form: then the text stays in 2.1. |
+| **From 2.1** | `route(for: 10m)` becomes `idle 10m`; behind `on lookup`, and for `drop` and `set`, `renewed 10m`. That is what they did. A line or a `fn` that routes both behind `on lookup` and without it has no one word: then the text stays in 2.1, and the message asks for one of each. |
 | **On a router** | `idle`, and `renewed` for `drop` and behind `on lookup`. The rest is refused with the reason. |
 | **Standard** | 18. |
 

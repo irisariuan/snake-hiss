@@ -578,7 +578,15 @@ var samples = map[string]*Node{
 	"lifetime":  {Op: opLife, Text: Renewed, Kids: []*Node{{Op: OpWord, Text: "1m"}}},
 }
 
-const typeNames = "site, address, condition, text, number, duration, speed, time, boolean, lifetime"
+const typeNames = "site, address, condition, text, number, duration, speed, time, boolean"
+
+// typesOf are the types that a version of the text has.
+func typesOf(pre22 bool) string {
+	if pre22 {
+		return typeNames
+	}
+	return typeNames + ", " + string(Life)
+}
 
 var valueKinds = map[string]Kind{"text": Text, "number": Number, "duration": Long, "speed": Speed, "time": Time, "boolean": Bool, "lifetime": Life}
 

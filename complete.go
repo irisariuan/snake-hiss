@@ -140,9 +140,7 @@ func (c *completer) all() {
 	case w.header():
 		if !is("(") && !is(",") {
 			for _, t := range strings.Split(typeNames, ", ") {
-				if t != string(Life) || !w.pre22 {
-					c.add("value", t, "")
-				}
+				c.add("value", t, "")
 			}
 		}
 	case w.typing():
@@ -751,7 +749,7 @@ func timed(list []Param, pre22 bool) []Param {
 	list = slices.Clone(list)
 	for i := range list {
 		if list[i].Kind == Life {
-			list[i].Kind = Long
+			list[i].Kind, list[i].Doc = Long, "how long it holds"
 		}
 	}
 	return list

@@ -14,24 +14,13 @@ import (
 // gets another one, and several things have the sign for what is meant (see
 // several22). Where it could not do that a note is Lost, and the text is not to be
 // used.
-func Upgrade22(src string) Upgraded {
-	out, unsure := upgrade22(src, false)
-	if lost := func(u Upgraded) bool { return slices.ContainsFunc(u.Notes, func(n UpgradeNote) bool { return n.Lost }) }; unsure && lost(out) {
-		if o, _ := upgrade22(src, true); !lost(o) {
-			return o
-		}
-	}
-	return out
-}
-
-// upgrade22 is Upgrade22. unsure: looked makes a difference, see lives22.
-func upgrade22(src string, looked bool) (out Upgraded, unsure bool) {
+func Upgrade22(src string) (out Upgraded) {
 	head := headRe.FindString(src)
 	if v := versionRe.FindString(head); v != "2.1" {
 		if out.Text = src; v != "2.2" {
 			out.Notes = append(out.Notes, UpgradeNote{Rule: strings.TrimSpace(head), Text: "only rules in version 2.1 are changed to 2.2", Lost: true})
 		}
-		return out, false
+		return out
 	}
 	toks, _ := lex(src)
 	had, other := map[string]bool{}, map[string]string{}
@@ -78,7 +67,8 @@ func upgrade22(src string, looked bool) (out Upgraded, unsure bool) {
 			write(toks[i+1], "")
 		}
 	}
-	unsure = lives22(several22(src, toks, ed), ed, looked)
+	lost := lives22(several22(src, toks, ed), src, ed)
+	out.Notes = append(out.Notes, lost...)
 	out.Text = Format(ed.all())
 	keys := func(src string) (out []string, errs []error) {
 		a, b, errs := CompileBoth(src)
@@ -112,10 +102,10 @@ func upgrade22(src string, looked bool) (out Upgraded, unsure bool) {
 		e := err.(*Error)
 		out.Notes = append(out.Notes, UpgradeNote{Rule: lineAt(out.Text, e.Pos), Text: e.Text, Lost: true})
 	}
-	if len(errs) == 0 && len(wrong) == 0 && !slices.Equal(was, is) {
+	if len(errs) == 0 && len(wrong) == 0 && len(lost) == 0 && !slices.Equal(was, is) {
 		out.Notes = append(out.Notes, UpgradeNote{Text: "these rules would mean something else in version 2.2", Lost: true})
 	}
-	return out, unsure
+	return out
 }
 
 // exclusions are the lines with ! of a text in 2.1 that stood above lines with a

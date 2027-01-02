@@ -38,7 +38,7 @@ func (t Type) String() string {
 }
 
 // TypeNames are the types there are.
-func TypeNames() []string { return strings.Split(typeNames, ", ") }
+func TypeNames() []string { return strings.Split(typesOf(false), ", ") }
 
 // ParseType reads a type, as of a parameter of a function.
 func ParseType(s string) (Type, error) {
@@ -53,12 +53,12 @@ func ParseType(s string) (Type, error) {
 	t := Type{Many: many}
 	t.Name, t.Left = strings.CutSuffix(item, "?")
 	if samples[t.Name] == nil {
-		return Type{}, fmt.Errorf("there is no type %q: write one of %s, with ? for one that can be nothing and [] for several", s, typeNames)
+		return Type{}, fmt.Errorf("there is no type %q: write one of %s, with ? for one that can be nothing and [] for several", s, typesOf(false))
 	}
 	if many {
 		t.None = t.Left
 		if t.Left = rest == "?"; rest != "" && rest != "?" {
-			return Type{}, fmt.Errorf("there is no type %q: write one of %s, with ? for one that can be nothing and [] for several", s, typeNames)
+			return Type{}, fmt.Errorf("there is no type %q: write one of %s, with ? for one that can be nothing and [] for several", s, typesOf(false))
 		}
 		if t.Name == "condition" {
 			return Type{}, fmt.Errorf("several conditions are one, joined with or: write condition")
