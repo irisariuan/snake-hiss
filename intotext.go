@@ -44,7 +44,7 @@ func IntoText(src string, b Beside) Upgraded {
 		src = "@rules 2.2\n"
 	}
 	out := Upgrade22(src)
-	boxed := len(b.Apps)+len(b.Devices)+len(b.Left)+len(b.Named) > 0
+	boxed := len(b.Apps)+len(b.Devices)+len(b.Left)+len(b.Named)+len(b.Lists) > 0
 	if out.lost() || !boxed && !b.All {
 		return out
 	}
@@ -116,12 +116,16 @@ func IntoText(src string, b Beside) Upgraded {
 		if len(m.moved) > 0 {
 			*to = append(*to, "if "+who+" {\n"+strings.Join(m.moved, "\n")+"\n}")
 		}
-		lists := m.lists
-		for _, l := range b.Lists {
-			if !slices.ContainsFunc(s.Lists, func(u ListUse) bool { return u.Name == l }) {
-				lists = append(lists, useList+" "+quote(l, false))
-			}
+	}
+	lists := m.lists
+	for _, l := range b.Lists {
+		if !slices.ContainsFunc(s.Lists, func(u ListUse) bool { return u.Name == l }) {
+			lists = append(lists, useList+" "+quote(l, false))
 		}
+	}
+	if !limited {
+		all = append(all, lists...)
+	} else {
 		if len(lists) > 0 {
 			all = append(all, "if "+who+" {\n"+strings.Join(lists, "\n")+"\n}")
 		}

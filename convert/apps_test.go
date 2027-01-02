@@ -51,6 +51,11 @@ func TestAppsTakeTheSame(t *testing.T) {
 		if slices.ContainsFunc(up.Notes, func(n Note) bool { return n.Lost }) {
 			t.Fatalf("%s %v: %v", src, b, up.Notes)
 		}
+		for _, l := range b.Lists { // from then on they come from the text
+			if !slices.ContainsFunc(hiss.ListUses(up.Text), func(u hiss.ListUse) bool { return u.Name == l }) {
+				t.Fatalf("%s is gone: %s", l, up.Text)
+			}
+		}
 		texts[0] = up.Text
 		is, errs := ruleset.CompileHissLists(texts, names, nil, nil)
 		if len(errs) > 0 {
