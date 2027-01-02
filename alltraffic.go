@@ -33,7 +33,7 @@ func (s *Set) AllTraffic(used bool, facts ...string) (*Set, *All) {
 	var rules []*Rule
 	says := func(d *Do) bool { return d.Name == s.place.Default || d.Name == prioritize }
 	for _, r := range s.Rules {
-		if r.Out && f.only(r.Target) {
+		if r.Out && r.Part == 0 && f.only(r.Target) {
 			all.left = append(all.left, r)
 		}
 	}
@@ -42,6 +42,7 @@ func (s *Set) AllTraffic(used bool, facts ...string) (*Set, *All) {
 	}
 	for _, r := range s.Rules {
 		switch {
+		case r.Part > 0: // of a rule list: only the policy's own text says for whom it is
 		case r.Out:
 			if !used && !f.only(r.Target) {
 				continue

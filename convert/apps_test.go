@@ -32,7 +32,7 @@ func TestAppsTakeTheSame(t *testing.T) {
 		}
 		conds[c] = w
 	}
-	rules := []string{"a.example", "b.example -> drop", "!x.a.example", "port == 443 -> drop", "a.example -> redirect(c.example)", "if port == 443 { b.example }", "$n -> drop", "on time(08:00) -> set($n, true)", "**.a.example, 10.0.0.1", "sequence {\n b.example -> set($n, true)\n c.example -> route\n}", "@place mitm {\n a.example -> fake(\"\")\n}", "@place policy {\n local const s = c.example\n $s\n}"}
+	rules := []string{"a.example", "b.example -> drop", "!x.a.example", "b.example -> drop, prioritize(2)", "port == 443 -> drop", "a.example -> redirect(c.example)", "if port == 443 { b.example }", "$n -> drop", "on time(08:00) -> set($n, true)", "**.a.example, 10.0.0.1", "sequence {\n b.example -> set($n, true)\n c.example -> route\n}", "@place mitm {\n a.example -> fake(\"\")\n}", "@place policy {\n local const s = c.example\n $s\n}"}
 	lists := map[string]string{"A": "@rules 2.2\nc.example\n!b.example", "B": "@rules 2.1\na.example -> drop"}
 	n, took := 0, 0
 	for range 4000 {
@@ -50,6 +50,11 @@ func TestAppsTakeTheSame(t *testing.T) {
 		up := Apps(src, b)
 		if slices.ContainsFunc(up.Notes, func(n Note) bool { return n.Lost }) {
 			t.Fatalf("%s %v: %v", src, b, up.Notes)
+		}
+		for _, l := range b.Lists { // from then on they come from the text
+			if !slices.ContainsFunc(hiss.ListUses(up.Text), func(u hiss.ListUse) bool { return u.Name == l }) {
+				t.Fatalf("%s is gone: %s", l, up.Text)
+			}
 		}
 		texts[0] = up.Text
 		is, errs := ruleset.CompileHissLists(texts, names, nil, nil)
