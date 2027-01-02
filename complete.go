@@ -128,6 +128,9 @@ func (c *completer) all() {
 		if is(placeWord) {
 			c.add("value", Connections.Word, "the rules of a policy")
 			c.add("value", Interception.Word, "the rules of the MITM tab")
+			if !before22(c.src) {
+				c.add("value", appWord, "rules for apps: a device that cannot tell apps apart leaves them out")
+			}
 		}
 	case w.use || w.first.text == useWord && w.prev == w.first:
 		c.brings()

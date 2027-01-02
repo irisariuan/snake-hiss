@@ -221,7 +221,9 @@ type Rule struct {
 	Pos, End int
 	Part     int
 	// Seq is the sequence { } of its text that it stands in; 0: in none.
-	Seq      int
+	Seq int
+	// Apps: it stands in an app block, so it only fits for an app that it names.
+	Apps     bool
 	does     string // the action of it that excludes others, "": none
 	number   int    // and its number
 	priority int    // what prioritize says
@@ -787,8 +789,11 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 
 // rule makes the rule for one of the triggers of a line.
 func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) {
-	r := &Rule{Seq: c.seq, Out: st.out, Pos: st.pos, End: st.end, Trigger: c.place.Triggers[0].Name}
+	r := &Rule{Apps: st.apps, Seq: c.seq, Out: st.out, Pos: st.pos, End: st.end, Trigger: c.place.Triggers[0].Name}
 	n := &Node{Op: OpAnd, m: newMatcher(more{})} // always
+	if w := q.cond; st.apps && w != nil && (w.Op == OpWord || w.Op == OpFact && len(w.Args) == 0 && c.fact(w.Text) == nil && !c.known(w.Text)) {
+		return nil, errAt(w.tok, `an app stands in app( ), as in app("%s")`, w.Text)
+	}
 	var err error
 	if q.cond != nil {
 		if n, err = c.expand(q.cond, c.consts, 0); err != nil {
@@ -808,6 +813,9 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 		}
 	}
 	r.Target = both(cond, n)
+	if st.apps && !onlyApps(r.Target) {
+		return nil, errAt(q.tok, "this rule is not only for an app: it goes into @place policy { ... }")
+	}
 	r.plain = !c.asksCall(r.Target)
 	if k := size(r.Target); c.asked+k <= maxAsked {
 		c.asked += k

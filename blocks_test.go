@@ -40,7 +40,7 @@ func TestBlocks(t *testing.T) {
 	for src, want := range map[string]string{
 		"@rules 2\n@place mitm {\na.example/x -> drop\n}":                                            "came with version 2.1",
 		"@rules 2\nlocal const a = b.example\nb.example":                                             "came with version 2.1",
-		"@rules 2.1\n@place foo {\na.example\n}\nb.example":                                          "write @place policy { ... }",
+		"@rules 2.1\n@place foo {\na.example\n}\nb.example":                                          "@place policy { ... } or",
 		"@rules 2.1\n@place mitm {\na.example/x -> drop":                                             "a } is missing",
 		"@rules 2.1\n@place mitm {\n@place policy {\na.example\n}\n}":                                "stands by itself",
 		"@rules 2.1\nif port == 1 {\n@place policy {\na.example\n}\n}":                               "stands by itself",
