@@ -723,12 +723,52 @@ func (s *Set) Decide(c *Case) (d Decision) {
 // index finds the rules that a name can fit without asking all: most lines of
 // a long list are plain names.
 type index struct {
-	whole, below map[string][]int32
-	rest         []int32
+	by   rulesOf
+	rest []int32
+}
+
+// What a rule takes of a name that stands in it.
+const (
+	itself = 1 << iota
+	under
+)
+
+// rulesOf are the rules of each name. A slice for each would take more memory than the
+// names, and nearly every name has one rule.
+type rulesOf struct {
+	last map[string]int32 // in all; that of the name's last rule
+	all  []ruleOf
+}
+
+type ruleOf struct {
+	rule int32 // its number times 4, and itself and under
+	prev int32 // in all, another one of the same name; -1: none
+}
+
+func (b *rulesOf) add(name string, rule int, part int32) {
+	prev, ok := b.last[name]
+	if !ok {
+		prev = -1
+	} else if b.all[prev].rule>>2 == int32(rule) { // it has the name twice
+		b.all[prev].rule |= part
+		return
+	}
+	b.last[name] = int32(len(b.all))
+	b.all = append(b.all, ruleOf{int32(rule)<<2 | part, prev})
+}
+
+func (b *rulesOf) of(out []int32, name string, part int32) []int32 {
+	at, ok := b.last[name]
+	for ; ok && at >= 0; at = b.all[at].prev {
+		if b.all[at].rule&part != 0 {
+			out = append(out, b.all[at].rule>>2)
+		}
+	}
+	return out
 }
 
 func newIndex(rules []*Rule) index {
-	x := index{whole: map[string][]int32{}, below: map[string][]int32{}}
+	x := index{by: rulesOf{last: map[string]int32{}}}
 	for i, r := range rules {
 		keys, ok := anchors(r.Target)
 		if !ok {
@@ -737,14 +777,17 @@ func newIndex(rules []*Rule) index {
 		}
 		for _, k := range keys {
 			v := k.m.site.Value
-			if k.m.site.Kind != match.Subdomains {
-				x.whole[v] = append(x.whole[v], int32(i))
+			part := int32(itself | under)
+			switch k.m.site.Kind {
+			case match.Exact:
+				part = itself
+			case match.Subdomains:
+				part = under
 			}
-			if k.m.site.Kind != match.Exact {
-				x.below[v] = append(x.below[v], int32(i))
-			}
+			x.by.add(v, i, part)
 		}
 	}
+	x.by.all = append(make([]ruleOf, 0, len(x.by.all)), x.by.all...)
 	return x
 }
 
@@ -778,14 +821,14 @@ func (x *index) near(names []string) []int32 {
 	out := slices.Clone(x.rest)
 	n := len(out)
 	for _, name := range names {
-		out = append(out, x.whole[name]...)
+		out = x.by.of(out, name, itself)
 		for rest := name; ; {
 			i := strings.IndexByte(rest, '.')
 			if i < 0 {
 				break
 			}
 			rest = rest[i+1:]
-			out = append(out, x.below[rest]...)
+			out = x.by.of(out, rest, under)
 		}
 	}
 	if len(out) > n {

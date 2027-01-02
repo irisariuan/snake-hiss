@@ -271,12 +271,12 @@ func (c *checker) ask(n *Node, u *used, in *scope, depth int) (*Node, error) {
 	// The questions are the same ones whether the extension is known or not, so that
 	// what is too large is so on every device.
 	questions := func(one func(pick []*Node) ([]Arg, *Call)) *Node {
-		out := &Node{Op: OpOr, tok: n.tok, m: &matcher{asks: true}}
+		out := &Node{Op: OpOr, tok: n.tok, m: newMatcher(more{asks: true})}
 		for _, pick := range picks {
 			args, call := one(pick)
 			call.Extension, call.Function, call.Drop = u.Extension, u.Of, drops(given)
 			call.key = call.Key() // rules are asked often
-			x := &Node{Op: OpCall, Text: n.Text, Args: args, tok: n.tok, m: &matcher{call: call}}
+			x := &Node{Op: OpCall, Text: n.Text, Args: args, tok: n.tok, m: newMatcher(more{call: call})}
 			if u.d != nil && !call.Gone {
 				call.Result = u.d.Result
 				x.m.fact = &Fact{Name: n.Text, Kind: u.d.Result, Params: u.params}
@@ -445,13 +445,13 @@ func (c *checker) starts(r *Rule, on *trigger) (*Node, error) {
 	if !several {
 		of = []*Node{n}
 	}
-	out := &Node{Op: OpOr, tok: on.of.tok, m: &matcher{}}
+	out := &Node{Op: OpOr, tok: on.of.tok, m: newMatcher(more{})}
 	for _, k := range of {
 		v, err := c.value(k, nil)
 		if err != nil {
 			return nil, err
 		}
-		out.Kids = append(out.Kids, &Node{Op: OpStart, Text: u.Name, Args: []Arg{{Value: k, first: true}}, tok: k.tok, m: &matcher{value: v}})
+		out.Kids = append(out.Kids, &Node{Op: OpStart, Text: u.Name, Args: []Arg{{Value: k, first: true}}, tok: k.tok, m: newMatcher(more{value: v})})
 	}
 	if len(out.Kids) == 1 {
 		return out.Kids[0], nil
@@ -538,7 +538,7 @@ func (c *checker) alone(n *Node) *Node {
 			x := c.alone(k)
 			if x != k && out == n {
 				one := *n
-				one.Kids, one.m = slices.Clone(n.Kids), &matcher{}
+				one.Kids, one.m = slices.Clone(n.Kids), newMatcher(more{})
 				out = &one
 			}
 			out.Kids[i] = x
@@ -552,7 +552,7 @@ func (c *checker) alone(n *Node) *Node {
 func (n *Node) gone() *Node {
 	call, out := *n.m.call, *n
 	call.Gone = true
-	out.m = &matcher{call: &call}
+	out.m = newMatcher(more{call: &call})
 	return &out
 }
 
