@@ -43,9 +43,9 @@ func TestPlace(t *testing.T) {
 		}
 	}
 	for src, want := range map[string]string{
-		"@rules 2.1\n@place MITM\na.example":                  "write @place policy",
-		"@place\na.example":                                   "write @place policy",
-		"@place mitm a.example":                               "write @place policy",
+		"@rules 2.1\n@place MITM\na.example":                  "write @place app, @place policy",
+		"@place\na.example":                                   "write @place app, @place policy",
+		"@place mitm a.example":                               "write @place app, @place policy",
 		"a.example\n@place mitm":                              "stands once",
 		"@place policy\n@place policy":                        "stands once",
 		"if port == 1 {\n@place policy\na.example\n}":         "stands once",

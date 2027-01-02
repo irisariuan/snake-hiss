@@ -128,6 +128,7 @@
  "an answer in base64 with vars=true has no form in version 2": "vars=true인 base64 응답은 버전 2에 없습니다",
  "an app connects": "앱이 연결할 때",
  "an app looks the name up": "앱이 이름을 조회할 때",
+ "an app stands in app( ), as in app({0})": "앱은 app( ) 안에 씁니다. 예: app({0})",
  "an app that is left out has no options": "제외하는 앱에는 옵션이 없습니다",
  "an earlier line says something else about the same: {0}": "앞의 줄이 같은 대상에 다른 것을 지정합니다: {0}",
  "an extension for messages alone (part=message) has no form in version 2": "메시지만 다루는 확장 기능(part=message)은 버전 2에 없습니다",
@@ -280,6 +281,7 @@
  "redirect[mode=browser]: is gone, and such a rule blocks its site": "redirect[mode=browser]:는 없어졌으며, 이런 규칙은 사이트를 차단합니다",
  "remembers a value for each device": "기기마다 값을 기억합니다",
  "route=false is for an app with a tag": "route=false는 태그가 있는 앱용입니다",
+ "rules for apps: a device that cannot tell apps apart leaves them out": "앱에 대한 규칙: 앱을 구분할 수 없는 기기는 이 규칙을 제외합니다",
  "rules in version 1 begin without this line: take it out, or write @rules 2.1": "버전 1 규칙에는 이 줄이 없습니다. 이 줄을 지우거나 @rules 2.1이라고 쓰십시오",
  "rules that count only while something is so": "조건이 맞는 동안에만 적용되는 규칙",
  "say from which extension, as in {0}": "어느 확장 기능의 것인지 쓰십시오. 예: {0}",
@@ -439,6 +441,7 @@
  "this regular expression also fits where there is nothing: it would find something everywhere": "이 정규식은 아무것도 없는 곳에도 맞아서 어디서나 찾게 됩니다",
  "this regular expression is too large, or all of them together are": "이 정규식이 너무 크거나 모두 합친 것이 너무 큽니다",
  "this rule did not say how long it holds, and the settings did: now it counts only while it fits. Write how long, as in -> route(for: 10m)": "이 규칙은 유지 시간을 쓰지 않아 설정을 따랐습니다. 이제는 맞는 동안에만 적용됩니다. 유지 시간을 쓰십시오. 예: -> route(for: 10m)",
+ "this rule is not only for an app: it goes into @place policy { ... }": "이 규칙은 앱에만 해당하지 않습니다. @place policy { ... }에 넣으세요",
  "this text is too long once its names are filled in, or all of them together are": "이름을 채우면 이 텍스트가 너무 길거나 모두 합친 것이 너무 깁니다",
  "this waits for the answer, and the request is gone by then": "이것은 응답을 기다리는데 그때는 요청이 이미 나간 뒤입니다",
  "this } closes nothing": "이 }에 맞는 {가 없습니다",
@@ -489,9 +492,14 @@
  "which whole number": "어느 정수로 할지",
  "who else it holds for": "또 누구에게 적용되는지",
  "write == to compare": "비교하려면 ==를 쓰십시오",
+<<<<<<< fn-results
  "write => in front of what a function does, as in fn quiet() => drop(reply: pretend)": "함수가 할 일 앞에는 =>를 씁니다. 예: fn quiet() => drop(reply: pretend)",
  "write @place policy or @place mitm, with nothing else in that line": "@place policy 또는 @place mitm이라고 쓰고, 그 줄에는 다른 것을 쓰지 마십시오",
  "write @place policy { ... } or @place mitm { ... }": "@place policy { ... } 또는 @place mitm { ... }라고 쓰십시오",
+=======
+ "write @place app { ... }, @place policy { ... } or @place mitm { ... }": "@place app { ... }, @place policy { ... }, @place mitm { ... } 중 하나를 쓰세요",
+ "write @place app, @place policy or @place mitm, with nothing else in that line": "@place app, @place policy, @place mitm 중 하나를 쓰고 그 줄에는 다른 내용을 쓰지 마세요",
+>>>>>>> origin/main
  "write a header as in header: \"X-Test: 1\"": "헤더는 header: \"X-Test: 1\"처럼 씁니다",
  "write a line for each path: it is what rewrite puts another one in place of": "경로마다 한 줄씩 쓰십시오. rewrite는 그 경로를 다른 것으로 바꿉니다",
  "write a site or an address after the app": "앱 뒤에 사이트나 주소를 쓰십시오",
