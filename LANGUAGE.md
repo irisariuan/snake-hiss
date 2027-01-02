@@ -788,8 +788,8 @@ login.example         ●──────────────────�
 - It counts for the device that started the rule. By the clock it counts for all devices that the
   policy is for.
 - The clock, a change of the network and a trigger of an extension have no site: say which.
-- It ends connections that this policy takes, and those that none takes. It has no `for:`. To
-  keep a site closed write `drop`, which [ends what is open](#what-is-open-when-a-drop-starts) too.
+- It ends connections of every app that the policy is for, also those that another policy takes.
+- It has no `for:`. To keep a site closed write `drop`, which [ends what is open](#what-is-open-when-a-drop-starts) too.
 - Where a connection is UDP (calls, HTTP/3), what it still sends is refused for a minute, as
   nothing else tells the app that it ended.
 - A moment of the clock that the device slept through ends nothing.
