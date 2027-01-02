@@ -80,6 +80,7 @@ type stmt struct {
 	body     []*stmt   // of if
 	other    []*stmt   // of else
 	place    *Place    // of a place block
+	list     *ListUse  // of use list
 	apps     bool      // it is in an app block, or is one
 	local    bool      // a name that counts only in its place block
 	pos      int
@@ -352,6 +353,9 @@ func (p *parser) lines(inside bool, errs *[]error) (out []*stmt) {
 
 func (p *parser) stmt(errs *[]error) (*stmt, error) {
 	t := p.cur()
+	if p.usesList() {
+		return p.useList()
+	}
 	if p.uses() {
 		return p.use()
 	}

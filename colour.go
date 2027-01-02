@@ -280,6 +280,8 @@ func (w *words) kind(toks []token, i int, text string) string {
 		return SpanKeyword
 	case text == useWord && !w.begun && next.kind == tWord && !reserved[next.text]:
 		return SpanKeyword
+	case text == listWord && i > 0 && isUseList(toks, i-1):
+		return SpanKeyword
 	case w.brings(toks[i]):
 		if (text == "as" || text == "from" || text == "extension") && w.prev.kind == tWord && w.prev != w.first {
 			return SpanKeyword
