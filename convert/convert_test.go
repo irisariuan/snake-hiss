@@ -111,6 +111,7 @@ var golden = []struct {
 	{in: "if:a.example;then:drop[ttl=-1]:b.example", want: "# not converted: if:a.example;then:drop[ttl=-1]:b.example", lost: 1},
 	{in: "if:a.example;then:drop:b.a.example\ndrop:a.example", want: "if connected(a.example) {\nb.a.example and not a.example -> drop\n}\na.example -> drop"},
 	{in: "app[tag=web]:/bin/a\napp[tag=web]:~ads\napp[tag=web]:%x", want: "const web = app('/bin/a')\napp('/bin/a')\n$web and ~ads\n# not converted: app[tag=web]:%x", lost: 1},
+	{in: "app[tag=仕事]:/bin/a\napp[tag=仕事]:a.example\napp[tag=遊び]:/bin/b\napp[tag=遊び]:drop:b.example", want: "const tagged = app('/bin/a')\nconst tagged_2 = app('/bin/b')\napp('/bin/a')\n$tagged and a.example\napp('/bin/b')\n$tagged_2 and b.example -> drop"},
 	{in: "redirect:203.0.113.9;to:b.example", want: "203.0.113.9 -> redirect(b.example)"},
 	{in: "app:(name:curl):session[ttl=5m]:a.example\napp:(name:curl):drop[ttl=5m]:a.example\napp:(name:curl):drop:asn:13335", want: "app('curl') and a.example -> route(for: 5m)\n# not converted: app:(name:curl):drop[ttl=5m]:a.example\n# not converted: app:(name:curl):drop:asn:13335", lost: 2},
 	// Apps and sites: those sites from those apps.
