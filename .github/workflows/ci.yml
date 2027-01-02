@@ -27,7 +27,7 @@ jobs:
           go test -race -p 2 $(go list ./... | tail -n +2)
           go test -race -run SideBySide .
       # What a router and a phone build for.
-      - run: GOOS=linux GOARCH=arm64 go build ./... && GOOS=windows go build ./...
+      - run: GOOS=linux GOARCH=arm64 go build ./... && GOOS=linux GOARCH=arm go build ./... && GOOS=windows go build ./...
       # The rest of the time is for finding new inputs, not for making them short.
       - run: |
           go test -run xxx -fuzz FuzzCompile -fuzztime 20s -fuzzminimizetime 1x -parallel 2 . &
