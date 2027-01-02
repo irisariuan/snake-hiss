@@ -944,6 +944,10 @@ func (s *Set) Eval(n *Node, c *Case) (v Value, ok bool) {
 	return n.m.value, true
 }
 
+// Asks reports whether it asks for a fact; else one without arguments can be a word, as the
+// yes in set($work, yes).
+func (n *Node) Asks() bool { return n.Op == OpFact && n.m != nil && n.m.fact != nil }
+
 // Names says whether the rule can be for the site, by what it says of sites,
 // whatever its conditions are. One that says nothing of any is about none.
 func (r *Rule) Names(site string) bool {

@@ -89,6 +89,59 @@ func TimedOf(set *hiss.Set, texts []string) *Rules {
 	return compiled(set.Having(rules), texts, nil)
 }
 
+// SettersOf has only the rules of a set that give variables their values when a device looks
+// a site up or connects with it, and those that leave sites out (LookedUp, Holds). texts are
+// those that it is from. nil: there are no variables.
+func SettersOf(set *hiss.Set, texts []string) *Rules {
+	if len(set.Vars) == 0 {
+		return nil
+	}
+	var rules []*hiss.Rule
+	for _, r := range set.Rules {
+		if r.Out || r.Trigger != "time" && r.Does("set") != nil {
+			rules = append(rules, r)
+		}
+	}
+	return compiled(set.Having(rules), texts, nil)
+}
+
+// LookedUp tells rules in Hiss that a device looks these names up, for a router: it does not
+// see which name a connection is for, so what a rule sets for a connection it sets then, and
+// after what a rule sets on lookup(...). set: a variable may have another value now.
+func (d *Rules) LookedUp(s *Sessions, policy int, device string, names []string, facts func(fact string, in map[string]*hiss.Node) (hiss.Value, bool)) (set bool) {
+	if d == nil || d.hiss == nil || len(names) == 0 {
+		return false
+	}
+	p := d.hiss
+	for _, on := range []string{"lookup", "connect"} {
+		a := p.ask(policy, Flow{Device: device, Names: names, Sessions: s, Facts: facts})
+		if left, _ := a.leaves(names); left {
+			return set
+		}
+		a.c.Trigger = on
+		x := p.set.Decide(&a.c)
+		values := p.values(a, p.set.Steps(&x))
+		if len(values) == 0 {
+			continue
+		}
+		if !set && !s.firstLook(policy, device, names[0]) {
+			return false // for the other kind of address
+		}
+		p.give(a, values)
+		set = true
+	}
+	return set
+}
+
+// Holds reports whether a condition on variables (convert.Conditions) fits for a device now.
+func (d *Rules) Holds(s *Sessions, policy int, device string, n *hiss.Node) bool {
+	if d == nil || d.hiss == nil {
+		return false
+	}
+	a := d.hiss.ask(policy, Flow{Device: device, Sessions: s})
+	return d.hiss.set.Fits(&hiss.Rule{Target: n}, &a.c) == hiss.YesSure
+}
+
 func compiled(set *hiss.Set, texts []string, asn ASNPrefixes) (d *Rules) {
 	p := &program{srcs: texts, set: set, asns: map[string]*Prefixes{}, keys: map[*hiss.Rule]string{}, lasts: map[string][]*hiss.Rule{}, steps: steps{rules: map[string]bool{}}}
 	p.about = p.set.About(whom...)
@@ -951,7 +1004,13 @@ func ShownRule(rule string) string {
 
 // do gives variables their values. All values are from before.
 func (p *program) do(a *asked, steps []hiss.Step) {
-	var set []varSet
+	set := p.values(a, steps)
+	if len(set) > 0 && a.f.Sessions != nil && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
+		p.give(a, set)
+	}
+}
+
+func (p *program) values(a *asked, steps []hiss.Step) (set []varSet) {
 	for _, st := range steps {
 		if st.Do.Name == "set" {
 			if x, ok := newVar(p.set, st.Do, func(n *hiss.Node) (hiss.Value, bool) { return p.set.Eval(n, &a.c) }); ok {
@@ -959,9 +1018,11 @@ func (p *program) do(a *asked, steps []hiss.Step) {
 			}
 		}
 	}
-	if len(set) > 0 && a.f.Sessions != nil && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
-		a.f.Sessions.setVars(varKey{policy: a.policy, device: a.f.Device}, set, p.set, a.now)
-	}
+	return set
+}
+
+func (p *program) give(a *asked, set []varSet) {
+	a.f.Sessions.setVars(varKey{policy: a.policy, device: a.f.Device}, set, p.set, a.now)
 }
 
 // newVar is what set(...) says. value works the new value out.

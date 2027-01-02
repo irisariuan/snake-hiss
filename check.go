@@ -390,7 +390,14 @@ func Join(sets ...*Set) (*Set, error) {
 // Having is this set with other rules in place of its own, as some of them or copies with
 // another target.
 func (s *Set) Having(rules []*Rule) *Set {
-	return &Set{Rules: rules, Vars: s.Vars, Lost: s.Lost, place: s.place, old: s.old, can: s.can, shared: s.shared, index: newIndex(rules)}
+	out := &Set{Rules: rules, Vars: s.Vars, Lost: s.Lost, place: s.place, old: s.old, can: s.can, shared: s.shared, index: newIndex(rules)}
+	for _, r := range rules {
+		if r.Out {
+			out.leaving = append(out.leaving, r)
+		}
+	}
+	out.outside = newIndex(out.leaving)
+	return out
 }
 
 func (c *checker) fail(err error) { c.errs = append(c.errs, err) }

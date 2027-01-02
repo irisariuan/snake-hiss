@@ -30,7 +30,7 @@ const (
 var errLift = struct{ many, address, lasts, over, redirect, name string }{
 	many:     "on a router too many lines have a prioritize that lifts them above others: write fewer of them, or for larger sites",
 	address:  "on a router an address is taken or blocked whatever name leads to it: so prioritize only decides between lines for names, and these two can meet",
-	lasts:    "on a router prioritize does not decide about a line with for:, reverse_dns:, connected(...) or extension(...), and these two can meet",
+	lasts:    "on a router prioritize does not decide about a line with for:, reverse_dns:, connected(...), extension(...) or a variable, and these two can meet",
 	over:     "on a router a drop comes before a redirect, whatever prioritize says: leave the site out of this drop, as in ~ads and not ads.example -> drop",
 	redirect: "on a router a redirect comes before all that takes a site, whatever prioritize says, and these two can meet",
 	name:     "on a router a redirect of a name comes before one of an address, whatever prioritize says, and these two can meet",
@@ -261,7 +261,7 @@ func lasting(r *hiss.Rule) bool {
 			return true
 		}
 	}
-	return has(r.Target, hiss.OpFact, hiss.OpCompare, hiss.OpCall)
+	return has(r.Target, hiss.OpFact, hiss.OpCompare, hiss.OpCall, hiss.OpRef)
 }
 
 // kind: version 1 looks at names first, and then at addresses.

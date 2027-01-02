@@ -613,7 +613,7 @@ nas.example and port == 443 -> redirect(192.0.2.10 else 192.0.2.11, port: 8443)
 |---|---|
 | `time`, `weekday`, `night_of` | by the clock of the router. What changes at a minute counts from then on, also for connections that are open. Until the clock of the router is set, they are not known: what blocks does block, and `on time` starts nothing. |
 | `on time(...)` with `set`, `turn_on`, `turn_off` | turns the router's own policies on and off |
-| `var`, `set` | a value for each device, as in the apps |
+| `var`, `set` | a value for each device, as in the apps. A condition on a variable goes with `drop` and `route`, not with `redirect`: a device remembers where a name leads, so a new value would count too late |
 | `on lookup(...) -> set(...)` | when the device looks the name up at the router |
 | `a.example -> set(...)` | also by the lookup, as the router does not see which name a connection is for. A name that the device still remembers starts nothing. |
 
