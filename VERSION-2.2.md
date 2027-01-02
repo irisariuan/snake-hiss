@@ -14,7 +14,7 @@ The one list of what `@rules 2.2` brings. What a word means stands in the
 | 7 | `=>` for a function that does something | `fn quiet() => drop(reply: pretend)` |
 | 8 | A function says what comes out | `fn below(name: site): site = **.$name` |
 | 9 | A function for values of any type | `fn same<T: text\|number>(a: T, b: T): condition = $a == $b` |
-| 10 | Functions that calculate | `lower_case($name)`, built and described in a pull request of their own |
+| 10 | Calculations: `+ - *` between numbers, and 17 functions | `$n + 1`, `lowercase($name)`: see [Calculating](LANGUAGE.md#calculating) and [Functions](GLOSSARY.md#functions) |
 
 ```
 @rules 2.2
