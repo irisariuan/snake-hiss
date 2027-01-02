@@ -87,6 +87,8 @@ var golden = []struct {
 	{in: "if:a.example;then:route:b.example;finally:drop:d.example",
 		want: "if connected(a.example) {\n  b.example\n  d.example and not b.example -> drop\n} else {\n  d.example -> drop\n}\na.example # the if above asks about it"},
 	{in: "extension:pick;is:Work;on_fail:drop", want: "", lost: -1},
+	{in: "app:name:/^py(thon)?3$/\napp:name:id:x\napp:children:name:where:a*", want: "app('re:^py(thon)?3$')\napp('=id:x')\napp('[w]here:a*', children: true)"},
+	{in: "app:path:/opt/x\napp:path:curl\napp:name:/opt", want: "app('/opt/x')\n# not converted: app:path:curl\n# not converted: app:name:/opt", lost: 2},
 	{in: "app:curl\napp:folder:/Applications/X\napp:children[depth=2]:name:foo\n!app:children:/usr/bin/bar\napp:device:my phone\napp:group:kids",
 		want: "app('curl')\napp(folder: '/Applications/X')\napp('foo', children: 2)\n!app('/usr/bin/bar', children: true)\ndevice('my phone')\ngroup('kids')"},
 	{in: "app[tag=web]:!bank.example\napp[tag=web]:/Applications/Safari.app\napp[tag=web,route=false]:folder:/x\napp[tag=web]:drop:ads.example\napp[tag=web]:cidr:10.0.0.0/8",

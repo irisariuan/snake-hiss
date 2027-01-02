@@ -43,7 +43,7 @@ All are functions of the package, so an app calls them and needs no parser or co
 | `Only` | a text without what stands in it for another place, for one who is not to see that; nothing of it when it has a mistake |
 | `Complete` | what can go at the cursor |
 | `At` | what a word is, and where it is defined |
-| `Format` | the text in the usual form |
+| `Format` | the text in the usual form: in a line of more than 80 letters each site of a group like `(a.example\|b.example)` gets a line of its own |
 | `Explain` | why each rule did or did not count for a connection |
 | `convert` (package) | writes rules of version 1 in Hiss, and tells what changed |
 

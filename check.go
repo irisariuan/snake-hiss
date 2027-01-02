@@ -303,19 +303,22 @@ type checker struct {
 	outIf     bool                        // a line with ! is in an if
 	more      func(s *Set, r *Rule) error // Place.Check
 	old       bool                        // the text is in version 2
+	pre22     bool                        // the text is in version 2 or 2.1
 	trying    bool                        // a function with samples: how many destinations it gets, and which, is known at its calls
 	dated     bool                        // it may ask for a day, see nights
 	uses      map[string]*used
 	have      Extensions
-	saved     map[Error]bool  // is in Set.OnSave
-	lone      map[*Node]*Node // what alone made
-	calls     map[*Node]bool  // an extension is asked in it
-	rights    map[*Node]*Node // the values that answers are compared with
-	whole     bool            // it has the rules of both places
-	placed    bool            // it has place blocks
-	outs      int             // lines with ! for another place
-	seq, seqs int             // the sequence that is read, 0: none, and how many there were
-	late      bool            // the arguments of an action: a text can wait for the request
+	saved     map[Error]bool   // is in Set.OnSave
+	lone      map[*Node]*Node  // what alone made
+	calls     map[*Node]bool   // an extension is asked in it
+	rights    map[*Node]*Node  // the values that answers are compared with
+	whole     bool             // it has the rules of both places
+	placed    bool             // it has place blocks
+	outs      int              // lines with ! for another place
+	seq, seqs int              // the sequence that is read, 0: none, and how many there were
+	looped    map[string]error // names that lead back to themselves
+	told      map[error]bool   // the errors in looped
+	late      bool             // the arguments of an action: a text can wait for the request
 }
 
 // Compile reads a text. A line that cannot be right is left out, with what
@@ -337,7 +340,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	if !whole {
 		main = place
 	}
-	c := &checker{dated: !old && (strings.Contains(src, "weekday") || strings.Contains(src, "night_of")), place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
+	c := &checker{dated: !old && (strings.Contains(src, "weekday") || strings.Contains(src, "night_of")), place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, pre22: before22(src), whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, old: []bool{old}, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
@@ -347,6 +350,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	c.above(stmts)
 	stmts, names := c.blocks(stmts, main)
 	c.names(names, true)
+	c.loops(names)
 	c.defined(names)
 	if whole {
 		c.set.shared = map[string]bool{}
@@ -424,7 +428,12 @@ func (s *Set) Having(rules []*Rule) *Set {
 	return out
 }
 
-func (c *checker) fail(err error) { c.errs = append(c.errs, err) }
+func (c *checker) fail(err error) {
+	if c.told[err] {
+		return
+	}
+	c.errs = append(c.errs, err)
+}
 
 func (c *checker) known(name string) bool {
 	_, v := c.set.Vars[name]
@@ -1302,6 +1311,9 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 			behind = nil
 		}
 		if fn := c.fns[d.Name]; fn != nil {
+			if err := c.inLoop(d.Name, c.consts); err != nil {
+				return err
+			}
 			if fn.do == nil {
 				return errAt(d.tok, "%s stands for sites, not for something to do", d.Name)
 			}
@@ -1786,8 +1798,11 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 		}
 		return nil, errAt(t, `there is no $%s; for the sign itself write \$, or the text in '...'`, name)
 	}
+	if err := c.inLoop(name, at); err != nil {
+		return nil, err
+	}
 	if depth > maxDepth {
-		return nil, errAt(t, "$%s stands for itself", name)
+		return nil, tooDeep(t)
 	}
 	switch {
 	case n.Op == OpText && n.Fills && !n.late:
@@ -1839,8 +1854,11 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 		return word(n), nil // a word
 	case n.Op == OpRef:
 		if v, at, ok := in.get(n.Text); ok {
+			if err := c.inLoop(n.Text, at); err != nil {
+				return nil, err
+			}
 			if depth > maxDepth {
-				return nil, errAt(n.tok, "$%s stands for itself", n.Text)
+				return nil, tooDeep(n.tok)
 			}
 			return c.once(v, at, depth+1, true)
 		}
@@ -1893,6 +1911,10 @@ func (c *checker) grow(n int, t token) error {
 	return nil
 }
 
+func tooDeep(t token) error {
+	return errAt(t, "this goes too deep: at most %d levels", maxDepth)
+}
+
 func tooLarge(t token) error {
 	return errAt(t, "the rules are too large once their names are filled in")
 }
@@ -1905,7 +1927,7 @@ type made struct {
 // expand puts what they stand for in place of names, and compiles the rest.
 func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	if depth > maxDepth {
-		return nil, errAt(n.tok, "%s stands for itself, or goes too deep", n.Text)
+		return nil, tooDeep(n.tok)
 	}
 	if n.Op == opSome && n.m == nil {
 		var err error
@@ -1943,6 +1965,9 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 		return out, nil
 	case OpRef:
 		if v, at, ok := in.get(n.Text); ok {
+			if err := c.inLoop(n.Text, at); err != nil {
+				return nil, err
+			}
 			return c.once(v, at, depth+1, false)
 		}
 		if v, ok := c.set.Vars[n.Text]; ok {
@@ -1969,6 +1994,9 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 
 func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 	if fn := c.fns[n.Text]; fn != nil {
+		if err := c.inLoop(n.Text, c.consts); err != nil {
+			return nil, err
+		}
 		if fn.do != nil {
 			return nil, errAt(n.tok, "%s is something to do: it goes behind ->", n.Text)
 		}

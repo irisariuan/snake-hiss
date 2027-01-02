@@ -864,10 +864,11 @@ version 2.1.
   the apps too, as in version 1.
 - What is saved today stays in version 1 and is never rewritten by itself.
 - Both versions are read into the same rules, which one engine decides.
-- A text says it in its first line: `@rules 2` or `@rules 2.1`. Without it, it is version 1.
+- A text says it in its first line: `@rules 2`, `@rules 2.1` or `@rules 2.2`. Without it, it is version 1.
 - `@rules 2.1` means all that `@rules 2` does, and has more: what came with it is listed in
   [VERSION-2.1.md](VERSION-2.1.md). A text with `@rules 2` stays as it is, and what it does not
   have yet is refused there with a hint.
+- `@rules 2.2` is being built: so far it means the same as `@rules 2.1`, and no app takes it yet.
 
 ### From version 2 to version 2.1
 
