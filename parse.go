@@ -96,7 +96,8 @@ type parser struct {
 	deep    int
 	unsure  int  // where a block around ends is not certain: so many { may be lost in it
 	old     bool // the text is in version 2, without what 2.1 brought
-	whole   bool // it says @rules 2.1, so it has the rules of both places
+	pre22   bool // the text is in version 2 or 2.1, without what 2.2 brought
+	whole   bool // it says @rules 2.1 or later, so it has the rules of both places
 	placed  bool // a place line stands above
 	inside  bool // in the { } of a place block, an if or a sequence
 	ordered bool // in those of a sequence
@@ -108,6 +109,20 @@ func newer(old bool, t token) error {
 		return nil
 	}
 	return errAt(t, "this came with version 2.1: write @rules 2.1 as the first line")
+}
+
+// newer22 does so for what 2.2 brought.
+func newer22(pre22 bool, t token) error {
+	if !pre22 {
+		return nil
+	}
+	return errAt(t, "this came with version 2.2: write @rules 2.2 as the first line")
+}
+
+// before22: the text is in version 2 or 2.1. Without its first line it is in the newest.
+func before22(src string) bool {
+	v := versionRe.FindString(headRe.FindString(src))
+	return v == "2" || v == "2.1"
 }
 
 var (
@@ -202,7 +217,7 @@ func (p *parser) nested(t token) error {
 // line that leaves something out. Of a text for another place it only says so: most
 // of its rules would be a mistake here.
 //
-// A text that says @rules 2.1 is for both places, and says itself what goes where:
+// A text that says @rules 2.1 or later is for both places, and says itself what goes where:
 // main is the place of its rules outside of blocks. nil: that is the place it is read
 // for.
 func parse(src string, place *Place) (out []*stmt, outs int, old bool, main *Place, errs []error) {
@@ -212,12 +227,12 @@ func parse(src string, place *Place) (out []*stmt, outs int, old bool, main *Pla
 			outs++
 		}
 	}
-	p := &parser{toks: toks, src: src}
+	p := &parser{toks: toks, src: src, pre22: before22(src)}
 	if t := p.cur(); t.kind == tHead {
 		switch p.next(); strings.Fields(t.text)[1] {
 		case "2":
 			p.old = true
-		case "2.1":
+		case "2.1", "2.2":
 			main, p.whole = Connections, true
 			if at := strings.Index(src, ofBlock); at >= 0 {
 				return nil, outs, false, main, append(errs, &Error{at, at + 1, "this is no text: it has bytes that are no characters"})

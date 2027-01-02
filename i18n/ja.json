@@ -357,6 +357,7 @@
  "these rules are for the MITM tab, as @place mitm says: put them there": "@place mitm とあるように、これらは MITM タブ用のルールです。MITM タブに入れてください",
  "these rules are not in version 2": "これらのルールはバージョン 2 ではありません",
  "this came with version 2.1: write @rules 2.1 as the first line": "これはバージョン 2.1 からの書き方です。最初の行に @rules 2.1 と書いてください",
+ "this came with version 2.2: write @rules 2.2 as the first line": "これはバージョン 2.2 からの書き方です。最初の行に @rules 2.2 と書いてください",
  "this can never be": "これは決して成り立ちません",
  "this can never be: no site fits all of it": "これは決して成り立ちません。すべてに当てはまるサイトはありません",
  "this cannot be read": "これは読み取れません",

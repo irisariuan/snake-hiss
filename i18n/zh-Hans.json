@@ -357,6 +357,7 @@
  "these rules are for the MITM tab, as @place mitm says: put them there": "按 @place mitm 所写，这些规则用于 MITM 标签页：请放到那里",
  "these rules are not in version 2": "这些规则不是版本 2 的",
  "this came with version 2.1: write @rules 2.1 as the first line": "这是版本 2.1 才有的写法：请把第一行写成 @rules 2.1",
+ "this came with version 2.2: write @rules 2.2 as the first line": "这是版本 2.2 才有的写法：请把第一行写成 @rules 2.2",
  "this can never be": "这永远不可能成立",
  "this can never be: no site fits all of it": "这永远不可能成立：没有网站能同时满足全部条件",
  "this cannot be read": "这里无法读取",

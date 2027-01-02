@@ -10,7 +10,7 @@ import (
 )
 
 // Whole says whether a text has the rules of both places, with place blocks: one in
-// version 2.1. What it says for a place is then read with Compile for that place, and
+// version 2.1 or later. What it says for a place is then read with Compile for that place, and
 // what is wrong in it with CompileBoth.
 func Whole(src string) bool {
 	m := headRe.FindString(src)
