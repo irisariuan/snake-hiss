@@ -1087,7 +1087,7 @@ func ShownRule(rule string) string {
 // do gives variables their values. All values are from before.
 func (p *program) do(a *asked, steps []hiss.Step) {
 	set := p.values(a, steps)
-	cut := cuts(steps)
+	cut := cuts(steps) && !a.f.Again
 	if (len(set) > 0 || cut) && a.f.Sessions != nil && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
 		if len(set) > 0 {
 			p.give(a, set)
@@ -1303,7 +1303,7 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 		return
 	}
 	s := f.Sessions
-	f = Flow{Device: f.Device, Names: f.Names, Sessions: s, Facts: f.Facts}
+	f = Flow{Device: f.Device, Names: f.Names, Sessions: s, Facts: f.Facts, Again: f.Again}
 	a := p.ask(policy, f)
 	a.c.Trigger = "lookup"
 	type kept struct {
