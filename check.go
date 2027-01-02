@@ -110,9 +110,12 @@ type Trigger struct {
 }
 
 // actions are those that make sense then in a version; nil: all.
-func (t *Trigger) actions(old bool) []string {
+func (t *Trigger) actions(old, pre22 bool) []string {
 	if old && t.Old != nil {
 		return t.Old
+	}
+	if pre22 {
+		return slices.DeleteFunc(slices.Clone(t.Actions), func(a string) bool { return a == cutWord })
 	}
 	return t.Actions
 }
@@ -1342,9 +1345,9 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 				return nil, noNetwork(d.tok)
 			}
 		}
-		actions := t.actions(c.old)
+		actions := t.actions(c.old, c.pre22)
 		if actions != nil && !slices.Contains(actions, d.Name) && c.action(d.Name) != nil && d.Name != prioritize {
-			if slices.Contains(t.Actions, d.Name) {
+			if slices.Contains(t.Actions, d.Name) && d.Name != cutWord {
 				return nil, newer(c.old, d.tok)
 			}
 			return nil, errAt(d.tok, "on %s there is nothing to %s (%s)", t.Name, d.Name, strings.Join(actions, ", "))
@@ -1542,7 +1545,12 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 			return err
 		}
 		c.late = true
-		args, err := c.args(d.Name, c.params(a), d.Args, d.tok, false)
+		var args []Arg
+		if d.Name == cutWord {
+			args, err = c.cuts(r, d)
+		} else {
+			args, err = c.args(d.Name, c.params(a), d.Args, d.tok, false)
+		}
 		c.late = false
 		if err != nil {
 			return err

@@ -104,14 +104,14 @@ func TimedOf(set *hiss.Set, texts []string) *Rules {
 
 // SettersOf has only the rules of a set that give variables their values when a device looks
 // a site up or connects with it, and those that leave sites out (LookedUp, Holds). texts are
-// those that it is from. nil: there are no variables.
+// those that it is from. nil: there are no variables, and nothing that ends connections.
 func SettersOf(set *hiss.Set, texts []string) *Rules {
-	if len(set.Vars) == 0 {
+	if len(set.Vars) == 0 && !slices.ContainsFunc(set.Rules, func(r *hiss.Rule) bool { return r.Does("cut") != nil }) {
 		return nil
 	}
 	var rules []*hiss.Rule
 	for _, r := range set.Rules {
-		if r.Out || r.Trigger != "time" && r.Does("set") != nil || r.Excludes() && set.Contested() {
+		if r.Out || r.Trigger != "time" && counts(r) || r.Excludes() && set.Contested() {
 			rules = append(rules, r)
 		}
 	}
@@ -126,6 +126,7 @@ func (d *Rules) LookedUp(s *Sessions, policy int, device string, names []string,
 		return false
 	}
 	p := d.hiss
+	first := false
 	for _, on := range []string{"lookup", "connect"} {
 		a := p.ask(policy, Flow{Device: device, Names: names, Sessions: s, Facts: facts})
 		left, _, fit := a.leaves(names)
@@ -134,15 +135,23 @@ func (d *Rules) LookedUp(s *Sessions, policy int, device string, names []string,
 		}
 		a.c.Trigger, a.c.Outs = on, fit
 		x := p.set.Decide(&a.c)
-		values := p.values(a, p.set.Steps(&x))
-		if len(values) == 0 {
+		steps := p.set.Steps(&x)
+		values := p.values(a, steps)
+		cut := cuts(steps)
+		if len(values) == 0 && !cut {
 			continue
 		}
-		if !set && !s.firstLook(policy, device, names[0]) {
+		if !first && !s.firstLook(policy, device, names[0]) {
 			return false // for the other kind of address
 		}
-		p.give(a, values)
-		set = true
+		first = true
+		if len(values) > 0 {
+			p.give(a, values)
+			set = true
+		}
+		if cut {
+			p.end(a, steps)
+		}
 	}
 	return set
 }
@@ -232,6 +241,11 @@ func (d *Rules) Set() *hiss.Set {
 
 // Cuts reports whether the rules can end connections that are open (Answer.Cuts).
 func (d *Rules) Cuts() bool { return d.hiss != nil && d.hiss.set.Cuts() }
+
+// Ends reports whether a rule ends connections once, with cut(...) (Sessions.Cut).
+func (d *Rules) Ends() bool {
+	return d.hiss != nil && slices.ContainsFunc(d.hiss.set.Rules, func(r *hiss.Rule) bool { return r.Does("cut") != nil })
+}
 
 // About says whether rules in Hiss can do something for who opens the flow, and
 // whether one takes all that it opens, as app("curl") alone does. Only f.Facts
@@ -581,16 +595,20 @@ func (p *program) sure(a *asked, d *hiss.Decision, open []*hiss.Rule) bool {
 // asked of a script when the answer is certain without it.
 func (a *asked) matters(r *hiss.Rule, v *view) bool {
 	if v.d.Left != nil { // only what it does not stop
-		return v.d.Left.Stops() != "" && r.Does("set") != nil || slices.Contains(v.d.Waiting(), r)
+		return v.d.Left.Stops() != "" && counts(r) || slices.Contains(v.d.Waiting(), r)
 	}
-	return r.Out || r.Does("set") != nil || v.d.One == nil || slices.Contains(v.d.Waiting(), r) || slices.Contains(v.lead.Waiting(), r) ||
+	return r.Out || counts(r) || v.d.One == nil || slices.Contains(v.d.Waiting(), r) || slices.Contains(v.lead.Waiting(), r) ||
 		a.keys[r] != "" && what(r) == what(v.d.One) // it says the same, and is kept (for:)
 }
 
+// counts: r does something whatever else fits.
+func counts(r *hiss.Rule) bool { return r.Does("set") != nil || r.Does("cut") != nil }
+
+// what r does with the connection itself.
 func what(r *hiss.Rule) string {
 	if r != nil {
 		for _, d := range r.Do {
-			if d.Name != "set" {
+			if d.Name != "set" && d.Name != "cut" {
 				return d.Name
 			}
 		}
@@ -1069,9 +1087,65 @@ func ShownRule(rule string) string {
 // do gives variables their values. All values are from before.
 func (p *program) do(a *asked, steps []hiss.Step) {
 	set := p.values(a, steps)
-	if len(set) > 0 && a.f.Sessions != nil && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
-		p.give(a, set)
+	cut := cuts(steps)
+	if (len(set) > 0 || cut) && a.f.Sessions != nil && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
+		if len(set) > 0 {
+			p.give(a, set)
+		}
+		if cut {
+			p.end(a, steps)
+		}
 	}
+}
+
+// Ending are connections that cut(...) ends, once.
+type Ending struct {
+	Policy int
+	// Device is whose they are, and Everyone that of all devices that the policy is for: the
+	// clock started it.
+	Device   string
+	Everyone bool
+	// By are the names of the connection or lookup that started the rule. That connection
+	// goes on.
+	By []string
+	// Fits reports whether a connection is one of them, by its names and where it goes.
+	Fits func(names []string, addr netip.Addr) bool
+}
+
+// lateCut is how long after its time the clock still ends connections: what is open after the
+// device slept is not what the rule is about.
+const lateCut = 2 * time.Minute
+
+// cuts reports whether one of the steps ends open connections.
+func cuts(steps []hiss.Step) bool {
+	return slices.ContainsFunc(steps, func(st hiss.Step) bool { return st.Do.Name == "cut" })
+}
+
+// end tells of what cut(...) ends.
+func (p *program) end(a *asked, steps []hiss.Step) {
+	s := a.f.Sessions
+	if s.Cut == nil {
+		return
+	}
+	e := Ending{Policy: a.policy, Device: a.f.Device, By: slices.Clone(a.f.Names)}
+	if e.Device == clockSets {
+		if e.Device, e.Everyone = "", true; s.Now().Sub(a.now) > lateCut {
+			return
+		}
+	}
+	var do []*hiss.Do
+	for _, st := range steps {
+		if st.Do.Name == "cut" {
+			do = append(do, st.Do)
+		}
+	}
+	by := a.f.Dst
+	at := a.outs() // a list of a network that is not there has no address
+	e.Fits = func(names []string, addr netip.Addr) bool {
+		c := hiss.Case{Names: names, Addr: addr, Network: at.Network}
+		return slices.ContainsFunc(do, func(d *hiss.Do) bool { return p.set.Ends(d, e.By, by, &c) })
+	}
+	s.Cut(e)
 }
 
 func (p *program) values(a *asked, steps []hiss.Step) (set []varSet) {

@@ -39,3 +39,11 @@ func TestUpgradeTellsOfCut(t *testing.T) {
 		}
 	}
 }
+
+// cut is an action from 2.2 on: a fn of 2.1 with that name gets another one.
+func TestUpgradeFnCut(t *testing.T) {
+	up := Upgrade22("@rules 2.1\nfn cut() = -> drop(reply: pretend)\na.example -> cut()")
+	if want := "@rules 2.2\nfn my_cut() => drop(reply: pretend)\na.example -> my_cut()"; strings.TrimSpace(up.Text) != want {
+		t.Errorf("%q", up.Text)
+	}
+}

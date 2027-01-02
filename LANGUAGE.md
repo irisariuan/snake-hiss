@@ -30,9 +30,9 @@ MITM tab opens it. `!` in front of a line leaves the site out, for every trigger
 | Trigger | It starts when | What can be done |
 |---|---|---|
 | `on connect(SITE)` | an app connects; meant when a policy rule names none | everything but `turn_on` and `turn_off` |
-| `on lookup(SITE)` | an app looks the name up | `set`; `route` and `drop` with `for:` |
-| `on time(22:00)` | the clock comes to this time of day | `set`, `turn_on` and `turn_off` |
-| `on join("NAME")`, `on leave("NAME")` | the device changes its network; without a name: any network | `set`; from version 2.1 on also `turn_on`, and with `on join("NAME")` also `turn_off` |
+| `on lookup(SITE)` | an app looks the name up | `set` and `cut`; `route` and `drop` with `for:` |
+| `on time(22:00)` | the clock comes to this time of day | `set`, `cut(SITES)`, `turn_on` and `turn_off` |
+| `on join("NAME")`, `on leave("NAME")` | the device changes its network; without a name: any network | `set` and `cut(SITES)`; from version 2.1 on also `turn_on`, and with `on join("NAME")` also `turn_off` |
 | `on request(SITE)` | a request is sent; meant when a MITM rule names none | everything in the MITM tab |
 
 An answer has no trigger of its own: a rule that asks for `status` or
@@ -245,7 +245,8 @@ rule when it is saved, and never leaves a part of one out.
 | `protocol` | in the MITM tab, where it is always `tcp` |
 | `device(...)`, `group(...)` | no: choose the devices in the policy |
 | `time`, `weekday`, `night_of` | yes, by the clock of the router. What changes at a minute counts from then on, also for connections that are open. The rule also names a site. Until the clock is set, each of these conditions counts as if its rule could fit: a `drop` blocks, a `route` takes, a `redirect` blocks its site, and `!` leaves nothing out. Nothing with such a condition is remembered (`for:`) then. Where the router cannot carry out lines for different times together, the policy blocks everything until the clock is set. At most 100 different conditions, and fewer with very many lines |
-| `on time(...)` | with `turn_on` and `turn_off`, for the router's own policies, and with `set`, for every device; not before the clock is set. What such a line asks of a variable is what the clock set it to, not a device |
+| `on time(...)` | with `turn_on` and `turn_off`, for the router's own policies, and with `set` and `cut`, for every device; not before the clock is set. What such a line asks of a variable is what the clock set it to, not a device |
+| `cut` | when a device looks the site up, as for `set`, and with `on time(...)` |
 | `set` | when a device looks the site up, also in a line for connections, as the router does not see which name a connection is for. So the line names a site, and it asks neither `connected(...)` nor `extension(...)`. A site that the device still remembers sets nothing |
 | a condition on a `var` | with `drop` and `route`, beside the sites: `chat.example and $work -> drop`. Each device has values of its own. A new value counts for the next connections, also to sites that the device looked up before, but for a site that a `redirect` leads elsewhere: there it counts from the next lookup. Not in the line of a `redirect` itself: a device remembers where a name leads |
 | `*` alone in a policy's rules | no |
@@ -753,6 +754,45 @@ call.example   ●──────┼──────────● goes on
   connections and ends none. Where a policy and a list say different things, what
   is open ends only if both say so.
 - In the apps, rules before version 2.2 leave open what is open. A router ends it in every version.
+
+### Ending connections once
+
+`cut` ends the connections that are open when its rule starts. It blocks nothing, so an app can
+connect again at once.
+
+<!-- check: connections -->
+
+```
+@rules 2.2
+login.example   -> cut(media.example)
+on time(22:00)  -> cut(games.example|chat.example)
+on join("Home") -> cut(**)
+```
+
+```
+                 login.example opens
+media.example  ●──────┤ ended      ●─────────● the app connects again
+login.example         ●───────────────────────● goes on
+```
+
+| You write | What ends |
+|---|---|
+| `a.example -> cut` | the other connections to the same site |
+| `a.example -> cut(b.example)` | those to `b.example` |
+| `a.example -> cut(^\|b.example)` | both |
+| `(a.example\|b.example) -> cut(^^)` | those to all sites that the trigger names |
+| `cut(**)` | those to all sites, but not to an address without a name: for these write `**\|0.0.0.0/0\|::/0` |
+
+- The connection that starts the rule goes on, and so do others to its site that opened in the
+  last two seconds, as an app opens several at once.
+- It counts for the device that started the rule. By the clock it counts for all devices that the
+  policy is for.
+- The clock, a change of the network and a trigger of an extension have no site: say which.
+- It ends connections that this policy takes, and those that none takes. It has no `for:`. To
+  keep a site closed write `drop`, which [ends what is open](#what-is-open-when-a-drop-starts) too.
+- Where a connection is UDP (calls, HTTP/3), what it still sends is refused for a minute, as
+  nothing else tells the app that it ended.
+- A moment of the clock that the device slept through ends nothing.
 
 ### What an action is done to
 
