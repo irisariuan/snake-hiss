@@ -157,6 +157,8 @@ trigger, so here the port counts for `b.example` only:
 | **Variable** | A value that Snake remembers for each device, and that `set` changes. | `var guests = false`<br>`door.example -> set($guests, true)`<br>`$guests and bank.example -> drop` |
 | **Function** | A name with parameters. It works out a site, a condition or what to do, and does nothing by itself. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
 | **Parameter** | What a function is to be given: a name and its type. What it then gets is the argument. | `fn quiet(time: duration = 10m) => drop(for: $time)`<br>`a.example -> quiet(1h)` |
+| **Result type** | The type of what comes out of a function, behind its `)`. | `@rules 2.2`<br>`fn below(name: site): site = **.$name`<br>`below(a.example) -> drop` |
+| **Generic type** | A type of a function that is found from what is given. It has a name with a capital letter. | `@rules 2.2`<br>`fn same<T: text\|number>(a: T, b: T) = $a == $b`<br>`a.example and same(port, 443) -> drop` |
 | **Use of a name** | `$` and the name: what it stands for goes there. | `const shop = a.example`<br>`$shop -> drop` |
 | **Use line** | It brings functions and triggers of an extension into the text. It stands above the first rule of the text, or of its place block. | `@rules 2.1`<br>`use over_limit from extension "Kids time"`<br>`a.example and over_limit(60) -> drop` |
 | **Function of an extension** | A name that a use line brings in. The extension works the answer out: yes or no, a number or a text. | `@rules 2.1`<br>`use risk from extension "Guard"`<br>`a.example and risk(5) > 7 -> drop` |

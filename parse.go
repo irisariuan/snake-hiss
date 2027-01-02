@@ -67,7 +67,6 @@ type Do struct {
 
 // stmt is what one line (or block) says.
 type stmt struct {
-<<<<<<< fn-results
 	what     string // rule, if, const, var, fn, place, use
 	uses     []*used
 	target   *Node
@@ -81,26 +80,10 @@ type stmt struct {
 	body     []*stmt   // of if
 	other    []*stmt   // of else
 	place    *Place    // of a place block
+	apps     bool      // it is in an app block, or is one
 	local    bool      // a name that counts only in its place block
 	pos      int
 	end      int
-=======
-	what   string // rule, if, const, var, fn, place, use
-	uses   []*used
-	target *Node
-	parts  []part // of a rule: each starts it
-	out    bool   // !TARGET
-	do     []*Do
-	name   string
-	params []param
-	body   []*stmt // of if
-	other  []*stmt // of else
-	place  *Place  // of a place block
-	apps   bool    // it is in an app block, or is one
-	local  bool    // a name that counts only in its place block
-	pos    int
-	end    int
->>>>>>> origin/main
 }
 
 type param struct {

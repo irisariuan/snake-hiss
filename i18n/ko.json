@@ -492,14 +492,9 @@
  "which whole number": "어느 정수로 할지",
  "who else it holds for": "또 누구에게 적용되는지",
  "write == to compare": "비교하려면 ==를 쓰십시오",
-<<<<<<< fn-results
  "write => in front of what a function does, as in fn quiet() => drop(reply: pretend)": "함수가 할 일 앞에는 =>를 씁니다. 예: fn quiet() => drop(reply: pretend)",
- "write @place policy or @place mitm, with nothing else in that line": "@place policy 또는 @place mitm이라고 쓰고, 그 줄에는 다른 것을 쓰지 마십시오",
- "write @place policy { ... } or @place mitm { ... }": "@place policy { ... } 또는 @place mitm { ... }라고 쓰십시오",
-=======
  "write @place app { ... }, @place policy { ... } or @place mitm { ... }": "@place app { ... }, @place policy { ... }, @place mitm { ... } 중 하나를 쓰세요",
  "write @place app, @place policy or @place mitm, with nothing else in that line": "@place app, @place policy, @place mitm 중 하나를 쓰고 그 줄에는 다른 내용을 쓰지 마세요",
->>>>>>> origin/main
  "write a header as in header: \"X-Test: 1\"": "헤더는 header: \"X-Test: 1\"처럼 씁니다",
  "write a line for each path: it is what rewrite puts another one in place of": "경로마다 한 줄씩 쓰십시오. rewrite는 그 경로를 다른 것으로 바꿉니다",
  "write a site or an address after the app": "앱 뒤에 사이트나 주소를 쓰십시오",

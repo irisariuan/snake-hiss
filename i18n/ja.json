@@ -492,14 +492,9 @@
  "which whole number": "どの整数にするか",
  "who else it holds for": "ほかに誰に有効か",
  "write == to compare": "比べるには == と書きます",
-<<<<<<< fn-results
  "write => in front of what a function does, as in fn quiet() => drop(reply: pretend)": "関数が行うことの前には => を書きます。例: fn quiet() => drop(reply: pretend)",
- "write @place policy or @place mitm, with nothing else in that line": "@place policy または @place mitm と書き、その行にはほかに何も書かないでください",
- "write @place policy { ... } or @place mitm { ... }": "@place policy { ... } か @place mitm { ... } と書いてください",
-=======
  "write @place app { ... }, @place policy { ... } or @place mitm { ... }": "@place app { ... }、@place policy { ... }、@place mitm { ... } のどれかを書いてください",
  "write @place app, @place policy or @place mitm, with nothing else in that line": "@place app、@place policy、@place mitm のどれかを書き、その行にはほかに何も書かないでください",
->>>>>>> origin/main
  "write a header as in header: \"X-Test: 1\"": "ヘッダーは header: \"X-Test: 1\" のように書きます",
  "write a line for each path: it is what rewrite puts another one in place of": "パスごとに 1 行ずつ書いてください。rewrite はそのパスを別のものに置き換えます",
  "write a site or an address after the app": "アプリの後ろにサイトかアドレスを書いてください",

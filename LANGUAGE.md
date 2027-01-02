@@ -416,6 +416,35 @@ y.example and either("Steam") -> drop
 - An argument of an action that is `none` counts as left out: `drop(for: none)`.
 - `none` is refused in a comparison, inside a text or a name, and as a site.
 
+### What a function gives, and its types
+
+From `@rules 2.2` on a function can say what comes out of it, behind its `)`. If something
+else does, that is told where the function is written, used or not:
+
+<!-- check: connections -->
+
+```
+@rules 2.2
+fn below(name: site): site = **.$name
+fn nap(): duration = 10m
+fn quiet(time: duration = 10m) => drop(reply: pretend, for: $time)
+fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
+
+below(a.example) -> quiet(nap())
+b.example and one_of(port, 80, 8080) -> drop
+```
+
+- What a function does stands behind `=>`. Up to version 2.1 that was `= ->`.
+- A `site` can also be a group of sites. A `text`, `number`, `duration`, `speed`, `time` or
+  `boolean` goes wherever such a value goes: in the parentheses of an action, in a comparison,
+  in `set`. Only a calculation needs no type for that.
+- `<T>` names a type that is found from what is given, and is the same one each time:
+  `one_of(1, "a", "b")` is refused. Behind the `:` stands what it can be, else it can be
+  every type. It begins with a capital letter, and is never written in a call.
+- `text|number` can also stand at a parameter.
+- The function is checked for every type that it can have, so `$a == $b` needs
+  `<T: text|number>`: two sites cannot be compared.
+
 ### Names of an extension
 
 An extension can add functions and triggers to the rules. From version 2.1 on a `use`
