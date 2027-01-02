@@ -476,7 +476,7 @@ func (p *program) look(a *asked, f Flow) (v view) {
 	}
 	if f.Lead.IsValid() && !f.PastDrops && v.d.Left == nil {
 		c := a.c
-		c.Outs = nil // they are for where the connection was to go
+		c.Outs, c.CouldLeave = nil, nil // they are for where the connection was to go
 		if a.port = 0; v.d.One != nil && v.d.One.Does("redirect") != nil {
 			_, a.port = v.d.One.Does("redirect").Leads()
 		}

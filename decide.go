@@ -765,7 +765,17 @@ func (s *Set) Decide(c *Case) (d Decision) {
 		could := slices.DeleteFunc(slices.Concat(c.CouldLeave, d.Open), func(o *Rule) bool { return o.only == "" || !s.Stops(o, d.One) })
 		if len(could) > 0 {
 			rest, _ := s.withoutStopped(append(could, all...))
-			if w := s.choose(rest, ask); w.one != nil && w.one.does != d.One.does {
+			w := s.choose(rest, ask)
+			below := Decision{One: w.one, With: w.with, Against: w.against}
+			for _, r := range d.Open {
+				if r.does != "" && r.does != d.One.does && s.waits(r, &below, ask) {
+					d.waiting = append(d.waiting, r)
+				}
+			}
+			switch {
+			case w.against != nil:
+				d.One, d.With, d.Against, d.args = w.one, w.with, w.against, w.args
+			case w.one != nil && w.one.does != d.One.does:
 				d.waiting = append(d.waiting, w.one)
 			}
 		}
