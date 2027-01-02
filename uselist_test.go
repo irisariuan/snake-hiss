@@ -108,15 +108,15 @@ func TestUseList(t *testing.T) {
 
 func TestUseListMistakes(t *testing.T) {
 	for src, want := range map[string]string{
-		"@rules 2.1\nuse list \"A\"":                                                                                       "2.2",
-		"@rules 2.2\nuse list \"\"":                                                                                        "the name of the rule list goes here",
-		"@rules 2.2\nuse list \"$a\"":                                                                                      "the rule list itself",
-		"@rules 2.2\n@place mitm {\nuse list \"A\"\n}":                                                                     "the rules of the policy",
-		"@rules 2.2\n@place app {\nif app(\"x\") { use list \"A\" }\n}":                                                    "more than apps",
-		"@rules 2.2\nsequence {\na.example -> drop\nuse list \"A\"\n}":                                                     "outside of sequence",
-		"@rules 2.2\nuse list \"A\"\na.example\nuse list \"A\"":                                                            "in the same { } already",
-		"@rules 2.2\nif a.example {\nif b.example { use list \"A\" }\n}":                                                   "can never count",
-		"@rules 2.2\nuse list \"A\" from extension \"x\"":                                                                  "unexpected",
+		"@rules 2.1\nuse list \"A\"":                                     "2.2",
+		"@rules 2.2\nuse list \"\"":                                      "the name of the rule list goes here",
+		"@rules 2.2\nuse list \"$a\"":                                    "the rule list itself",
+		"@rules 2.2\n@place mitm {\nuse list \"A\"\n}":                   "the rules of the policy",
+		"@rules 2.2\n@place app {\nif app(\"x\") { use list \"A\" }\n}":  "more than apps",
+		"@rules 2.2\nsequence {\na.example -> drop\nuse list \"A\"\n}":   "outside of sequence",
+		"@rules 2.2\nuse list \"A\"\na.example\nuse list \"A\"":          "in the same { } already",
+		"@rules 2.2\nif a.example {\nif b.example { use list \"A\" }\n}": "can never count",
+		"@rules 2.2\nuse list \"A\" from extension \"x\"":                "unexpected",
 		"@rules 2.2\nif app(\"x\") { use list \"A\" }\nif app(\"y\") { use list \"A\" }\n@place policy { use list \"B\" }": "",
 	} {
 		errs := Check(src, Connections)
@@ -165,6 +165,27 @@ func TestUseListMistakes(t *testing.T) {
 	set, err = listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif app(\"x\") { use list \"A\" }", "@rules 2.2\nvar n = 0\non join(\"Home\") -> set($n, 1)\na.example")
 	if err != nil || strings.Contains(set.Rules[0].Target.String(), "app") || !strings.Contains(set.Rules[1].Target.String(), "app") {
 		t.Error(err, set.Rules[0].Target, set.Rules[1].Target)
+	}
+}
+
+// The smaller site decides in a list also if it is for many apps.
+func TestUseListManyApps(t *testing.T) {
+	var apps, sites []string
+	for i := range 100 {
+		apps, sites = append(apps, fmt.Sprintf(`"A%d"`, i)), append(sites, fmt.Sprintf("s%d.example", i))
+	}
+	s, err := listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif app("+strings.Join(apps, "|")+") { use list \"A\" }", "@rules 2.2\n("+strings.Join(sites, "|")+") -> redirect(c.example)\nport == 443 -> redirect(d.example)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := s.Decide(&Case{Trigger: "connect", Names: []string{"s1.example"}, Ask: func(name string, in map[string]*Node) (Value, bool) {
+		if name == "port" {
+			return Value{Kind: Number, Num: 443}, true
+		}
+		return Value{Kind: Bool, Num: 1}, true
+	}})
+	if d.Against != nil || d.One == nil || d.Arg("to").Text != "c.example" {
+		t.Error(d.One, d.Against)
 	}
 }
 

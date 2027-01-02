@@ -527,9 +527,19 @@ func alternatives(n *Node) [][]*Node {
 		return [][]*Node{{n}}
 	case OpOr:
 		var out [][]*Node
+		every := false // one that names no site is there once: app("A"|"B"|...) asks for none
 		for _, k := range n.Kids {
 			x := alternatives(k)
-			if out = append(out, x...); x == nil || len(out) > maxAlternatives {
+			if x == nil {
+				return nil
+			}
+			for _, a := range x {
+				if len(a) > 0 || !every {
+					out = append(out, a)
+				}
+				every = every || len(a) == 0
+			}
+			if len(out) > maxAlternatives {
 				return nil
 			}
 		}
