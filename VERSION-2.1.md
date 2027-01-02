@@ -167,7 +167,7 @@ written form is tried with transposition and equivalence.
 | **Form** | `@rules 2.1` as the first line. The word stays `@rules`. |
 | **Means** | The text can use what is in this list. All else means exactly the same as in version 2, but for what 10, 14 and 17 change. |
 | **A text with `@rules 2`** | keeps working, without any change, for ever. If it uses something of this list, it is refused, and the message says: write `@rules 2.1`. |
-| **Refused** | any other number, as `@rules 2.2`: "these rules are for a newer version of Snake". |
+| **Refused** | any other number, as `@rules 2.3`: "these rules are for a newer version of Snake". |
 | **Going from 2 to 2.1** | Snake writes the lines that would change their meaning so that they keep it, and shows them before it saves. What it cannot write that way, it names. |
 | **An older Snake** | refuses a 2.1 text as a whole (`unexpected "2.1"`). To keep a shared policy from blocking everything there, the shared document gets a new format number: an older app then leaves it alone and says that it is too old. |
 | **Which versions go together** | A policy in 2.1 can use rule lists in version 1, 2 and 2.1, and one in version 2 those in 2.1. One in version 1 uses only lists in version 1. |

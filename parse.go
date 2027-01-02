@@ -96,7 +96,7 @@ type parser struct {
 	deep    int
 	unsure  int  // where a block around ends is not certain: so many { may be lost in it
 	old     bool // the text is in version 2, without what 2.1 brought
-	v22     bool // the text has what 2.2 brought
+	pre22   bool // the text is in version 2 or 2.1, without what 2.2 brought
 	whole   bool // it says @rules 2.1 or later, so it has the rules of both places
 	placed  bool // a place line stands above
 	inside  bool // in the { } of a place block, an if or a sequence
@@ -112,17 +112,17 @@ func newer(old bool, t token) error {
 }
 
 // newer22 does so for what 2.2 brought.
-func newer22(has bool, t token) error {
-	if has {
+func newer22(pre22 bool, t token) error {
+	if !pre22 {
 		return nil
 	}
 	return errAt(t, "this came with version 2.2: write @rules 2.2 as the first line")
 }
 
-// has22: the text has what version 2.2 brought. Without its first line it is in the newest.
-func has22(src string) bool {
+// before22: the text is in version 2 or 2.1. Without its first line it is in the newest.
+func before22(src string) bool {
 	v := versionRe.FindString(headRe.FindString(src))
-	return v != "2" && v != "2.1"
+	return v == "2" || v == "2.1"
 }
 
 var (
@@ -227,7 +227,7 @@ func parse(src string, place *Place) (out []*stmt, outs int, old bool, main *Pla
 			outs++
 		}
 	}
-	p := &parser{toks: toks, src: src, v22: has22(src)}
+	p := &parser{toks: toks, src: src, pre22: before22(src)}
 	if t := p.cur(); t.kind == tHead {
 		switch p.next(); strings.Fields(t.text)[1] {
 		case "2":

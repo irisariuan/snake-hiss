@@ -303,7 +303,7 @@ type checker struct {
 	outIf     bool                        // a line with ! is in an if
 	more      func(s *Set, r *Rule) error // Place.Check
 	old       bool                        // the text is in version 2
-	v22       bool                        // the text has what 2.2 brought
+	pre22     bool                        // the text is in version 2 or 2.1
 	trying    bool                        // a function with samples: how many destinations it gets, and which, is known at its calls
 	dated     bool                        // it may ask for a day, see nights
 	uses      map[string]*used
@@ -338,7 +338,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	if !whole {
 		main = place
 	}
-	c := &checker{dated: !old && (strings.Contains(src, "weekday") || strings.Contains(src, "night_of")), place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, v22: has22(src), whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
+	c := &checker{dated: !old && (strings.Contains(src, "weekday") || strings.Contains(src, "night_of")), place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, pre22: before22(src), whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, old: []bool{old}, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
