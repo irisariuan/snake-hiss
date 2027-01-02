@@ -522,7 +522,7 @@ func (c *checker) operand(n *Node, q Param, in *scope, depth int) (*Node, error)
 		return nil, bad()
 	}
 	if v.Kind == Number && math.Abs(v.Num) > maxNumber {
-		return nil, errAt(tok, "numbers go up to %d", maxNumber)
+		return nil, errAt(tok, "numbers go up to %d", int64(maxNumber))
 	}
 	return &Node{Op: n.Op, Text: n.Text, tok: tok, m: newMatcher(more{value: v})}, nil
 }
