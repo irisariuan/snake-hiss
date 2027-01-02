@@ -78,6 +78,7 @@ type stmt struct {
 	body   []*stmt // of if
 	other  []*stmt // of else
 	place  *Place  // of a place block
+	apps   bool    // it is in an app block, or is one
 	local  bool    // a name that counts only in its place block
 	pos    int
 	end    int
@@ -250,6 +251,12 @@ func parse(src string, place *Place) (out []*stmt, outs int, old bool, main *Pla
 		if err := newer(p.old, at); err != nil {
 			return nil, outs, p.old, main, append(errs, err)
 		}
+		if ofApps(value) {
+			if err := newer22(p.pre22, at); err != nil {
+				return nil, outs, p.old, main, append(errs, err)
+			}
+			defer func() { forApps(out) }()
+		}
 		to := goesIn(value)
 		if main != nil && to != nil {
 			main, place = to, to
@@ -265,7 +272,7 @@ func parse(src string, place *Place) (out []*stmt, outs int, old bool, main *Pla
 		case Connections:
 			return nil, outs, p.old, main, append(errs, errAt(at, "these rules are for a policy, as @place policy says: put them in its rules, not in the MITM tab"))
 		default:
-			return nil, outs, p.old, main, append(errs, errAt(at, "write @place policy or @place mitm, with nothing else in that line"))
+			return nil, outs, p.old, main, append(errs, errAt(at, "write @place app, @place policy or @place mitm, with nothing else in that line"))
 		}
 	}
 	out = p.lines(false, &errs)
@@ -428,7 +435,7 @@ func (p *parser) block(errs *[]error) (*stmt, error) {
 		return nil, errAt(at, "@place stands once, below @rules 2.1 and above all rules, or has { } with its rules behind it: @place mitm { ... }")
 	}
 	if to == nil {
-		return nil, errAt(at, "write @place policy { ... } or @place mitm { ... }")
+		return nil, errAt(at, "write @place app { ... }, @place policy { ... } or @place mitm { ... }")
 	}
 	switch {
 	case p.placed:
@@ -438,11 +445,20 @@ func (p *parser) block(errs *[]error) (*stmt, error) {
 	case !p.whole:
 		return nil, newer(true, at)
 	}
+	apps := ofApps(p.cur())
+	if apps {
+		if err := newer22(p.pre22, at); err != nil {
+			return nil, err
+		}
+	}
 	p.next()
 	p.next()
 	p.inside = true
-	st := &stmt{what: "place", place: to, body: p.lines(true, errs)}
+	st := &stmt{what: "place", place: to, apps: apps, body: p.lines(true, errs)}
 	p.inside = false
+	if apps {
+		forApps(st.body)
+	}
 	return st, nil
 }
 
