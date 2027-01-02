@@ -12,10 +12,16 @@ import (
 // what a rule says; a text it cannot be sure of comes back as it was.
 func Format(src string) string {
 	out := format(src)
-	if apart := splitGroups(out); apart != out {
-		if next := format(apart); sameWords(out, next) {
-			return next
+	for range maxNested { // what stands where is only certain once it is formatted
+		apart := splitGroups(out)
+		if apart == out {
+			break
 		}
+		next := format(apart)
+		if next == out || !sameWords(out, next) {
+			break
+		}
+		out = next
 	}
 	return out
 }

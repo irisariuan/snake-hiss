@@ -55,6 +55,7 @@ func TestFormatSplits(t *testing.T) {
 		"const x = (\na." + n + "|b." + n + "|c." + n + "\n|d.example\n)":         "const x = (\n  a." + n + "|\n  b." + n + "|\n  c." + n + "\n  |d.example\n)\n",
 		"const x = (\n  a.example| # one\n  b." + n + "|c." + n + "|d." + n + ")": "const x = (\n  a.example|  # one\n  b." + n + "|\n  c." + n + "|\n  d." + n + "\n)\n",
 		"/(" + n + "|" + n + "|" + n + "|" + n + ")/ -> drop":                     "/(" + n + "|" + n + "|" + n + "|" + n + ")/ -> drop\n",
+		"f('x'|'y', (" + n + n + "a.example|b.example),\n'z') -> drop":            "f(\n  'x'|\n  'y',\n  (\n  " + n + n + "a.example|\n  b.example\n),\n  'z') -> drop\n",
 	} {
 		got := Format(in)
 		if got != want {
@@ -62,6 +63,13 @@ func TestFormatSplits(t *testing.T) {
 		}
 		if Format(got) != got {
 			t.Errorf("%s changes again: %s", got, Format(got))
+		}
+	}
+	// The indent of a line is only certain once the lines above it are split.
+	for k := range 40 {
+		x := Format("f('x'|'y', (" + strings.Repeat("n", k) + ".example|" + strings.Repeat("m", 33) + ".example),\n'z') -> drop")
+		if y := Format(x); x != y {
+			t.Errorf("%s changes again: %s", x, y)
 		}
 	}
 }
