@@ -10,7 +10,7 @@ The one list of what `@rules 2.2` brings. What a word means stands in the
 | 3 | Each block has a state of its own on each device | `Off on this iPhone: it cannot tell apps apart` |
 | 4 | The Apps box of a policy goes into its text | `app("Slack")` |
 | 5 | A rule list only for some apps | `if app("Slack") { use list "Work sites" }` |
-| 6 | Rules only on one device, in Hiss too | a second text, "Only on this device" |
+| 6 | Rules only on one device, in Hiss too: **planned, not in the apps yet** | a second text, "Only on this device" |
 | 7 | `=>` for a function that does something | `fn quiet() => drop(reply: pretend)` |
 | 8 | A function says what comes out | `fn below(name: site): site = **.$name` |
 | 9 | A function for values of any type | `fn same<T: text\|number>(a: T, b: T): condition = $a == $b` |
@@ -176,8 +176,8 @@ while the `if` does, also its `!`.
   `on lookup(...)`, it asks for no port, protocol or extension either.
 - Its `const`, `var` and `fn`, its rules without a connection and its MITM block count as if
   the list were chosen for the policy: they never asked for an app.
-- The lists of a policy are those that its text names and those chosen beside it. One that is
-  in both counts once, as the text says.
+- The lists of a policy are those that its text names, and no others. A tick in an editor
+  writes the line.
 - A list in version 1 can be named too. Several in the same `if` are read together, as now.
 - Renaming a list changes its name in the texts that use it, also in the rules of a router that
   is followed. Deleting one that a text names is refused, with the name of the policy.
@@ -185,6 +185,9 @@ while the `if` does, also its `!`.
   each other; twice for one list in one block.
 
 ## 6. Only on this device
+
+**Planned: no app has it yet.** Until then a policy with something that is kept on one device
+stays in its version, so nothing is lost.
 
 A second text of a policy, in Hiss, that stays on one device and is never synced. It counts
 together with the first one and has its own names. Version 1 can keep single rules and apps
