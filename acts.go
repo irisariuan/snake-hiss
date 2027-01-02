@@ -307,6 +307,14 @@ func narrowed(n *Node) (sites *Node, names bool) {
 		if only(n, true) {
 			return n, false
 		}
+		if of := n.Kids[0]; of.Op == OpOr { // not (a or b) is not a and not b
+			out := &Node{Op: OpAnd, tok: n.tok, m: newMatcher(more{})}
+			for _, k := range of.Kids {
+				out.Kids = append(out.Kids, &Node{Op: OpNot, Kids: []*Node{k}, tok: k.tok, m: newMatcher(more{})})
+			}
+			sites, _ = narrowed(out)
+			return sites, false
+		}
 		return nil, false
 	case OpAnd, OpOr:
 	default:

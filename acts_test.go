@@ -94,6 +94,8 @@ func TestTriggerSites(t *testing.T) {
 
 func TestTriggerSitesLeftOut(t *testing.T) {
 	for on, want := range map[string]string{
+		"~a.example and not (b.a.example or port == 80)":                         "~a.example and not b.a.example",
+		"~a.example and not (b.a.example and port == 80)":                        "~a.example",
 		"(~a.example or app('x')) and not b.a.example":                           "~a.example and not b.a.example",
 		"(a.example or app('x')) and (b.example or port == 1) and not c.example": "(a.example|b.example) and not c.example",
 		"((a.example and not w.a.example) or app('x')) and not c.a.example":      "(a.example and not w.a.example) and not c.a.example",
