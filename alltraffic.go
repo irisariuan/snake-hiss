@@ -1,6 +1,9 @@
 package hiss
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // A policy can take all traffic besides what its rules take. From version 2.2 on the lines
 // that have only an app or a device say for whom:
@@ -81,6 +84,21 @@ func (a *All) Of(ask func(fact string, in map[string]*Node) (Value, bool)) (is S
 		return No, false
 	}
 	return YesSure, false
+}
+
+// Key is the same for lines that say the same.
+func (a *All) Key() string {
+	var out []string
+	for i, list := range [][]*Node{a.whole, a.left} {
+		for _, n := range list {
+			out = append(out, string(rune('+'+2*i))+key(n)) // + or -
+		}
+	}
+	slices.Sort(out)
+	if a.parts {
+		out = append(out, "parts")
+	}
+	return strings.Join(slices.Compact(out), "\n")
 }
 
 // only: the node asks for nothing else than these facts.

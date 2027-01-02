@@ -55,6 +55,13 @@ func TestAllTraffic(t *testing.T) {
 			t.Errorf("%s: %q, want %q", text, got, want)
 		}
 	}
+	all := func(text string) string {
+		_, a := inHiss(t, "@rules 2.2\n"+text).Set().AllTraffic(false, "app", "device")
+		return a.Key()
+	}
+	if a := all("app('B')\napp('A')\nb.example\n!app('C')"); a != all("@place app {\n!app('C')\napp('A')\napp('B')\n}") || a == all("app('A')\n!app('C')") || a == all("app('A')\napp('B')\napp('C')") {
+		t.Errorf("%q", a)
+	}
 	// What else such a line does counts.
 	s := NewSessions()
 	d := inHiss(t, "var x = false\napp('Slack') -> route, set($x, true)\n$x and b.example -> drop").AllTraffic(true)
