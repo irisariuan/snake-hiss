@@ -169,20 +169,44 @@ const (
 	maxNested = 100
 )
 
-// matcher is what a node was compiled to.
+// matcher is what a node was compiled to. A list can have a hundred thousand sites, each
+// with one of these, and a phone has little memory: what a site does not need is in more.
 type matcher struct {
-	site  match.Pattern
+	site  pattern
 	path  string // of a site; "": any
 	two   bool   // there are both * and ** in it
 	named *Set   // it is *: the sites that the policy of these rules names
 	key   string
 	size  int
+	*more // never nil; of a site it is noMore
+}
+
+// more is what a node that is no site was compiled to.
+type more struct {
 	net   netip.Prefix
-	re    *regexp.Regexp
 	value Value
 	fact  *Fact
 	call  *Call // of an OpCall
 	asks  bool  // an or of one fact or question with several values: each can be compared
+}
+
+func newMatcher(m more) *matcher { return &matcher{more: &m} }
+
+// noMore is that of every site. It is never written to.
+var noMore = &more{}
+
+// pattern is what counts of a match.Pattern.
+type pattern struct {
+	Kind  match.Kind
+	Value string
+	full  *match.Pattern // of a Regex
+}
+
+func (p pattern) match(name string) bool {
+	if p.full != nil {
+		return p.full.Match(name)
+	}
+	return match.Pattern{Kind: p.Kind, Value: p.Value}.Match(name)
 }
 
 // Rule is a rule ready for use.
@@ -703,7 +727,7 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 			for i, list := range [][]*stmt{st.body, st.other} {
 				k := n
 				if i == 1 {
-					k = &Node{Op: OpNot, Kids: []*Node{n}, tok: n.tok, m: &matcher{}}
+					k = &Node{Op: OpNot, Kids: []*Node{n}, tok: n.tok, m: newMatcher(more{})}
 				}
 				if x := bare(k, c.set.Vars); x != nil {
 					c.fail(isBare(x))
@@ -755,7 +779,7 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 // rule makes the rule for one of the triggers of a line.
 func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) {
 	r := &Rule{Seq: c.seq, Out: st.out, Pos: st.pos, End: st.end, Trigger: c.place.Triggers[0].Name}
-	n := &Node{Op: OpAnd, m: &matcher{}} // always
+	n := &Node{Op: OpAnd, m: newMatcher(more{})} // always
 	var err error
 	if q.cond != nil {
 		if n, err = c.expand(q.cond, c.consts, 0); err != nil {
@@ -1544,7 +1568,7 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 			return nil, notInOrder(n)
 		}
 		out := *n
-		out.Kids, out.m = nil, &matcher{}
+		out.Kids, out.m = nil, newMatcher(more{})
 		had := map[string]bool{}
 		for _, k := range n.Kids {
 			if _, many := items(k); many {
@@ -1604,11 +1628,11 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 		return nil, bad()
 	}
 	if n.Fills && c.late && (q.Kind == Text || q.Kind == Any) {
-		return &Node{Op: OpText, Text: n.Text, Fills: true, late: true, tok: n.tok, m: &matcher{value: Value{Kind: Text}}}, nil
+		return &Node{Op: OpText, Text: n.Text, Fills: true, late: true, tok: n.tok, m: newMatcher(more{value: Value{Kind: Text}})}, nil
 	}
 	if n.Op == OpList && c.late && q.Kind == Any && slices.ContainsFunc(n.Kids, func(k *Node) bool { return k.Fills }) {
 		// The place asks for the Text of each of its Kids.
-		out := &Node{Op: OpList, Fills: true, late: true, tok: n.tok, m: &matcher{value: Value{Kind: Text}}}
+		out := &Node{Op: OpList, Fills: true, late: true, tok: n.tok, m: newMatcher(more{value: Value{Kind: Text}})}
 		for _, k := range n.Kids {
 			if k.Op != OpText {
 				return nil, errAt(k.tok, "a list has values of one kind")
@@ -1628,7 +1652,7 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 	if q.Kind != Any && (v.Kind != q.Kind || v.List != nil || v.Range) {
 		return nil, bad()
 	}
-	return &Node{Op: n.Op, Text: n.Text, Fold: n.Fold, Kids: n.Kids, tok: n.tok, m: &matcher{value: v}}, nil
+	return &Node{Op: n.Op, Text: n.Text, Fold: n.Fold, Kids: n.Kids, tok: n.tok, m: newMatcher(more{value: v})}, nil
 }
 
 // bind makes the names of a function's parameters.
@@ -1657,7 +1681,7 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 			return nil, err
 		}
 		if isNone(v, Text) {
-			v = &Node{Op: opNone, Text: "none", tok: v.tok, m: &matcher{}}
+			v = &Node{Op: opNone, Text: "none", tok: v.tok, m: newMatcher(more{})}
 		}
 		in.vals[name] = v
 	}
@@ -1674,7 +1698,7 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 				}
 			}
 			if in.vals[p.name] = v; isNone(v, Text) {
-				in.vals[p.name] = &Node{Op: opNone, Text: "none", tok: t, m: &matcher{}}
+				in.vals[p.name] = &Node{Op: opNone, Text: "none", tok: t, m: newMatcher(more{})}
 			}
 		}
 	}
@@ -1908,7 +1932,7 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	}
 	switch n.Op {
 	case OpAnd, OpOr, OpNot:
-		out := &Node{Op: n.Op, tok: n.tok, m: &matcher{}}
+		out := &Node{Op: n.Op, tok: n.tok, m: newMatcher(more{})}
 		for _, k := range n.Kids {
 			k, err := c.expand(k, in, depth)
 			if err != nil {
@@ -1922,7 +1946,7 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 			return c.once(v, at, depth+1, false)
 		}
 		if v, ok := c.set.Vars[n.Text]; ok {
-			return &Node{Op: OpRef, Text: n.Text, tok: n.tok, m: &matcher{value: v}}, nil
+			return &Node{Op: OpRef, Text: n.Text, tok: n.tok, m: newMatcher(more{value: v})}, nil
 		}
 		return nil, errAt(n.tok, "there is no $%s", n.Text)
 	case OpSite:
@@ -2017,7 +2041,7 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 			one := c.rights[right]
 			if one == nil {
 				x := *right
-				x.m = &matcher{}
+				x.m = newMatcher(more{})
 				one = &x
 				c.rights[right] = one
 			}
@@ -2058,7 +2082,7 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 // done: what came out for a function already, nil for what does not go with it.
 func (c *checker) compareAsked(n, l, right *Node, v Value, done map[string]*Node) (*Node, error) {
 	if l.Op == OpOr {
-		out := &Node{Op: OpOr, tok: n.tok, m: &matcher{}}
+		out := &Node{Op: OpOr, tok: n.tok, m: newMatcher(more{})}
 		for _, k := range l.Kids {
 			k, err := c.compareAsked(n, k, right, v, done)
 			if err != nil {
@@ -2068,7 +2092,7 @@ func (c *checker) compareAsked(n, l, right *Node, v Value, done map[string]*Node
 		}
 		return out, nil
 	}
-	out := &Node{Op: OpCompare, Text: n.Text, Kids: []*Node{l, right}, tok: n.tok, m: &matcher{}}
+	out := &Node{Op: OpCompare, Text: n.Text, Kids: []*Node{l, right}, tok: n.tok, m: newMatcher(more{})}
 	if l.m.fact == nil {
 		return out, nil
 	}
@@ -2132,7 +2156,7 @@ func (c *checker) comparedTo(n, l, right *Node, v Value) (*Node, error) {
 			return nil, err
 		}
 	}
-	return &Node{Op: OpCompare, Text: n.Text, Kids: []*Node{l, right}, tok: n.tok, m: &matcher{value: v}}, nil
+	return &Node{Op: OpCompare, Text: n.Text, Kids: []*Node{l, right}, tok: n.tok, m: newMatcher(more{value: v})}, nil
 }
 
 // glob compiles a text in which * is anything.
@@ -2187,7 +2211,7 @@ type listed struct {
 // address is the node of an address, a network or a network number; nil if text is
 // none.
 func address(text string, t token) *Node {
-	n := &Node{Op: OpAddr, Text: text, tok: t, m: &matcher{}}
+	n := &Node{Op: OpAddr, Text: text, tok: t, m: newMatcher(more{})}
 	var ok bool
 	if n.m.net, ok = isAddress(text); !ok {
 		if n.Op, n.Text = OpNet, strings.ToUpper(text); !asnRe.MatchString(text) {
@@ -2199,7 +2223,7 @@ func address(text string, t token) *Node {
 
 // site compiles a pattern for names with its path.
 func (c *checker) site(text string, t token) (*Node, error) {
-	n := &Node{Op: OpSite, Text: text, tok: t, m: &matcher{}}
+	n := &Node{Op: OpSite, Text: text, tok: t, m: &matcher{more: noMore}}
 	if text == "" || text[0] == '!' {
 		return nil, errAt(t, "a site goes here, as in example.com")
 	}
@@ -2260,10 +2284,12 @@ func (c *checker) site(text string, t token) (*Node, error) {
 		}
 		c.globs++
 		c.stars += long
-		// What it was compiled to takes kilobytes: globMatch does without.
-		p = match.Pattern{Raw: p.Raw, Kind: p.Kind, Value: p.Value, Base: p.Base}
+		// What it was compiled to takes kilobytes and is not kept: globMatch does without.
 	}
-	n.m.site = p
+	n.m.site = pattern{Kind: p.Kind, Value: p.Value}
+	if p.Kind == match.Regex {
+		n.m.site.full = &p
+	}
 	if stars := strings.Count(path, "*"); strings.Contains(path, "%") { // the path of a request is compared without
 		if path, err = url.PathUnescape(path); err != nil || strings.Count(path, "*") != stars {
 			return nil, errAt(t, "%% in a path goes with two digits, as in %%20, and is no *")
@@ -2332,7 +2358,7 @@ func (m *matcher) has(name string) bool {
 	if m.site.Kind == match.Glob {
 		return globMatch(m.site.Value, name)
 	}
-	return m.site.Match(name)
+	return m.site.match(name)
 }
 
 // globMatch is what a name with stars means in match: * is any text up to the

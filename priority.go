@@ -680,13 +680,13 @@ func relateHosts(a, b *matcher) rel {
 }
 
 // begin: p can begin as q does.
-func begin(p, q match.Pattern) bool {
+func begin(p, q pattern) bool {
 	return strings.HasPrefix(p.Value[:strings.IndexAny(p.Value, "*?")], q.Value[:strings.IndexAny(q.Value, "*?")])
 }
 
 // ending is what all names of a pattern end with, with a dot in front where one begins
 // there. whole: nothing but that is asked of them.
-func ending(p match.Pattern) (end string, whole bool) {
+func ending(p pattern) (end string, whole bool) {
 	switch p.Kind {
 	case match.Suffix, match.Exact, match.Subdomains:
 		return "." + p.Value, true
@@ -697,7 +697,7 @@ func ending(p match.Pattern) (end string, whole bool) {
 }
 
 // hostIn: all names of p are among those of m.
-func hostIn(p match.Pattern, m *matcher) bool {
+func hostIn(p pattern, m *matcher) bool {
 	q := m.site
 	switch p.Kind {
 	case match.Exact:

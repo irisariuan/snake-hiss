@@ -140,7 +140,7 @@ func notInOrder(n *Node) error {
 
 // ordered works out the items of x.example else $b.
 func (c *checker) ordered(n *Node, in *scope, depth int) (*Node, error) {
-	out := &Node{Op: OpElse, tok: n.tok, m: &matcher{}}
+	out := &Node{Op: OpElse, tok: n.tok, m: newMatcher(more{})}
 	for _, k := range n.Kids {
 		v, err := c.expandValue(k, in, depth)
 		switch {
@@ -196,7 +196,7 @@ func sitesOf(n *Node, out *[]*Node) bool {
 
 // collect works out the items of "A"|$b. Those that are none are left out.
 func (c *checker) collect(n *Node, in *scope, depth int) (*Node, error) {
-	out := &Node{Op: opSome, tok: n.tok, late: n.late, m: &matcher{}} // late: an item was none
+	out := &Node{Op: opSome, tok: n.tok, late: n.late, m: newMatcher(more{})} // late: an item was none
 	for _, k := range n.Kids {
 		v, err := c.expandValue(k, in, depth)
 		if err != nil {
@@ -216,7 +216,7 @@ func (c *checker) collect(n *Node, in *scope, depth int) (*Node, error) {
 		return nil, errAt(n.tok, "the parentheses stand for more than %d names: write several lines", maxGroup)
 	}
 	if len(out.Kids) == 0 {
-		return &Node{Op: opNone, Text: "none", tok: n.tok, m: &matcher{}}, nil
+		return &Node{Op: opNone, Text: "none", tok: n.tok, m: newMatcher(more{})}, nil
 	}
 	return out, c.grow(len(out.Kids), n.tok)
 }
@@ -232,7 +232,7 @@ func asOr(n *Node) (*Node, error) {
 	if len(n.Kids) == 1 {
 		return n.Kids[0], nil
 	}
-	return &Node{Op: OpOr, Kids: n.Kids, tok: n.tok, m: &matcher{}}, nil
+	return &Node{Op: OpOr, Kids: n.Kids, tok: n.tok, m: newMatcher(more{})}, nil
 }
 
 // distribute makes one fact of each item: network("A"|"B") is network("A") or
@@ -267,9 +267,9 @@ func (c *checker) distribute(n *Node, f *Fact, given []Arg) (*Node, error) {
 	if err := c.grow((len(all)-1)*len(given), n.tok); err != nil {
 		return nil, err
 	}
-	out := &Node{Op: OpOr, tok: n.tok, m: &matcher{}}
+	out := &Node{Op: OpOr, tok: n.tok, m: newMatcher(more{})}
 	for _, args := range all {
-		x := &Node{Op: OpFact, Text: n.Text, tok: n.tok, m: &matcher{fact: f}}
+		x := &Node{Op: OpFact, Text: n.Text, tok: n.tok, m: newMatcher(more{fact: f})}
 		if x.Args, err = c.args(n.Text, f.Params, args, n.tok, true); err != nil {
 			return nil, err
 		}
@@ -306,7 +306,7 @@ func (c *checker) share(n *Node, fn *stmt, in *scope, depth int) (*Node, error) 
 	if len(calls) == 1 {
 		return c.expand(fn.target, calls[0], depth+1)
 	}
-	out := &Node{Op: OpOr, tok: n.tok, m: &matcher{asks: true}}
+	out := &Node{Op: OpOr, tok: n.tok, m: newMatcher(more{asks: true})}
 	for _, one := range calls {
 		k, err := c.expand(fn.target, one, depth+1)
 		if err != nil {

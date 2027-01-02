@@ -723,12 +723,43 @@ func (s *Set) Decide(c *Case) (d Decision) {
 // index finds the rules that a name can fit without asking all: most lines of
 // a long list are plain names.
 type index struct {
-	whole, below map[string][]int32
+	whole, below rulesOf
 	rest         []int32
 }
 
+// rulesOf are the rules of each name. A slice for each would take more memory than the
+// names, and nearly every name has one rule.
+type rulesOf struct {
+	last map[string]int32 // in all; that of the name's last rule
+	all  []ruleOf
+}
+
+type ruleOf struct {
+	rule int32
+	prev int32 // in all, another one of the same name; -1: none
+}
+
+func (b *rulesOf) add(name string, rule int) {
+	prev, ok := b.last[name]
+	if !ok {
+		prev = -1
+	} else if b.all[prev].rule == int32(rule) { // it has the name twice
+		return
+	}
+	b.last[name] = int32(len(b.all))
+	b.all = append(b.all, ruleOf{int32(rule), prev})
+}
+
+func (b *rulesOf) of(out []int32, name string) []int32 {
+	at, ok := b.last[name]
+	for ; ok && at >= 0; at = b.all[at].prev {
+		out = append(out, b.all[at].rule)
+	}
+	return out
+}
+
 func newIndex(rules []*Rule) index {
-	x := index{whole: map[string][]int32{}, below: map[string][]int32{}}
+	x := index{whole: rulesOf{last: map[string]int32{}}, below: rulesOf{last: map[string]int32{}}}
 	for i, r := range rules {
 		keys, ok := anchors(r.Target)
 		if !ok {
@@ -738,13 +769,14 @@ func newIndex(rules []*Rule) index {
 		for _, k := range keys {
 			v := k.m.site.Value
 			if k.m.site.Kind != match.Subdomains {
-				x.whole[v] = append(x.whole[v], int32(i))
+				x.whole.add(v, i)
 			}
 			if k.m.site.Kind != match.Exact {
-				x.below[v] = append(x.below[v], int32(i))
+				x.below.add(v, i)
 			}
 		}
 	}
+	x.whole.all, x.below.all = slices.Clip(x.whole.all), slices.Clip(x.below.all)
 	return x
 }
 
@@ -778,14 +810,14 @@ func (x *index) near(names []string) []int32 {
 	out := slices.Clone(x.rest)
 	n := len(out)
 	for _, name := range names {
-		out = append(out, x.whole[name]...)
+		out = x.whole.of(out, name)
 		for rest := name; ; {
 			i := strings.IndexByte(rest, '.')
 			if i < 0 {
 				break
 			}
 			rest = rest[i+1:]
-			out = append(out, x.below[rest]...)
+			out = x.below.of(out, rest)
 		}
 	}
 	if len(out) > n {

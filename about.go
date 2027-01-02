@@ -14,7 +14,7 @@ type About struct {
 }
 
 // unknown stands for all that is not one of the facts.
-var unknown = &Node{Op: OpFact, Text: "?", m: &matcher{}}
+var unknown = &Node{Op: OpFact, Text: "?", m: newMatcher(more{})}
 
 // About is for these facts.
 func (s *Set) About(facts ...string) *About {
@@ -67,7 +67,7 @@ func (f *factsOnly) of(n *Node) *Node {
 		}
 	case OpNot:
 		if k := f.of(n.Kids[0]); k != nil {
-			out = &Node{Op: OpNot, Kids: []*Node{k}, m: &matcher{}}
+			out = &Node{Op: OpNot, Kids: []*Node{k}, m: newMatcher(more{})}
 		}
 	case OpCompare:
 		if f.of(n.Kids[0]) != nil {
@@ -94,7 +94,7 @@ func (f *factsOnly) of(n *Node) *Node {
 			out = f.and[kids[0]]
 		}
 		if out == nil {
-			out = &Node{Op: n.Op, Kids: kids, m: &matcher{}}
+			out = &Node{Op: n.Op, Kids: kids, m: newMatcher(more{})}
 		}
 		if one {
 			f.and[kids[0]] = out
