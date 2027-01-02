@@ -3,6 +3,7 @@ package hiss
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -98,11 +99,21 @@ func IntoText(src string, b Beside) Upgraded {
 	// The block for apps, and what goes beside it: rule lists, and all if a device is among
 	// them.
 	var own, all []string
+	top := 0 // the highest number in the text: who is left out is so for that line too
+	for _, r := range s.Rules {
+		if r.priority <= MaxPriority {
+			top = max(top, r.priority)
+		}
+	}
 	for _, l := range b.Left {
+		line := "!" + l
+		if top > 0 {
+			line = l + " -> " + exclude + ", " + prioritize + "(" + strconv.Itoa(top) + ")"
+		}
 		if isAppCond(l) {
-			own = append(own, "!"+l)
+			own = append(own, line)
 		} else {
-			all = append(all, "!"+l)
+			all = append(all, line)
 		}
 	}
 	to := &own
