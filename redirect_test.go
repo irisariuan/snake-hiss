@@ -99,7 +99,7 @@ func TestRedirectTools(t *testing.T) {
 		}
 	}
 	src := "a.example -> redirect(x.example)"
-	if i := At(src, strings.Index(src, "redirect"), Connections); i == nil || i.Text != "redirect(to: site<>, port: number?)" {
+	if i := At(src, strings.Index(src, "redirect"), Connections); i == nil || i.Text != "redirect(to: site<>, port: number?, sites: site[]?, for: lifetime?)" {
 		t.Errorf("%+v", i)
 	}
 }

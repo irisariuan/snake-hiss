@@ -42,6 +42,9 @@ fact, action or type gets its line there.
 - `for:` takes a lifetime, and no time without its word (2027-01-02): `for: 10m` meant three
   things, by the action and the trigger (2, 6, 18). `idle` is for `route` alone, as nothing else
   has a connection that stays open (12). Of `fixed 10m` nothing that happens later makes more.
+- An action takes the sites that it is done to, `^` if nothing is said (2027-01-02). For other
+  sites it says how long (6), and is short for a variable and a second rule, so nothing new has to
+  be known of priorities or of what is not known yet (8, 16).
 - `@place policy` and `@place mitm` say where the rules of a text go (2027-01-01). The
   line can be left out, and never changes what a rule means: it only refuses rules in
   the wrong place (2, 6).
@@ -69,6 +72,10 @@ fact, action or type gets its line there.
   out is a function with a name, as `length(...)`, and needs no exception. `/` stays a part
   of paths and regular expressions, so dividing is `divided(...)`. For texts there is no `+`:
   `"$a$b"` and `joined(...)` say it (2, 3).
+
+- 1: `^` is the site that started the rule, and `^^` all that its trigger names (2027-01-02, from
+  version 2.2 on). They are to the sites of an action what `*` and `**` are to those of a rule,
+  and as no site can have such a name they cannot be taken for one.
 
 ## The laws
 

@@ -139,7 +139,11 @@ func (c *completer) all() {
 		c.brings()
 	case w.header():
 		if !is("(") && !is(",") {
-			for _, t := range strings.Split(typesOf(w.pre22), ", ") {
+			types := typesOf(w.pre22)
+			if is("|") { // lifetime is none of several
+				types = typeNames
+			}
+			for _, t := range strings.Split(types, ", ") {
 				c.add("value", t, "")
 			}
 		}
@@ -342,6 +346,10 @@ func (c *completer) valuesOf(q *Param) {
 		c.lifetimes()
 		return
 	}
+	if q.Name == sitesWord {
+		c.add("value", triggerSite, aboutTrigger[triggerSite])
+		c.add("value", triggerSites, aboutTrigger[triggerSites])
+	}
 	c.values(q.Kind, q.Words)
 	name := c.w.calls[len(c.w.calls)-1].text
 	if before22(c.src) || q.Kind == Word {
@@ -436,6 +444,7 @@ func params(p *Place, name string, action bool) []Param {
 }
 
 func (c *completer) arguments(list []Param, prev token) {
+	list = timed(list, before22(c.src))
 	if name := c.arg; name != "" || prev.kind == tWord && strings.HasSuffix(prev.text, ":") {
 		if name == "" {
 			name = strings.TrimSuffix(prev.text, ":")
@@ -455,11 +464,10 @@ func (c *completer) arguments(list []Param, prev token) {
 			q = &list[n]
 		}
 		if q != nil && (q.Several && prev.text == "|" || q.Order && prev.text == "else") {
-			c.values(q.Kind, q.Words)
+			c.valuesOf(q)
 		}
 		return
 	}
-	list = timed(list, before22(c.src))
 	n := 0 // how many stand there without a name
 	if c.w.prev.text == "," || c.w.prev.text == "|" {
 		n = strings.Count(used, ",")
@@ -706,6 +714,10 @@ func AtWith(src string, at int, place *Place, have Extensions) *Info {
 			info.Text, info.Doc = "**", "every website"
 		case "*":
 			info.Text, info.Doc = "*", "every site this policy takes, and those in its MITM tab"
+		case triggerSite, triggerSites:
+			if info.Text, info.Doc = word, aboutTrigger[word]; before22(src) {
+				return nil
+			}
 		default:
 			return nil
 		}
@@ -747,7 +759,7 @@ func timed(list []Param, pre22 bool) []Param {
 	if !pre22 {
 		return list
 	}
-	list = slices.Clone(list)
+	list = before22s(list)
 	for i := range list {
 		if list[i].Kind == Life {
 			list[i].Kind, list[i].Doc = Long, "how long it holds"

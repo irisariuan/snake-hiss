@@ -49,7 +49,7 @@ func (c *checker) exclusion(r *Rule, d *Do, all []*Do) error {
 	if r.Trigger != "" && r.Trigger != c.place.Triggers[0].Name { // "": a fn by itself
 		return errAt(d.tok, "exclude counts for everything that starts a rule: write the site alone in front, as in a.example -> exclude")
 	}
-	args, err := c.args(d.Name, c.action(exclude).Params, d.Args, d.tok, false)
+	args, err := c.args(d.Name, c.params(c.action(exclude)), d.Args, d.tok, false)
 	if err != nil {
 		return err
 	}

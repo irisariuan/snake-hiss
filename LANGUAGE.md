@@ -728,6 +728,61 @@ games.example and $tries > 5 -> rest(fixed 2h)
 - On a router a `route` takes `idle`, or `renewed` behind `on lookup`, and a `drop` takes
   `renewed`.
 
+### What an action is done to
+
+`route`, `drop`, `redirect` and `exclude` are done to the site that started the rule. They take
+other sites too:
+
+<!-- check: connections -->
+
+```
+@rules 2.2
+login.example        -> route(video.example, for: renewed 1h)
+shop.example         -> route(^|pay.example, for: renewed 10m)
+a.example|b.example  -> route(^^, for: renewed 10m)
+game.example         -> drop(chat.example, for: fixed 1h)
+old.example          -> redirect(new.example, sites: older.example, for: renewed 10m)
+bank.example         -> exclude(sites: ads.example, for: renewed 10m)
+```
+
+```
+login.example   ●                        starts the rule
+video.example   ·  ├── routed for 1h ──┤
+```
+
+| | Is called | Stands for |
+|---|---|---|
+| `^` | the trigger site | the one site that started the rule. It goes without saying: `route` is `route(^)` |
+| `^^` | all trigger sites | every site that the trigger names, whichever of them started the rule |
+| `a.example` | | a site, an address, a network, a group or a name of yours, with `\|` between several |
+
+- In `a.example, b.example -> ...` the comma makes two rules, so `^^` is one site in each.
+  What is behind `not` is left out of `^^`. If the trigger names no site, as `app("Slack")`,
+  `^^` is refused.
+- Other sites need a `for:`: what started the rule is over at some time, and theirs is not.
+  It is `renewed`, `fixed` or `forever`, which here is until Snake starts anew. `idle` is
+  refused, as it asks for connections of the site that started the rule.
+- It holds for the device that started it, and begins with the next connection to the other
+  site. So `share:` does not go with other sites.
+- It is short for a variable. The first line is:
+
+<!-- check: connections -->
+
+```
+@rules 2.2
+var started = false
+login.example               -> set($started, true, for: renewed 1h)
+video.example and $started  -> route
+```
+
+- So priorities count as in any line: the smaller site is compared with the sites that the
+  action is done to. `prioritize` in the line counts for both.
+- For as long as another site is connected there is no time to say:
+  `connected(login.example) and video.example -> route`.
+- In an app block there are no other sites, as each rule there has to name an app.
+- On a router `route` and `drop` take other sites, as far as a variable goes there. `redirect`
+  and `exclude` do not, and it says so.
+
 ## Where redirect leads
 
 ```

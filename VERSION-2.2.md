@@ -17,6 +17,8 @@ The one list of what `@rules 2.2` brings. What a word means stands in the
 | 10 | Calculations: `+ - *` between numbers, and 17 functions | `$n + 1`, `lowercase($name)`: see [Calculating](LANGUAGE.md#calculating) and [Functions](GLOSSARY.md#functions) |
 | 11 | Leaving out is an action | `bank.example -> exclude`, `!bank.example` for short |
 | 12 | One sign for each "several" | `,` a rule for each, `\|` any of these, `[ ]` all of these, `or` joins conditions |
+| 13 | `for:` says when the time starts | `fixed 10m`, `renewed 10m`, `idle 10m` |
+| 14 | Actions for other sites than the one that started the rule | `a.example -> route(^\|b.example, for: renewed 10m)` |
 
 ```
 @rules 2.2
@@ -263,6 +265,19 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | **From 2.1** | `route(for: 10m)` becomes `idle 10m`; behind `on lookup`, and for `drop` and `set`, `renewed 10m`. That is what they did. A line or a `fn` that routes both behind `on lookup` and without it has no one word: then the text stays in 2.1, and the message asks for one of each. |
 | **On a router** | `idle`, and `renewed` for `drop` and behind `on lookup`. The rest is refused with the reason. |
 | **Standard** | 18. |
+
+## 14. What an action is done to
+
+| | |
+|---|---|
+| **Parameter** | `sites`, of `route`, `drop`, `redirect` and `exclude`. It is the first one of `route` and `drop`, and has to be named in `redirect` and `exclude`, where something else stands first. |
+| **`^`** | the trigger site: the one that started the rule. It is the default. |
+| **`^^`** | all trigger sites: each that the trigger names, without those behind `not`. A comma begins a new trigger. If there is none, it is an error. |
+| **Same as** | `a.example -> route(b.example, for: renewed 10m)` is a `var` that `a.example` sets for that time, and `b.example and $it -> route` (standard 16). |
+| **`for:`** | is needed for other sites: `renewed`, `fixed` or `forever`. `idle` and `share:` are refused there. `redirect` and `exclude` take `for:` only with other sites. |
+| **Not in** | the MITM block, an app block for other sites, and rules of `on join`, `on leave` and `on time`. |
+| **On a router** | as far as a variable goes there: with `route` and `drop`, not with `redirect` and `exclude`. |
+| **From 2.1** | nothing changes. |
 
 ## Checked against the standards
 

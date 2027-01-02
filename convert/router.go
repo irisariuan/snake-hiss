@@ -461,7 +461,7 @@ func single(n *hiss.Node, do string, o match.Opts) (l string, err error) {
 		l = "asn:" + strings.TrimPrefix(strings.ToUpper(n.Text), "AS")
 	default:
 		if do == "route" {
-			return "", errors.New("on a router a rule that routes names each site by itself: leave out others with a line of their own, as in !ads.example.com, or say how long it holds, as in -> route(for: 10m)")
+			return "", errors.New("on a router a rule that routes names each site by itself: leave out others with a line of their own, as in !ads.example.com, or say with for: how long it holds")
 		}
 		if l, err = expression(n); err != nil {
 			return "", err
