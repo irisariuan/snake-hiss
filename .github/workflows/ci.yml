@@ -20,15 +20,31 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       # Many tests measure time, so nothing else runs beside those of the language
-      # itself, and of the others no more than two packages at once. -race slows the
-      # first down too much: with it only the test that decides side by side runs.
+      # itself. -race slows them down too much: with it only the test that decides side
+      # by side runs.
       - run: go test .
-      - run: |
-          go test -race -p 2 $(go list ./... | tail -n +2)
-          go test -race -run SideBySide .
+      - run: go test -race -run SideBySide .
       # What a router and a phone build for.
       - run: GOOS=linux GOARCH=arm64 go build ./... && GOOS=linux GOARCH=arm go build ./... && GOOS=windows go build ./...
-      # The rest of the time is for finding new inputs, not for making them short.
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # No more than two packages at once, as some tests here measure time too.
+      - run: go test -race -p 2 $(go list ./... | tail -n +2)
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # The time is for finding new inputs, not for making them short.
       - run: |
           go test -run xxx -fuzz FuzzCompile -fuzztime 20s -fuzzminimizetime 1x -parallel 2 . &
           go test -run xxx -fuzz FuzzTools -fuzztime 20s -fuzzminimizetime 1x -parallel 2 .
