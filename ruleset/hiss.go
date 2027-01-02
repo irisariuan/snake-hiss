@@ -1013,14 +1013,25 @@ func (p *program) do(a *asked, steps []hiss.Step) {
 func (p *program) values(a *asked, steps []hiss.Step) (set []varSet) {
 	for _, st := range steps {
 		if st.Do.Name == "set" {
-			value := func(n *hiss.Node) (hiss.Value, bool) { return p.set.Eval(n, &a.c) }
-			if x, ok := newVar(p.set, st.Do, value, value); ok {
+			plain := func(n *hiss.Node) (hiss.Value, bool) { return p.set.Eval(n, &a.c) }
+			value := func(n *hiss.Node) (hiss.Value, bool) {
+				if n.Op == hiss.OpCalc {
+					return p.set.Safely(n, &a.c, safe)
+				}
+				return plain(n)
+			}
+			if x, ok := newVar(p.set, st.Do, value, plain); ok {
+				x.safe = safe
 				set = append(set, x)
 			}
 		}
 	}
 	return set
 }
+
+// safe is for what a policy's rules work out. MITM rules can put that in a page, as both have
+// the variables outside of a block. Spaces and other letters can do no harm there.
+var safe = strings.NewReplacer("&", "&amp;", "<", "%3C", ">", "%3E", `"`, "%22", "'", "%27", "`", "%60").Replace
 
 func (p *program) give(a *asked, set []varSet) {
 	a.f.Sessions.setVars(varKey{policy: a.policy, device: a.f.Device}, set, p.set, a.now)
@@ -1062,8 +1073,7 @@ type Vars struct {
 	s   *Sessions
 	key varKey
 	set *hiss.Set
-	// Safe writes what a request or an answer says so that it can stand in a page. nil:
-	// nothing here is put in one.
+	// Safe writes what a request or an answer says so that it can stand in a page.
 	Safe func(text string) string
 }
 
@@ -1088,6 +1098,9 @@ func (v *Vars) Do(do *hiss.Do, was bool, value, plain func(n *hiss.Node) (hiss.V
 		if was && x.turn != nil {
 			if x.v, ok = value(x.turn); !ok || x.v.Kind == "" {
 				return
+			}
+			if len(x.v.List) > 0 {
+				x.v = x.v.List[0]
 			}
 			x.turn = nil
 		}

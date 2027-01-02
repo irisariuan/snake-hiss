@@ -524,6 +524,19 @@ func TestHissCounts(t *testing.T) {
 	}
 }
 
+// A variable outside of a block can be from a request, and go into a page.
+func TestHissCalculatesSafely(t *testing.T) {
+	s := NewSessions()
+	d := inHiss(t, "var v = ''\nvar w = ''\na.example -> set($v, slice($v, from: 1, to: 4)), set($w, slice($v, from: 2))")
+	k := varKey{policy: 1}
+	s.setVars(k, []varSet{{name: "v", v: hiss.Value{Kind: hiss.Text, Text: "abc&amp;#39;"}}}, d.hiss.set, s.Now())
+	Match(1, []*Rules{d}, Flow{Names: []string{"a.example"}, Dst: netip.MustParseAddr("192.0.2.1"), Sessions: s, Opening: true})
+	now := s.varsOf(k, d.hiss.set)
+	if now["v"].Text != "abc&amp;" || now["w"].Text != "bc&amp;#39;" {
+		t.Errorf("%+v", now)
+	}
+}
+
 func TestHissAbout(t *testing.T) {
 	for _, x := range []struct {
 		rules, app  string

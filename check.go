@@ -1155,7 +1155,8 @@ func (s *so) has(f func(*so) bool) bool {
 }
 
 func isBare(x *Node) error {
-	return errAt(x.tok, "%s alone is neither yes nor no: compare it, as in %s == ...", x, x)
+	name := nameOf(x)
+	return errAt(x.tok, "%s alone is neither yes nor no: compare it, as in %s == ...", name, name)
 }
 
 // bare finds a number, text or word that stands where a yes or no goes. One

@@ -462,12 +462,19 @@ func TestVarsCalculatedSafely(t *testing.T) {
 		{`a.example/c -> set($v, joined(param("q"), "<br>"))`, "a&amp;#39;b<br>"},
 		{`a.example/c -> set($v, joined(joined($v, param("q")), "<br>"))`, "a&amp;#39;b<br>"},
 		{`a.example/c -> set($v, replaced(joined($v, param("q")), "#", "<"))`, "a&amp;%3C39;b"},
+		{`a.example/c -> set($w, param("o"))` + "\n" + `a.example/d -> set($v, replaced($w, ":", "&"))`, "&amp;"},
+		{`a.example/c -> set($v, joined("x&", param("o")))`, "x&amp;:"},
+		{`a.example/c -> set($v, joined(joined("x", param("o"), between: "&#"), "&;"))`, "x&amp;#:&;"},
+		{`a.example/c -> set($v, joined($v, joined("", "39;", between: "&#")))`, "&#39;"},
+		{`a.example/c -> set($v, joined($v, length(param("q"))))`, "7"},
+		{`a.example/c -> set($w, param("q"))` + "\n" + `a.example/d -> set($v, joined("", length($w)))`, "7"},
+		{"a.example/c -> set($v, 'start')\na.example/c and response_body contains 'body' -> set($v, joined($v, request_header('X-Two'))), prioritize(5)", "one"},
 		{`a.example/c -> set($v, replaced(param("q"), "#", "<"))`, "a&amp;%3C39;b"},
 	} {
 		d, s := compiled(t, "var v = ''\nvar w = ''\n"+x.rules+"\na.example/x -> fake(\"[$v]\")"), ruleset.NewSessions()
 		got := ""
 		for _, path := range []string{"/c", "/d", "/x"} {
-			got = exchange{method: "GET", url: "https://a.example" + path + "?q=a%26%2339%3Bb&o=%3A&n=%3C", status: 200}.run(t, d.For(Conn{Site: "a.example", Device: "d", Policy: 1, Sessions: s}))
+			got = exchange{method: "GET", url: "https://a.example" + path + "?q=a%26%2339%3Bb&o=%3A&n=%3C", status: 200, head: http.Header{"X-Two": {"one", "two"}}, got: "body"}.run(t, d.For(Conn{Site: "a.example", Device: "d", Policy: 1, Sessions: s}))
 		}
 		if !strings.HasSuffix(got, "["+x.want+"]") {
 			t.Errorf("%s: %q, want %q", x.rules, got, x.want)

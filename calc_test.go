@@ -185,7 +185,7 @@ func TestCalcEdges(t *testing.T) {
 		t.Error("texts that calculations make are not counted")
 	}
 	long := strings.Repeat("a", 60000)
-	_, errs = Compile("a.example and with_default(request_url, \""+long+"\") + 1 == 1 and length(replaced(request_url, \""+long+"\", \"\")) == \"x\" -> drop", Interception)
+	_, errs = Compile("fn f(c: condition) = $c\na.example and f(length(joined(request_url, \""+long+"\"))) and (with_default(\""+long+"\", 1) == 1) -> drop\nc.example and status + length(request_header(\""+long+"\")) -> drop\nb.example and with_default(\""+long+"\", 1) == 1 -> drop\na.example and with_default(request_url, \""+long+"\") + 1 == 1 and length(replaced(request_url, \""+long+"\", \"\")) == \"x\" -> drop", Interception)
 	for _, e := range errs {
 		if len(e.Error()) > 1000 {
 			t.Errorf("a message of %d letters", len(e.Error()))

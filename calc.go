@@ -403,6 +403,9 @@ func (c *checker) calculate(n *Node, in *scope, depth int) (*Node, error) {
 		}
 	}
 	if known {
+		if c.texts > maxTexts {
+			return nil, errAt(n.tok, "all texts together are too long once their names are filled in")
+		}
 		v := f.of(out, worthOf(out.Kids))
 		if v.Kind == "" && sample {
 			v = map[Kind]Value{Number: {Kind: Number, Num: 1}, Text: {Kind: Text, Text: "text"}}[gives]
@@ -625,9 +628,6 @@ func (s *Set) safely(n *Node, c *asking, safe func(string) string) (Value, bool)
 		}
 		return v, ok
 	}
-	if n.m.value.Kind != Text {
-		return s.fact(n, c)
-	}
 	if n.Text == "joined" || n.Text == "with_default" {
 		kids := make([]Value, len(n.Kids))
 		for i, k := range n.Kids {
@@ -635,7 +635,9 @@ func (s *Set) safely(n *Node, c *asking, safe func(string) string) (Value, bool)
 			if !ok {
 				return Value{}, false
 			}
-			kids[i] = v
+			if kids[i] = v; n.Text == "joined" {
+				kids[i] = v.texts(closed)
+			}
 		}
 		v, ok := functionOf(n.Text).each(n, kids)
 		return v.texts(whole), ok
@@ -656,6 +658,18 @@ func (s *Set) safely(n *Node, c *asking, safe func(string) string) (Value, bool)
 // begin a letter of HTML.
 const safeAnd = "&amp;"
 
+// closed writes a & at the end of a text so that what comes behind it cannot make a letter of
+// HTML of it.
+func closed(text string) string {
+	i := strings.LastIndexFunc(text, func(r rune) bool {
+		return r != '#' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
+	})
+	if i < 0 || text[i] != '&' {
+		return text
+	}
+	return text[:i] + safeAnd + text[i+1:]
+}
+
 // raw works out with what is kept as it was before. told: a text of a request is in it. was:
 // a kept one.
 func (s *Set) raw(n *Node, c *asking, told, was *bool) (Value, bool) {
@@ -666,10 +680,8 @@ func (s *Set) raw(n *Node, c *asking, told, was *bool) (Value, bool) {
 		case n.Asks() || n.from == OpFact:
 			*told = true
 		case n.Op == OpRef || n.from == OpRef:
-			v = v.texts(func(text string) string {
-				*was = *was || strings.Contains(text, safeAnd)
-				return strings.ReplaceAll(text, safeAnd, "&")
-			})
+			*was = true
+			v = v.texts(func(text string) string { return strings.ReplaceAll(text, safeAnd, "&") })
 		}
 		return v, ok
 	}
@@ -716,17 +728,34 @@ func whole(s string) string {
 	return s
 }
 
+// letters are those of all its texts.
+func (n *Node) letters() int {
+	sum := len(n.Text)
+	for _, k := range n.Kids {
+		sum += k.letters()
+	}
+	for _, a := range n.Args {
+		sum += a.Value.letters()
+	}
+	return sum
+}
+
 // nameOf is brief for any value.
 func nameOf(n *Node) string {
-	if n.Op == OpCalc {
+	switch {
+	case n.Op == OpCalc:
 		return n.brief()
+	case len(n.Text) > 100:
+		return strconv.Quote(strings.ToValidUTF8(n.Text[:100], "") + "...")
+	case n.letters() > 300:
+		return n.Text + "(...)"
 	}
 	return n.String()
 }
 
 // brief names a calculation in a message, which is no place for long texts.
 func (n *Node) brief() string {
-	long := size(n) > 30 || n.first(func(k *Node) bool { return len(k.Text) > 100 }) != nil
+	long := size(n) > 30 || n.letters() > 300
 	switch {
 	case !long:
 		return n.String()
@@ -750,7 +779,7 @@ func (n *Node) written() string {
 	}
 	var out []string
 	for i, q := range f.Params {
-		if k := n.Kids[i]; k.Op != opNone {
+		if k := n.Kids[i]; k.Op != opNone || q.Must {
 			out = append(out, Arg{Name: q.Name, Value: k, first: !q.Named}.String())
 		}
 	}
