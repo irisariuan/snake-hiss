@@ -321,7 +321,7 @@ func (w *words) kind(toks []token, i int, text string) string {
 	case addr || asnRe.MatchString(text):
 		return SpanAddress
 	case w.do && w.depth == 0:
-		if find(w.place.Actions, text, func(a Action) string { return a.Name }) != nil {
+		if a := find(w.place.Actions, text, func(a Action) string { return a.Name }); a != nil && !(a.New22 && w.pre22) {
 			return SpanAction
 		}
 		return SpanFunction

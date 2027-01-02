@@ -34,6 +34,9 @@ var set = Action{Name: "set", Doc: "gives a variable a value", All: true, Params
 var priority = Action{Name: prioritize, Doc: "says which line counts where two do not go together: the one with the higher number", All: true, New: true, Params: []Param{
 	{Name: "number", Doc: "from -1000 to 1000. A line without it has 0", Kind: Number, Must: true}}}
 
+// exclude is the action that leaves out what its trigger names. !SITE is its short form.
+const exclude = "exclude"
+
 func lasting(more ...Param) []Param {
 	return append(more,
 		Param{Name: "for", Doc: "how long it holds", Kind: Long, Named: true},
@@ -62,6 +65,7 @@ var Connections = &Place{
 	},
 	Facts: append([]Fact{{Name: "extension", Doc: "what an extension answers", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}}}, connectionFacts...),
 	Actions: []Action{
+		{Name: exclude, Doc: "leaves it to the other policies", Number: 40, New22: true, Params: []Param{{Name: "action", Doc: "route: nothing but route is stopped, so a drop or a redirect still counts", Kind: Word, Words: []string{"route"}}}},
 		{Name: "drop", Doc: "blocks it", Number: 30, Params: lasting(Param{Name: "reply", Doc: "what the app sees: refuse, or pretend that nothing answers", Kind: Word, Named: true, Words: []string{"refuse", "pretend"}}, Param{Name: "dns", Doc: "lookups of the name are blocked too", Kind: Bool, Named: true})},
 		{Name: "redirect", Doc: "connects to another site or address instead", Number: 20, Asked: true, Params: []Param{{Name: "to", Doc: "the site or address, and with else those to try if it fails", Kind: Target, Must: true, Order: true}, {Name: "port", Doc: "the port to connect to there", Kind: Number, Named: true, Max: 65535, New: true}}},
 		{Name: "route", Doc: "sends it through this policy", Number: 10, Params: lasting(Param{Name: "reverse_dns", Doc: "an address counts by its own name too", Kind: Bool, Named: true})},
@@ -95,6 +99,7 @@ var Interception = &Place{
 		{Name: "messages", Doc: "WebSocket messages, both ways", Kind: Text}, {Name: "messages_sent", Doc: "WebSocket messages that are sent", Kind: Text}, {Name: "messages_received", Doc: "WebSocket messages that come back", Kind: Text},
 	}, connectionFacts...),
 	Actions: []Action{
+		{Name: exclude, Doc: "keeps it closed for the MITM rules", Number: 50, New22: true},
 		{Name: "drop", Doc: "blocks it", Number: 40},
 		{Name: "fake", Doc: "answers in place of the site", Number: 30, Params: []Param{{Name: "body", Doc: "what is answered", Kind: Text}, {Name: "status", Doc: "the status, as 404", Kind: Number, Named: true}, {Name: "type", Doc: "the content type, as text/html", Kind: Text, Named: true},
 			{Name: "header", Doc: "a header of the answer, as \"Server: x\", or a list of them", Kind: Any, Named: true}, {Name: "delay", Doc: "how long it waits first", Kind: Long, Named: true}, {Name: "encoding", Doc: "how the body is written here", Kind: Word, Words: []string{"text", "base64"}, Named: true}}},

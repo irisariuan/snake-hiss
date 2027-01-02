@@ -27,19 +27,21 @@ const (
 	maxLeftOut, maxOfOne = 1 << 13, 1 << 9
 )
 
-var errLift = struct{ many, address, lasts, over, redirect, name string }{
+var errLift = struct{ many, address, lasts, over, redirect, name, left string }{
 	many:     "on a router too many lines have a prioritize that lifts them above others: write fewer of them, or for larger sites",
 	address:  "on a router an address is taken or blocked whatever name leads to it: so prioritize only decides between lines for names, and these two can meet",
 	lasts:    "on a router prioritize does not decide about a line with for:, reverse_dns:, connected(...), extension(...) or a variable, and these two can meet",
 	over:     "on a router a drop comes before a redirect, whatever prioritize says: leave the site out of this drop, as in ~ads and not ads.example -> drop",
 	redirect: "on a router a redirect comes before all that takes a site, whatever prioritize says, and these two can meet",
 	name:     "on a router a redirect of a name comes before one of an address, whatever prioritize says, and these two can meet",
+	left:     "on a router what is left out comes before all else, whatever prioritize says, and a line with a higher number can meet this one",
 }
 
-// class is the place of an action in version 1. 0: it has none.
+// class is the place in version 1 of an action, or of what is left out. 0: it has none.
 func class(r *hiss.Rule) int {
 	switch {
 	case r.Out:
+		return 4
 	case r.Does("drop") != nil:
 		return 3
 	case r.Does("redirect") != nil:
@@ -55,7 +57,7 @@ func class(r *hiss.Rule) int {
 func inOrder(s *hiss.Set, errs []RouterError, left *int) (*hiss.Set, []RouterError) {
 	out := &hiss.Set{}
 	fail := func(r *hiss.Rule, text string) { errs = append(errs, RouterError{r.Pos, r.End, r.Part, text}) }
-	var of [4][]*hiss.Rule
+	var of [5][]*hiss.Rule
 	for _, r := range s.Rules {
 		of[class(r)] = append(of[class(r)], r)
 	}
@@ -72,6 +74,8 @@ func inOrder(s *hiss.Set, errs []RouterError, left *int) (*hiss.Set, []RouterErr
 		for _, o := range over[r] {
 			why := ""
 			switch {
+			case r.Out:
+				why = errLift.left
 			case class(r) == 2:
 				why = errLift.redirect
 			case class(o) == 2:
@@ -117,7 +121,11 @@ func inOrder(s *hiss.Set, errs []RouterError, left *int) (*hiss.Set, []RouterErr
 			}
 		}
 	}
-	out.Rules = append(out.Rules, of[0]...)
+	for _, r := range s.Rules {
+		if k := class(r); k == 0 || k == 4 {
+			out.Rules = append(out.Rules, lift(r))
+		}
+	}
 	out.Rules = append(out.Rules, leads...)
 	for _, r := range s.Rules {
 		switch class(r) {
@@ -132,10 +140,10 @@ func inOrder(s *hiss.Set, errs []RouterError, left *int) (*hiss.Set, []RouterErr
 
 // lifted are for each rule those that come before it, other than in version 1, and can fit
 // at the same time. much: there are too many, as of this one.
-func lifted(s *hiss.Set, of [4][]*hiss.Rule, left *int) (out map[*hiss.Rule][]*hiss.Rule, much *hiss.Rule) {
+func lifted(s *hiss.Set, of [5][]*hiss.Rule, left *int) (out map[*hiss.Rule][]*hiss.Rule, much *hiss.Rule) {
 	out = map[*hiss.Rule][]*hiss.Rule{}
 	all := 0
-	for _, low := range []int{3, 2} { // what version 1 puts first
+	for _, low := range []int{4, 3, 2} { // what version 1 puts first
 		// Most lines have no number of their own, and then there is nothing to do.
 		both := func(r *hiss.Rule) (int, int) {
 			p, q := r.Priority(), 0

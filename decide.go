@@ -38,6 +38,12 @@ type Case struct {
 	NoVars bool
 	// NoOuts: the lines with ! do not count. LeavesOut asks them by themselves.
 	NoOuts bool
+	// Outs are lines with ! that are known to fit, as LeavesOut tells them. They are
+	// compared with the others, also with NoOuts.
+	Outs []*Rule
+	// CouldLeave are those that could fit once more is known: one of exclude(route) takes
+	// away the route that stands above a drop.
+	CouldLeave []*Rule
 	// Without leaves the rules out that do this, as drop.
 	Without string
 	// Path of the request, without escapes such as %20; "": not known yet.
@@ -309,7 +315,7 @@ func (p *Place) names(r *Rule) bool {
 // other sets. It takes less room than all of them: a policy can have long lists
 // of what it blocks. (With * in a rule that stays, all of them stay in memory.)
 func (s *Set) Naming() *Set {
-	out := &Set{place: s.place}
+	out := &Set{place: s.place, old: s.old, contest: s.contest}
 	for _, r := range s.Rules {
 		if r.Out || s.place.names(r) {
 			out.Rules = append(out.Rules, r)
@@ -348,10 +354,13 @@ func (s *Set) name(site string) bool {
 	})
 	for _, i := range s.sites.near([]string{site}) {
 		if ok, _ := may(s.namedBy[i].Target, site); ok && s.named[i].Target.m.has(site) {
-			return !slices.ContainsFunc(s.out.near([]string{site}), func(i int32) bool {
-				ok, _ := may(s.outs[i].Target, site)
-				return ok
+			left := slices.ContainsFunc(s.out.near([]string{site}), func(j int32) bool {
+				ok, _ := may(s.outs[j].Target, site)
+				return ok && (!s.contest || s.over(s.outs[j], s.namedBy[i]) > 0)
 			})
+			if !left || !s.contest {
+				return !left
+			}
 		}
 	}
 	return false
@@ -547,6 +556,7 @@ type Decision struct {
 	// While one of them would come before One, One is not certain.
 	Open []*Rule
 	// waiting are those of them that could come before One.
+	stopped func(r *Rule) bool
 	waiting []*Rule
 	args    map[string]*Node
 	not     map[*Do]bool // of All: another line gives the variable its value
@@ -565,6 +575,9 @@ func (d *Decision) Arg(name string) *Node {
 	return nil
 }
 
+// Stopped: what left the connection out comes before this rule too.
+func (d *Decision) Stopped(r *Rule) bool { return d.stopped != nil && d.stopped(r) }
+
 // Waiting are the rules of Open that could change what One says.
 func (d *Decision) Waiting() []*Rule { return d.waiting }
 
@@ -577,8 +590,11 @@ func (d *Decision) Sure() bool { return len(d.waiting) == 0 }
 
 // waits: r is not known yet, and could come before what was found.
 func (s *Set) waits(r *Rule, d *Decision, ask *asking) bool {
-	if r.Out || d.One == nil {
-		return r.Out || r.number > 0
+	if d.One == nil || r.Out && !s.contest {
+		return r.number > 0
+	}
+	if r.Out {
+		return d.Against != nil || slices.ContainsFunc(d.With, func(o *Rule) bool { return s.Stops(r, o) })
 	}
 	if r.number == 0 {
 		return false
@@ -657,7 +673,7 @@ func (s Step) same(o Step) bool {
 // request, before are the steps it did already: they are not told again, or a
 // set($n, not $n) would switch twice.
 func (s *Set) Steps(d *Decision, before ...Step) (out []Step) {
-	if d.Left != nil || !d.Sure() {
+	if d.Left != nil && d.Left.only == "" || !d.Sure() {
 		return nil
 	}
 	rules := slices.Clone(d.All)
@@ -701,7 +717,7 @@ func (s *Set) Decide(c *Case) (d Decision) {
 		case Maybe:
 			d.Open = append(d.Open, r)
 		default:
-			if r.Out {
+			if r.Out && !s.contest {
 				return Decision{Left: r}
 			}
 			if r.all {
@@ -717,7 +733,25 @@ func (s *Set) Decide(c *Case) (d Decision) {
 		}
 	}
 	d.not = s.beaten(fitting, ask)
+	all := append(list, c.Outs...)
+	list, by := s.withoutStopped(all)
 	v := s.choose(list, ask)
+	if v.one == nil && by != nil || v.one != nil && v.one.Out {
+		if d.Left = v.one; v.one == nil {
+			d.Left = by
+		} else {
+			d.All, d.not = nil, nil
+		}
+		d.stopped = func(r *Rule) bool {
+			return slices.ContainsFunc(all, func(o *Rule) bool { return o.Out && s.Stops(o, r) })
+		}
+		for _, r := range d.Open {
+			if r.Excludes() && !d.stopped(r) {
+				d.waiting = append(d.waiting, r)
+			}
+		}
+		return d
+	}
 	d.One, d.With, d.Against, d.args = v.one, v.with, v.against, v.args
 	for _, r := range d.Open {
 		if s.waits(r, &d, ask) {
@@ -726,6 +760,25 @@ func (s *Set) Decide(c *Case) (d Decision) {
 	}
 	if v.waits {
 		d.waiting = append(d.waiting, d.One)
+	}
+	if s.contest && d.One != nil {
+		could := slices.DeleteFunc(slices.Concat(c.CouldLeave, d.Open), func(o *Rule) bool { return o.only == "" || !s.Stops(o, d.One) })
+		if len(could) > 0 {
+			rest, _ := s.withoutStopped(append(could, all...))
+			w := s.choose(rest, ask)
+			below := Decision{One: w.one, With: w.with, Against: w.against}
+			for _, r := range d.Open {
+				if r.does != "" && r.does != d.One.does && s.waits(r, &below, ask) {
+					d.waiting = append(d.waiting, r)
+				}
+			}
+			switch {
+			case w.against != nil:
+				d.One, d.With, d.Against, d.args = w.one, w.with, w.against, w.args
+			case w.one != nil && w.one.does != d.One.does:
+				d.waiting = append(d.waiting, w.one)
+			}
+		}
 	}
 	return d
 }
@@ -907,18 +960,24 @@ func (s *Set) Fitting(c *Case, action string) (out []*Rule) {
 // LeavesOut asks the lines with ! alone: the one that certainly fits, and those
 // that could once more is known. The place can ask them with less that is known
 // than the others (Case), for a line that leaves out opens a way.
-func (s *Set) LeavesOut(c *Case) (left *Rule, open []*Rule) {
+//
+// fit are those that certainly fit, where another line could come before them: for that
+// Decide gets them as Case.Outs, and left is nil then.
+func (s *Set) LeavesOut(c *Case) (left *Rule, open, fit []*Rule) {
 	ask := &asking{Case: c}
 	for _, i := range s.outside.near(c.Names) {
 		r := s.leaving[i]
 		switch s.fits(r, ask) {
 		case YesSure:
-			return r, nil
+			if !s.contest {
+				return r, nil, nil
+			}
+			fit = append(fit, r)
 		case Maybe:
 			open = append(open, r)
 		}
 	}
-	return nil, open
+	return nil, open, fit
 }
 
 // Could are the rules that do this action ("": any) and could fit, whatever
@@ -975,7 +1034,10 @@ func (r *Rule) Key() string {
 		}
 		b.WriteString(" " + d.String())
 	}
-	if r.priority != 0 {
+	if r.Out && r.priority <= MaxPriority { // else it stands above all, as before 2.2
+		b.WriteString(" " + exclude + " " + r.only)
+	}
+	if r.priority != 0 && r.priority <= MaxPriority {
 		b.WriteString(" " + strconv.Itoa(r.priority))
 	}
 	return b.String()

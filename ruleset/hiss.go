@@ -111,7 +111,7 @@ func SettersOf(set *hiss.Set, texts []string) *Rules {
 	}
 	var rules []*hiss.Rule
 	for _, r := range set.Rules {
-		if r.Out || r.Trigger != "time" && r.Does("set") != nil {
+		if r.Out || r.Trigger != "time" && r.Does("set") != nil || r.Excludes() && set.Contested() {
 			rules = append(rules, r)
 		}
 	}
@@ -128,10 +128,11 @@ func (d *Rules) LookedUp(s *Sessions, policy int, device string, names []string,
 	p := d.hiss
 	for _, on := range []string{"lookup", "connect"} {
 		a := p.ask(policy, Flow{Device: device, Names: names, Sessions: s, Facts: facts})
-		if left, _ := a.leaves(names); left {
+		left, _, fit := a.leaves(names)
+		if left {
 			return set
 		}
-		a.c.Trigger = on
+		a.c.Trigger, a.c.Outs = on, fit
 		x := p.set.Decide(&a.c)
 		values := p.values(a, p.set.Steps(&x))
 		if len(values) == 0 {
@@ -420,11 +421,13 @@ func (a *asked) fact(fact string, in map[string]*hiss.Node) (v hiss.Value, ok bo
 // certain with the address, the list of a network or an extension as something
 // not known, where the other rules take that for a no: !not 10.0.0.0/8 leaves no
 // lookup out.
-func (a *asked) leaves(names []string) (left bool, open []*hiss.Rule) {
+//
+// fit are those that fit, where a rule could come before them (Case.Outs).
+func (a *asked) leaves(names []string) (left bool, open, fit []*hiss.Rule) {
 	c := a.outs()
 	c.Names = names
-	one, open := a.set.LeavesOut(&c)
-	return one != nil, open
+	one, open, fit := a.set.LeavesOut(&c)
+	return one != nil, open, fit
 }
 
 // outs is the case for the lines with !.
@@ -471,8 +474,9 @@ func (p *program) look(a *asked, f Flow) (v view) {
 	if len(f.Names) == 0 && len(f.Reverse) > 0 && p.steps.reverse {
 		p.reverse(a, &v)
 	}
-	if f.Lead.IsValid() && !f.PastDrops {
+	if f.Lead.IsValid() && !f.PastDrops && v.d.Left == nil {
 		c := a.c
+		c.Outs, c.CouldLeave = nil, nil // they are for where the connection was to go
 		if a.port = 0; v.d.One != nil && v.d.One.Does("redirect") != nil {
 			_, a.port = v.d.One.Does("redirect").Leads()
 		}
@@ -490,15 +494,19 @@ func (p *program) look(a *asked, f Flow) (v view) {
 // match is Match.
 func (p *program) match(policy int, f Flow) Answer {
 	a := p.ask(policy, f)
-	left, outs := a.leaves(f.Names)
+	left, outs, fit := a.leaves(f.Names)
 	if left {
 		return Answer{What: Leave}
 	}
+	a.c.Outs, a.c.CouldLeave = fit, outs
 	if f.PastDrops {
 		a.c.Without = "drop"
 	}
 	v := p.look(a, f)
 	if f.NoSteps {
+		if v.d.Left != nil {
+			return Answer{What: Leave}
+		}
 		return p.decided(&v.d)
 	}
 	open := append(outs, v.open...)
@@ -518,19 +526,24 @@ func (p *program) match(policy int, f Flow) Answer {
 		b.maybe = false
 		b.c.Ask, b.c.Call, b.c.Silent, b.c.Names = b.fact, b.call, b.silent, f.Names
 		a = &b
+		_, a.c.CouldLeave, _ = a.leaves(f.Names)
 		v = p.look(a, f)
 	}
 	d := &v.d
 	f = v.f
 
 	out := p.unsure(a, &v, open, stop)
-	if out.What == None {
+	switch {
+	case out.What != None || v.d.Left != nil && out.Unsure != "":
+	case v.d.Left != nil:
+		out = Answer{What: Leave}
+	default:
 		unsure := out.Unsure
 		if out = p.decided(d); out.What == None {
 			out.Unsure = unsure
 		}
 	}
-	if !f.Lookup {
+	if !f.Lookup && out.What != Leave {
 		out = p.remember(a, d, f, out)
 	}
 	if f.Opening && f.Sessions != nil {
@@ -543,6 +556,9 @@ func (p *program) match(policy int, f Flow) Answer {
 // matters: what an extension says about r could change the decision. Nothing is
 // asked of a script when the answer is certain without it.
 func (a *asked) matters(r *hiss.Rule, v *view) bool {
+	if v.d.Left != nil { // only what it does not stop
+		return v.d.Left.Stops() != "" && r.Does("set") != nil || slices.Contains(v.d.Waiting(), r)
+	}
 	return r.Out || r.Does("set") != nil || v.d.One == nil || slices.Contains(v.d.Waiting(), r) || slices.Contains(v.lead.Waiting(), r) ||
 		a.keys[r] != "" && what(r) == what(v.d.One) // it says the same, and is kept (for:)
 }
@@ -638,6 +654,9 @@ func (p *program) unsure(a *asked, v *view, open []*hiss.Rule, stop *hiss.Rule) 
 		}
 	}
 	for _, r := range open {
+		if d.Stopped(r) {
+			continue
+		}
 		if w := what(r); !r.Out && w != "" && w != "drop" {
 			out.Unsure = p.text(r)
 			break
@@ -653,7 +672,9 @@ func (p *program) leads(a *asked, d *hiss.Decision, f Flow) *hiss.Rule {
 	if len(f.Names) == 0 {
 		return nil
 	}
-	named := func(r *hiss.Rule) bool { return slices.ContainsFunc(f.Names, r.Names) }
+	named := func(r *hiss.Rule) bool {
+		return slices.ContainsFunc(f.Names, r.Names) && (d.Left == nil || slices.Contains(d.Waiting(), r))
+	}
 	for _, r := range d.Open {
 		if w := what(r); w != "" && w != "drop" && named(r) {
 			return r
@@ -711,27 +732,33 @@ func (a *asked) dropsIn(n *hiss.Node) bool {
 // reverse adds what the names say that the address itself has. They count for a
 // line that leaves out and for rules with reverse_dns.
 func (p *program) reverse(a *asked, v *view) {
-	left, outs := a.leaves(v.f.Reverse)
+	left, outs, fit := a.leaves(v.f.Reverse)
 	if left {
 		v.f.Reverse, v.f.leftOut = nil, true
 		return
 	}
+	fit = append(fit, a.c.Outs...) // these are for the address
 	v.open = append(v.open, outs...)
 	if v.d.One != nil {
 		return
 	}
+	defer func() {
+		if !v.f.reverse && len(fit) > 0 {
+			v.f.Reverse, v.f.leftOut = nil, true
+		}
+	}()
 	c := a.c
 	c.Names = v.f.Reverse
 	fitting := p.set.Fitting(&c, "route")
 	for _, r := range p.set.Could(&c, "route") {
-		if r.Trigger != "connect" || !yes(r.Does("route").Arg("reverse_dns")) {
+		if r.Trigger != "connect" || !yes(r.Does("route").Arg("reverse_dns")) || slices.ContainsFunc(fit, func(o *hiss.Rule) bool { return p.set.Over(o, r) > 0 }) {
 			continue
 		}
 		if !slices.Contains(fitting, r) {
 			v.open = append(v.open, r)
 			continue
 		}
-		v.d.One, v.d.With, v.f.reverse = r, []*hiss.Rule{r}, true
+		v.d.Left, v.d.One, v.d.With, v.f.reverse = nil, r, []*hiss.Rule{r}, true
 		v.f.Names, a.c = v.f.Reverse, c
 		return
 	}
@@ -1187,9 +1214,11 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 	var steps []hiss.Step
 	for _, f.Dst = range addrs {
 		a.c.Addr = f.Dst
-		if left, _ := a.leaves(f.Names); left {
+		left, could, fit := a.leaves(f.Names)
+		if left {
 			continue
 		}
+		a.c.Outs, a.c.CouldLeave = fit, could
 		d := p.set.Decide(&a.c)
 		steps = append(steps, p.set.Steps(&d, steps...)...)
 		x := kept{f: f}
@@ -1411,10 +1440,11 @@ func (d *Rules) RoutesByLookup(policy int, f Flow) bool {
 	p := d.hiss
 	f = Flow{Device: f.Device, Names: f.Names, Sessions: f.Sessions, Facts: f.Facts} // as in looked
 	a := p.ask(policy, f)
-	if left, _ := a.leaves(f.Names); left {
+	left, could, fit := a.leaves(f.Names)
+	if left {
 		return false
 	}
-	a.c.Trigger = "lookup"
+	a.c.Trigger, a.c.Outs, a.c.CouldLeave = "lookup", fit, could
 	x := p.set.Decide(&a.c)
 	if r := blocks(&x); r != nil || what(x.One) != "route" {
 		return false
@@ -1424,11 +1454,13 @@ func (d *Rules) RoutesByLookup(policy int, f Flow) bool {
 
 func (p *program) refusesLookup(policy int, f Flow) (string, bool) {
 	a := p.ask(policy, f)
-	if left, _ := a.leaves(f.Names); left {
+	left, _, fit := a.leaves(f.Names)
+	if left {
 		return "", false
 	}
+	a.c.Outs = fit
 	x := p.set.Decide(&a.c)
-	if x.One != nil && what(x.One) != "drop" {
+	if x.Left != nil || x.One != nil && what(x.One) != "drop" {
 		return "", false // it comes before all that block
 	}
 	if !p.set.OldPolicy() {

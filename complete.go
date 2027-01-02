@@ -215,7 +215,7 @@ func (c *completer) operators(all bool) {
 
 func (c *completer) actions() {
 	on := c.triggers()
-	for _, a := range c.place.actions(c.old()) {
+	for _, a := range c.place.actions(c.old(), before22(c.src)) {
 		if !slices.ContainsFunc(on, func(t Trigger) bool {
 			can := t.actions(c.old())
 			return can != nil && !slices.Contains(can, a.Name) || a.On != nil && !slices.Contains(a.On, t.Name)

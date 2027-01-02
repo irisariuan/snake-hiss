@@ -87,7 +87,7 @@ The rest is no kind of its own:
 | **Named argument** | An argument with its name and a `:` in front. | `a.example -> drop(reply: pretend)` |
 | **Call** | The name of an action, a fact or a function with its parentheses. | `a.example and network("Home") -> drop(reply: pretend)` |
 | **Implicit call** | A call without the parentheses. It goes where nothing has to be given: `drop` and `drop()` are the same. | `a.example -> drop` |
-| **Exclusion** | A rule with `!` in front. What fits it is left out, whatever the other rules say: a site, an app, or in the MITM tab with a path only those requests. | `!bank.example` |
+| **Exclusion** | A rule that leaves something out with the action `exclude`: a site, an app, or in the MITM tab with a path only those requests. It comes before `drop`, `redirect` and `route`, so the connection goes to the other policies. In policy rules a line with a higher `prioritize` comes before it, in the MITM tab nothing does. `!` in front is its short form. | `bank.example -> exclude`, or `!bank.example` |
 | **Block** | The rules between `{` and `}` behind an `if` or an `else`. | `if network("Home") {`<br>`nas.example`<br>`}` |
 | **Sequence** | Lines that are done from top to bottom, each with what those before it made. All other lines have no order. | `var n = 0`<br>`sequence {`<br>`a.example -> set($n, 1)`<br>`b.example -> set($n, 2)`<br>`}` |
 | **Proof** | How Snake finds out that two lines never say different things at once, from all values that a variable can have. Without one they are refused. | `@place mitm {`<br>`var v = "a"`<br>`a.example -> replace("$v", "x"), replace("b", "y")`<br>`}` |
@@ -380,6 +380,7 @@ In policy rules:
 
 | Name | What it does | Arguments | Example |
 |---|---|---|---|
+| `exclude` | leaves it to the other policies: nothing of `drop`, `redirect`, `route` and `set` is done | `action`: with `route` only that is stopped, so a `drop` or `redirect` still counts | `a.example -> exclude`<br>`b.example -> exclude(route)` |
 | `drop` | blocks it | `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: 10m)` |
 | `redirect` | connects to another site or address | `to`, and with `else` where to if that fails. `port`: the port there | `a.example -> redirect(b.example else 192.0.2.1, port: 8443)` |
 | `route` | sends it through this policy | `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: 10m, share: global)` |
@@ -394,6 +395,7 @@ In MITM rules:
 
 | Name | What it does | Arguments | Example |
 |---|---|---|---|
+| `exclude` | keeps the site closed, or with a path leaves those requests as they are | | `a.example -> exclude` |
 | `inspect` | opens the site | | `a.example -> inspect` |
 | `drop` | blocks the request | | `a.example/ads -> drop` |
 | `record` | keeps the request and the answer in Activity | | `a.example -> record` |

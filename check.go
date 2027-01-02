@@ -78,6 +78,8 @@ type Action struct {
 	Fails bool
 	// New: it came with version 2.1, so a text in version 2 does not have it.
 	New bool
+	// New22: it came with version 2.2.
+	New22 bool
 	// Asked: only the name that was asked for counts, not those it is an alias
 	// of.
 	Asked bool
@@ -214,8 +216,9 @@ type Rule struct {
 	Trigger string
 	Minute  int // of the day, for on time(...)
 	Target  *Node
-	Out     bool
-	Do      []*Do
+	// Out: it is an exclusion, written with ! or with exclude. It has no Do.
+	Out bool
+	Do  []*Do
 	// Pos and End are where it stands in the text, and Part is which of the
 	// texts that is (Join).
 	Pos, End int
@@ -227,6 +230,7 @@ type Rule struct {
 	does     string // the action of it that excludes others, "": none
 	number   int    // and its number
 	priority int    // what prioritize says
+	only     string // of an exclusion: the one action that it stops, "": all
 	all      bool
 	asked    bool     // Action.Asked
 	can      *proof   // what the variables of its text can be
@@ -253,6 +257,8 @@ type Set struct {
 	// leaving are the rules with !, found by outside.
 	leaving []*Rule
 	outside index
+	// contest: a line can come before one that leaves something out.
+	contest bool
 	// whole is the set that these rules were joined to.
 	whole *Set
 	// shared are the vars that the rules of the other place have too.
@@ -371,13 +377,18 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	c.prove()
 	c.collide()
 	c.set.index = newIndex(c.set.Rules)
+	signs := 0 // the lines with !
 	for _, r := range c.set.Rules {
 		if r.Out {
 			c.set.leaving = append(c.set.leaving, r)
+			if src[r.Pos] == '!' {
+				signs++
+			}
 		}
 	}
+	c.set.contest = c.set.contested()
 	c.set.outside = newIndex(c.set.leaving)
-	c.set.Lost = outs > len(c.set.leaving)+c.outs || broken && (c.outIf || c.placed && outs > 0)
+	c.set.Lost = outs > signs+c.outs || broken && (c.outIf || c.placed && outs > 0) || !c.pre22 && len(c.errs) > 0 && excludesIn(src)
 	for _, e := range c.errs {
 		if e, ok := e.(*Error); ok {
 			e.Text = shown(e.Text)
@@ -430,6 +441,7 @@ func joined(sets []*Set, err error) (*Set, error) {
 		s.whole = out
 	}
 	out.index, out.outside = newIndex(out.Rules), newIndex(out.leaving)
+	out.contest = out.contested()
 	return out, err
 }
 
@@ -443,6 +455,7 @@ func (s *Set) Having(rules []*Rule) *Set {
 		}
 	}
 	out.outside = newIndex(out.leaving)
+	out.contest = out.contested()
 	return out
 }
 
@@ -796,7 +809,7 @@ func (c *checker) fact(name string) *Fact {
 }
 
 func (c *checker) action(name string) *Action {
-	if i := slices.IndexFunc(c.place.Actions, func(a Action) bool { return a.Name == name && !(a.New && c.old) }); i >= 0 {
+	if i := slices.IndexFunc(c.place.Actions, func(a Action) bool { return a.Name == name && !(a.New && c.old || a.New22 && c.pre22) }); i >= 0 {
 		return &c.place.Actions[i]
 	}
 	return nil
@@ -1396,6 +1409,7 @@ func both(a, b *Node) *Node {
 
 func (c *checker) actions(r *Rule, do []*Do) error {
 	if r.Out {
+		r.priority, r.number = c.leaving()
 		return nil
 	}
 	if len(do) == 0 {
@@ -1446,7 +1460,13 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 	for _, d := range all {
 		a := c.action(d.Name)
 		if a == nil {
-			return errAt(d.tok, "%q is nothing that can be done here (%s)", d.Name, join(c.place.actions(c.old), func(a Action) string { return a.Name }))
+			return errAt(d.tok, "%q is nothing that can be done here (%s)", d.Name, join(c.place.actions(c.old, c.pre22), func(a Action) string { return a.Name }))
+		}
+		if d.Name == exclude {
+			if err := c.exclusion(r, d, all); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := c.chained(d); err != nil {
 			return err
@@ -1521,7 +1541,7 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 			r.does, r.number = a.Name, a.Number
 		}
 	}
-	if len(r.Do) == 0 && len(all) > 0 {
+	if len(r.Do) == 0 && len(all) > 0 && !r.Out {
 		return errAt(all[0].tok, "prioritize goes with something to do, as in %s, prioritize(10)", c.place.Default)
 	}
 	return nil

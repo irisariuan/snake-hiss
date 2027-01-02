@@ -279,7 +279,7 @@ func (c *conn) excludes(a *answers) bool {
 	}
 	at := c.ask(nil, "")
 	c.hear(at, a, watches)
-	left, open := c.set.LeavesOut(at)
+	left, open, _ := c.set.LeavesOut(at)
 	return left != nil || slices.ContainsFunc(open, func(r *hiss.Rule) bool {
 		if !r.Calls() {
 			return !c.asks[r]

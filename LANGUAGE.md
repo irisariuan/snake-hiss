@@ -745,18 +745,18 @@ names and functions stand for: once that is used up, the later lines that use a
 
 ## Which rule wins
 
-`!` stands above all: it leaves the site to other policies. Then, in a text in version 2.1,
-the lines have **no order**. Where two that fit do not go together, these are compared, one
+From version 2.1 on the lines have **no order**. Where two that fit do not go together, these are compared, one
 after the other, and the higher one counts:
 
 ```
 prioritize(N)  ─▶  number of the action  ─▶  smaller site  ─▶  else: refused
-you write it       drop 30, redirect 20,     www.a.example
-0 without it       route 10                  in a.example
+you write it       exclude 40, drop 30,      www.a.example
+0 without it       redirect 20, route 10     in a.example
 ```
 
 | In policy rules | Built-in number | In MITM rules | Built-in number |
 |---|---|---|---|
+| `exclude`, `!` | 40 | `exclude`, `!` | above all |
 | `drop` | 30 | `drop` | 40 |
 | `redirect` | 20 | `fake` | 30 |
 | `route` | 10 | `rewrite` | 20 |
@@ -773,6 +773,15 @@ a.example        -> redirect(x.example)
 www.a.example    -> redirect(y.example)     # the smaller site: it counts here
 ```
 
+- **Leaving out.** `bank.example -> exclude` leaves the site to the other policies, and
+  `!bank.example` is the short form of exactly that. `exclude(route)` takes
+  away only the `route` lines that it comes before, and the rest is decided as if they were
+  not there. In
+  version 2.2 a line of yours can come before it, as
+  `login.bank.example -> route, prioritize(1)`. Up to 2.1, and in the MITM tab in every
+  version, `!` stands above all: what stays closed there cannot be changed, so `prioritize`
+  does not go with it. What an earlier rule still holds with `for:` does not count for a site
+  that is left out.
 - `prioritize` takes a whole number from -1000 to 1000, and counts for its whole line. It
   compares lines and nothing else: the kill switch and the settings of a policy stand above.
 - **Smaller** is a name below another one, `=name`, a name in a group or pattern that it
