@@ -102,8 +102,8 @@ func (p *parser) some(n *Node) (*Node, error) {
 		if err != nil {
 			return nil, err
 		}
-		if out.Kids = append(out.Kids, k); len(out.Kids) > maxGroup {
-			return nil, errAt(n.tok, "the parentheses stand for more than %d names: write several lines", maxGroup)
+		if out.Kids = append(out.Kids, k); len(out.Kids) > p.most() {
+			return nil, tooManyOf(n.tok, p.most())
 		}
 	}
 	return out, nil
@@ -183,7 +183,7 @@ func items(n *Node) (out []*Node, ok bool) {
 func sitesOf(n *Node, out *[]*Node) bool {
 	for _, k := range n.Kids {
 		switch {
-		case len(*out) > maxGroup:
+		case len(*out) > maxSome:
 			return true
 		case k.Op == OpSite || k.Op == OpAddr || k.Op == OpNet:
 			*out = append(*out, k)
@@ -197,6 +197,10 @@ func sitesOf(n *Node, out *[]*Node) bool {
 // collect works out the items of "A"|$b. Those that are none are left out.
 func (c *checker) collect(n *Node, in *scope, depth int) (*Node, error) {
 	out := &Node{Op: opSome, tok: n.tok, late: n.late, m: newMatcher(more{})} // late: an item was none
+	most := maxGroup
+	if !c.pre22 {
+		most = maxSome
+	}
 	for _, k := range n.Kids {
 		v, err := c.expandValue(k, in, depth)
 		if err != nil {
@@ -211,9 +215,9 @@ func (c *checker) collect(n *Node, in *scope, depth int) (*Node, error) {
 		} else {
 			out.Kids = append(out.Kids, v)
 		}
-	}
-	if len(out.Kids) > maxGroup {
-		return nil, errAt(n.tok, "the parentheses stand for more than %d names: write several lines", maxGroup)
+		if len(out.Kids) > most {
+			return nil, tooManyOf(n.tok, most)
+		}
 	}
 	if len(out.Kids) == 0 {
 		return &Node{Op: opNone, Text: "none", tok: n.tok, m: newMatcher(more{})}, nil

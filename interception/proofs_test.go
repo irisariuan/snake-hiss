@@ -169,7 +169,7 @@ func TestProofsHold(t *testing.T) {
 	r := rand.New(rand.NewPCG(11, 4))
 	one := func(s ...string) string { return s[r.IntN(len(s))] }
 	cond := func() string {
-		return one("", "", " and $v == 'a'", " and $w != 'b'", " and $m", " and not $m", " and ($v == 'a' or $w == 'b')", " and method == POST", " and $v in ['a', 'c']")
+		return one("", "", " and $v == 'a'", " and $w != 'b'", " and $m", " and not $m", " and ($v == 'a' or $w == 'b')", " and method == POST", " and $v in ('a'|'c')")
 	}
 	setter := func() string {
 		return "a.example" + one("/1", "/2", "") + cond() + " -> set(" + one("$v, 'a'", "$v, 'b'", "$v, 'c'", "$w, 'b'", "$w, 'ab'", "$w, 'd'", "$w, $v", "$v, $w", "$m, true", "$m, not $m", "$w, param('q')") + ")"

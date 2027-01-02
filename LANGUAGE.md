@@ -59,7 +59,7 @@ var night = false
 
 on time(22:00) -> set($night, true), turn_on("Work VPN")
 on time(07:00) -> set($night, false)
-on time(08:30) and weekday in [sat, sun] and network("Home") -> turn_off("Work VPN")
+on time(08:30) and weekday in (sat|sun) and network("Home") -> turn_off("Work VPN")
 
 $night and games.example -> drop
 ```
@@ -126,11 +126,13 @@ the line, and each of the actions is done.
 ```
 var seen = false
 
-ads.example, track.example and port == 443, on lookup(cdn.example)
+ads.example, (track.example and port == 443), on lookup(cdn.example)
   -> drop(for: 10m), set($seen, true)
 ```
 
-- A condition belongs to its own trigger: port 443 counts for `track.example` only.
+- A condition belongs to its own trigger: port 443 counts for `track.example` only. From
+  version 2.2 on it stands in parentheses with it, as nobody reads `a.example, b.example and
+  port == 443` in one way only. For both sites it is `a.example|b.example and port == 443`.
 - Triggers of different kinds may share a line. Each action must make sense for
   every one of them, or the line is refused.
 - The actions are done from left to right. Two that cannot both be done, such as
@@ -364,6 +366,34 @@ if $guests {
 }
 ```
 
+### Several things
+
+From version 2.2 on each sign for "several" means one thing:
+
+| Sign | It means | |
+|---|---|---|
+| `,` | a rule for each; also between arguments and actions | `a.example, b.example -> drop` |
+| `\|` | any of these sites or values | `(a.example\|b.example) and port == (80\|443)` |
+| `[ ]` | all of these, in this order | `header: ["A: 1", "B: 2"]` |
+| `or` | one of these conditions has to fit | `a.example or app("Slack")` |
+
+- `|` makes one site or value out of several, so it comes before all else:
+  `not a.example|b.example and port == 443` is `not (a.example|b.example) and port == 443`.
+  Parentheses around it are only needed where something is glued to it, as `(www|api).example.com`.
+- `x == (a|b)` is so if `x` is one of them, and `x != (a|b)` if it is none of them. A range goes
+  with `in`: `status in (404|500..599)`. `contains` and `matches` take several too.
+- A function is called once for each of several values, see below, so `!=` is refused for a
+  parameter that takes several: write `==` there and `not f(80|443)`. The same
+  goes for a `not` in it: `not port == $n` there is so for every port.
+- A `const` can stand for several: `const web = (80|443)`. Whether these are sites or values
+  is known where it is used.
+- At most 1000 sites or values stand between `|`.
+- Refused, each with the form that is meant: `or` between two sites, `[80, 443]` for any of
+  these, and a comma beside an `and` without parentheses.
+
+Version 2.1 writes `port in [80, 443]` for any of these, and takes `or` between sites and
+`a.example, b.example and port == 443`. Changing a text to 2.2 writes all of it anew.
+
 ### One of several values
 
 From version 2.1 on `FUNC("A"|"B")` is `FUNC("A") or FUNC("B")`, so `not FUNC("A"|"B")` is neither of them.
@@ -549,8 +579,8 @@ shop.example and request_url contains '/a*b' -> record
 
 ```
 games.example and time in 22:00..07:00 -> drop
-work.example and weekday in [sat, sun] -> drop
-(mail.example or chat.example) and not network("Home") -> route
+work.example and weekday in (sat|sun) -> drop
+(mail.example|chat.example) and not network("Home") -> route
 example.com and port == 8443 and protocol == tcp -> drop
 
 if connected(video.example) {
@@ -561,13 +591,13 @@ if connected(video.example) {
 <!-- check: interception -->
 
 ```
-shop.example/api/*/orders and method in [POST, PUT] -> record
+shop.example/api/*/orders and method in (POST|PUT) -> record
 shop.example and response_header("Content-Type") matches "text/html*"
   -> replace("Buy", "Look"), append("<p>changed</p>")
 (a.example|b.example)/old -> fake("gone", status: 410)
 ```
 
-- `in` takes a list, a range or both: `[400..499, 503]`. A range of times can go
+- `in` takes several values, a range or both: `(400..499|503)`; in version 2.1 `[400..499, 503]`. A range of times can go
   past midnight; any other goes from the lower to the higher.
 - `night_of == fri` is the night that begins on Friday: from noon on Friday to noon on
   Saturday. So `night_of == fri and time in 22:00..07:00` holds on Saturday at 01:00, and not
@@ -819,7 +849,7 @@ editor shows a note on it then, and the text can be saved as it is:
 
 | Line | What the note says |
 |---|---|
-| `a.example, b.example and port == 443 -> route` | The port is for `b.example` only. |
+| `a.example, b.example and port == 443 -> route` | In version 2.1: the port is for `b.example` only. |
 | `$mode == "x" -> drop`, and nothing ever gives `$mode` that value | The line never counts. |
 | `www.a.example -> route` and `a.example -> drop` | `route` never counts there. |
 | `a.example -> route` and `ads.a.example -> drop` | How many lines can block a part of this, with up to three of them. |
@@ -988,7 +1018,8 @@ version 2.1.
   [VERSION-2.1.md](VERSION-2.1.md). A text with `@rules 2` stays as it is, and what it does not
   have yet is refused there with a hint.
 - `@rules 2.2` is being built, and no app takes it yet. It means all that `@rules 2.1` does, and
-  has [calculations](#calculating).
+  has [calculations](#calculating). All that came with it is listed in
+  [VERSION-2.2.md](VERSION-2.2.md).
 
 ### From version 2 to version 2.1
 

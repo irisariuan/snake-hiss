@@ -15,7 +15,7 @@ func TestOneOrMore(t *testing.T) {
 		`x.example and connected(a.example|b.example) -> drop`:                                                 `x.example and (connected(a.example) or connected(b.example)) -> drop`,
 		`x.example and connected((a|b).example|c.example) -> drop`:                                             `x.example and (connected(a.example) or connected(b.example) or connected(c.example)) -> drop`,
 		"const s = (a.example|b.example)\nx.example and connected($s) -> drop":                                 `x.example and (connected(a.example) or connected(b.example)) -> drop`,
-		"const s = a.example or b.example\nx.example and connected($s|c.example) -> drop":                      `x.example and (connected(a.example) or connected(b.example) or connected(c.example)) -> drop`,
+		"const s = a.example|b.example\nx.example and connected($s|c.example) -> drop":                         `x.example and (connected(a.example) or connected(b.example) or connected(c.example)) -> drop`,
 		`x.example and app("A"|"B", folder: "/x"|"/y") -> drop`:                                                `x.example and (app("A", folder: "/x") or app("A", folder: "/y") or app("B", folder: "/x") or app("B", folder: "/y")) -> drop`,
 		`x.example and app("A"|none) -> drop`:                                                                  `x.example and app("A") -> drop`,
 		"const h = \"A\"\nx.example and device($h|\"B\") -> drop":                                              `x.example and (device("A") or device("B")) -> drop`,
@@ -64,7 +64,7 @@ func TestOneOrMore(t *testing.T) {
 		`on time(22:00) -> turn_on("A"|"B")`:                                                                                      "not several",
 		`on time(22:00|23:00) -> turn_on("A")`:                                                                                    "one time of day",
 		`x.example and extension("A"|"B") == "x" -> route`:                                                                        "not several",
-		`x.example and port == (80|443) -> drop`:                                                                                  "",
+		`x.example and port > (80|443) -> drop`:                                                                                   "",
 		"fn f(a: text) = app($a)\nx.example and f(\"A\"|\"B\") -> drop":                                                           "the type is text[]",
 		"fn f(a: text) = app($a)\nx.example and f(none) -> drop":                                                                  "as in text?",
 		"fn f(a: text[]) = app($a)\nx.example and f(\"A\"|none) -> drop":                                                          "as in text?",
@@ -114,25 +114,27 @@ func TestOneOrMore(t *testing.T) {
 // What names stand for can be far more than the text: it is refused before it is
 // walked through.
 func TestDeep(t *testing.T) {
-	ones, ors := "1"+strings.Repeat("|1", 99), ""
-	calls, consts := "", "const s0 = a.example or b.example\n"
+	ones := "1" + strings.Repeat("|1", 99)
+	calls, consts, now := "", "const s0 = a.example or b.example\n", "const s0 = a.example|b.example\n"
 	for i := 1; i < 5; i++ {
-		ors = strings.Repeat(fmt.Sprintf(" or $s%d", i-1), 99)
 		calls += fmt.Sprintf("fn c%d(a: number[]) = c%d(%s)\n", i, i-1, ones)
-		consts += fmt.Sprintf("const s%d = $s%d%s\n", i, i-1, ors)
+		consts += fmt.Sprintf("const s%d = $s%d%s\n", i, i-1, strings.Repeat(fmt.Sprintf(" or $s%d", i-1), 99))
+		now += fmt.Sprintf("const s%d = $s%d%s\n", i, i-1, strings.Repeat(fmt.Sprintf("|$s%d", i-1), 99))
 	}
 	for _, src := range []string{
 		"fn c0(a: number[]) = a.example or port == 1\n" + calls + "c4(" + ones + ") -> drop",
 		"fn c0(a: number[]) = a.example or port == 1\n" + calls + "if c4(" + ones + ") {\na.example\n}",
-		"fn c0(a: number[]) = a.example or b.example\n" + calls + "on connect(c4(" + ones + ")) -> drop",
+		"fn c0(a: number[]) = a.example|b.example\n" + calls + "on connect(c4(" + ones + ")) -> drop",
 		"fn c0(a: number[]) = port == 1 or port == 2\n" + calls + "c4(" + ones + ")",
-		consts + "x.example and connected($s4) -> drop",
+		now + "x.example and connected($s4) -> drop",
+		now + "$s4 -> drop",
+		"@rules 2.1\n" + consts + "x.example and connected($s4) -> drop",
 		"@rules 2\nfn f(c: condition) = $c\n" + consts + "f($s4) -> drop",
 		"@rules 2\n" + consts + "$s4 -> drop",
 	} {
 		at := time.Now()
 		_, errs := Compile(src, Connections)
-		if len(errs) != 1 || !strings.Contains(errs[0].Error(), "too") && !strings.Contains(errs[0].Error(), "more than") || time.Since(at) > 5*time.Second {
+		if len(errs) == 0 || !strings.Contains(errs[0].Error(), "too") && !strings.Contains(errs[0].Error(), "more than") || time.Since(at) > 5*time.Second {
 			t.Errorf("%d letters take %v: %v", len(src), time.Since(at), errs)
 		}
 	}

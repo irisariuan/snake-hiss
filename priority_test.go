@@ -37,7 +37,7 @@ func TestPriority(t *testing.T) {
 	sites := []string{"a.example", "www.a.example", "=a.example", "*.a.example", "x.www.a.example", "b.example", "~a.ex", "**", "**.b.example", "192.0.2.0/24", "192.0.2.7", "(a|b).example", ""}
 	// how small a site is, for the names below. Two that are as small are the same here.
 	size := map[string]int{"": 0, "**": 1, "~a.ex": 2, "a.example": 3, "b.example": 3, "(a|b).example": 3, "*.a.example": 4, "**.b.example": 4, "=a.example": 5, "www.a.example": 5, "x.www.a.example": 6, "192.0.2.0/24": 3, "192.0.2.7": 4}
-	conds := []string{"", "", "port == 443", "port == 80", "port in [80, 443]", "port > 100", "not port == 443", "protocol == tcp", "protocol != tcp"}
+	conds := []string{"", "", "port == 443", "port == 80", "port in (80|443)", "port > 100", "not port == 443", "protocol == tcp", "protocol != tcp"}
 	acts := []string{"route", "drop", "redirect(x.test)", "redirect(y.test)", "drop(reply: pretend)", "drop(reply: refuse)", "drop(dns: true)"}
 	names := []string{"a.example", "www.a.example", "x.www.a.example", "b.example", "z.b.example", "c.test"}
 	type line struct {
@@ -169,7 +169,7 @@ func TestPrioritize(t *testing.T) {
 		{"const n = 10\na.example -> drop\na.example -> prioritize($n), route", ""},
 		{"fn first() = -> route, prioritize(5)\na.example -> first()\na.example -> drop", ""},
 		{"a.example -> redirect(x.test)\nwww.a.example -> redirect(y.test)", ""},
-		{"a.example and port == 443 -> redirect(x.test)\na.example and port in [80, 8000..9000] -> redirect(y.test)", ""},
+		{"a.example and port == 443 -> redirect(x.test)\na.example and port in (80|8000..9000) -> redirect(y.test)", ""},
 		{"if port == 443 {\na.example -> redirect(x.test)\n} else {\na.example -> redirect(y.test)\n}", ""},
 		{"a.example and time in 22:00..07:00 -> redirect(x.test)\na.example and time in 08:00..12:00 -> redirect(y.test)", ""},
 		{"~ads and not a.example -> redirect(x.test)\nwww.a.example -> redirect(y.test)", ""},

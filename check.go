@@ -324,6 +324,8 @@ type checker struct {
 	have      Extensions
 	saved     map[Error]bool   // is in Set.OnSave
 	lone      map[*Node]*Node  // what alone made
+	anys      map[*Node]*Node  // see anyOf
+	forSites  map[*Node]bool   // see standsForSites
 	calls     map[*Node]bool   // an extension is asked in it
 	rights    map[*Node]*Node  // the values that answers are compared with
 	whole     bool             // it has the rules of both places
@@ -354,7 +356,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	if !whole {
 		main = place
 	}
-	c := &checker{dated: !old && (strings.Contains(src, "weekday") || strings.Contains(src, "night_of")), place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, pre22: before22(src), whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
+	c := &checker{dated: !old && (strings.Contains(src, "weekday") || strings.Contains(src, "night_of")), place: place, consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}, uses: map[string]*used{}, have: have, saved: map[Error]bool{}, lone: map[*Node]*Node{}, anys: map[*Node]*Node{}, rights: map[*Node]*Node{}, calls: map[*Node]bool{}, errs: errs, old: old, pre22: before22(src), whole: whole, src: src, seen: map[string]*Rule{}, made: map[made]*Node{}, lists: map[listed]Value{}, free: map[*Node]bool{},
 		set: &Set{place: place, old: []bool{old}, Vars: map[string]Value{}}}
 	if place.Check != nil {
 		c.more = place.Check()
@@ -371,6 +373,17 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 		c.set.shared = map[string]bool{}
 		for name := range c.set.Vars {
 			c.set.shared[name] = true
+		}
+	}
+	if !c.pre22 {
+		told := map[*Node]bool{}
+		for _, list := range [][]*stmt{stmts, names} {
+			c.siteOrs(list, func(x orOf) {
+				if !told[x.n] {
+					told[x.n] = true
+					c.fail(errAt(x.n.tok, "or joins conditions: between sites goes |, as in (a.example|b.example)"))
+				}
+			})
 		}
 	}
 	c.rules(stmts, nil, nil)
@@ -680,6 +693,9 @@ func (c *checker) stands(st *stmt) (err error) {
 			if !c.old && c.known(p.name) { // else a default could mean either
 				return errAt(p.tok, "there is already something called %s", p.name)
 			}
+		}
+		if x := c.noneOfSeveral(st); x != nil {
+			return errAt(x.tok, "the function counts for each value of %s by itself, so != would fit as soon as one of them is another: write == here, and not in front of the function", x.String())
 		}
 		return st.each(func(as func(p param) string, result string) error { return c.standsAs(st, as, result) })
 	}
@@ -2085,6 +2101,9 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 			return nil, err
 		}
 	}
+	if n.Op == opSome && !c.pre22 {
+		return c.someSites(n, in, depth)
+	}
 	if n.Op == opSome || n.Op == opNone {
 		return asOr(n)
 	}
@@ -2222,11 +2241,21 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 	if l.m == nil { // it was known when saving
 		return nil, errAt(left.tok, onlyFacts)
 	}
+	var right *Node
+	if !c.pre22 {
+		if right, err = c.expandValue(n.Kids[1], in, depth); err != nil {
+			return nil, err
+		}
+		if out, err := c.anyOf(n, right, in, depth); out != nil || err != nil {
+			return out, err
+		}
+	}
 	if l.m.asks || l.Op == OpCall {
 		// What is wrong with the value is so whatever the extension answers.
-		right, err := c.expandValue(n.Kids[1], in, depth)
-		if err != nil {
-			return nil, err
+		if right == nil {
+			if right, err = c.expandValue(n.Kids[1], in, depth); err != nil {
+				return nil, err
+			}
 		}
 		k := listed{right, ""}
 		v, had := c.lists[k]
@@ -2262,9 +2291,10 @@ func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
 	if l.m.fact != nil {
 		words = l.m.fact.Words
 	}
-	right, err := c.expandValue(n.Kids[1], in, depth)
-	if err != nil {
-		return nil, err
+	if right == nil {
+		if right, err = c.expandValue(n.Kids[1], in, depth); err != nil {
+			return nil, err
+		}
 	}
 	v, ok := c.lists[listed{right, left.Text}]
 	if !ok {
@@ -2331,6 +2361,9 @@ func (c *checker) comparedTo(n, l, right *Node, v Value) (*Node, error) {
 	is := func(kinds ...Kind) bool { return slices.Contains(kinds, want) }
 	switch {
 	case (n.Text == "in") != (v.List != nil || v.Range):
+		if !c.pre22 {
+			return nil, errAt(right.tok, "in goes with several values or a range, as in in (GET|POST) or in 400..499")
+		}
 		return nil, errAt(right.tok, "in goes with a list or a range, as in in [GET, POST] or in 400..499")
 	case n.Text == "matches" && !is(Text, Word):
 		return nil, errAt(left.tok, "%s is a %s: matches goes with a text; write %s in 400..499 for several", name, want, name)

@@ -219,7 +219,7 @@ func TestUseMistakes(t *testing.T) {
 	if _, errs := CompileWith(strings.Replace(usesAll, "\n", "\n@place mitm\n", 1)+"on lesson_done -> set($bonus, true)", Interception, kids(t)); !strings.Contains(texts(errs), "rules of a policy") {
 		t.Error("a trigger in the MITM tab:", errs)
 	}
-	for _, s := range []string{"fn use(x: site) = $x\nuse(a.example) -> drop", "const use = a.example\n$use -> drop", "fn use() = a.example\nuse and port == 443 -> drop", "fn use(x: site) = $x\n(\nuse(a.example)\nor b.example) -> drop", "fn use() = a.example\n(\nuse or b.example) -> drop"} {
+	for _, s := range []string{"fn use(x: site) = $x\nuse(a.example) -> drop", "const use = a.example\n$use -> drop", "fn use() = a.example\nuse and port == 443 -> drop", "fn use(x: site) = $x\n(\nuse(a.example)\nor app('x')) -> drop", "fn use() = a.example\n(\nuse or app('x')) -> drop"} {
 		must(t, s, Connections)
 		must(t, "@rules 2.1\n"+s, Connections)
 	}

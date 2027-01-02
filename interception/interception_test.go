@@ -356,7 +356,7 @@ func TestRefuses(t *testing.T) {
 		"a.example -> slow(delay: 5m)":                                                   "one minute",
 		"a.example -> fake('a', status: 700)":                                            "status must",
 		"a.example/x -> rewrite('/a/../b')":                                              "",
-		"(a.example/x or b.example/y) -> rewrite('/c')":                                  "each path",
+		"(a.example/x|b.example/y) -> rewrite('/c')":                                     "each path",
 		`a.example -> rewrite("https://$host/x")`:                                        "only the path",
 		"a.example -> replace('', 'b')":                                                  "write the text",
 		"a.example -> remove(/a*/)":                                                      "",

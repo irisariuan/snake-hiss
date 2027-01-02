@@ -16,6 +16,7 @@ The one list of what `@rules 2.2` brings. What a word means stands in the
 | 9 | A function for values of any type | `fn same<T: text\|number>(a: T, b: T): condition = $a == $b` |
 | 10 | Calculations: `+ - *` between numbers, and 17 functions | `$n + 1`, `lowercase($name)`: see [Calculating](LANGUAGE.md#calculating) and [Functions](GLOSSARY.md#functions) |
 | 11 | Leaving out is an action | `bank.example -> exclude`, `!bank.example` for short |
+| 12 | One sign for each "several" | `,` a rule for each, `\|` any of these, `[ ]` all of these, `or` joins conditions |
 
 ```
 @rules 2.2
@@ -231,11 +232,33 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | **On a router** | `exclude` for names. `exclude(route)`, and a line that comes before an exclusion it can meet, are refused with the reason. |
 | **From 2.1** | `!SITE` stays. If a line of the text has a `prioritize` above 0, it becomes `SITE -> exclude, prioritize(N)` with the highest of these numbers, so that it still stands above them. |
 
+## 12. One sign for each "several"
+
+| Sign | Means | In 2.1 |
+|---|---|---|
+| `,` | a rule for each; also between arguments and actions | the same |
+| `\|` | any of these sites or values: `a.example\|b.example`, `port == (80\|443)` | only in `( )`, and never behind a comparison |
+| `[ ]` | all of these, in this order: `header: ["A: 1", "B: 2"]` | also any of these, behind `in` |
+| `or` | joins conditions: `a.example or app("Slack")` | also sites |
+
+| | |
+|---|---|
+| **How close** | `\|` makes one site or value, so it comes before `not`, a comparison, `and` and `or`. |
+| **Comparing** | `==` with several is "one of them", `!=` "none of them", `in` also takes ranges: `status in (404\|500..599)`. `contains` and `matches`: one of them fits. `<` and `>` take one value. |
+| **Behind `in` alone** | a name can stand there, whether it is for one value or several: `port in $web`. |
+| **A `const`** | `const web = (80\|443)`. What it holds is known where it is used. |
+| **Comma and `and`** | `a.example, b.example and port == 443` is refused, as people read it in two ways. It is `a.example, (b.example and port == 443)`, or `a.example\|b.example and port == 443`. So also for `(on time(22:00) and weekday == fri)`. |
+| **Refused** | `or` between two sites, `[ ]` for any of these, a condition beside `\|`; each with the form that is meant. |
+| **How many** | 1000 between `\|`, where 2.1 took 100. |
+| **From 2.1** | all of it is written anew: `in [80, 443]` as `in (80\|443)`, `in [80]` as `== 80`, `in [400..499]` as `in 400..499`, `or` between sites as `\|`, with sites that stood apart side by side, and parentheses around a trigger with `and` beside a comma. No form have: more than 1000 sites or values in one place, a `const` with a list that stands behind `in` and is also given to an action, and `!=` in a function with a parameter for several (see below). Such a policy stays in 2.1, and the page says which line. |
+| **In a function** | One with a parameter for several, as `n: number[]`, counts for each of them by itself, so `f(80\|443)` is `f(80) or f(443)` (standard 16). `port != $n` in it would fit every port and is refused: `port == $n`, with `not f(80\|443)`. |
+
 ## Checked against the standards
 
 | # | |
 |---|---|
 | 2 | `app("Slack")` means the same in every block. A bare `Slack` in this one alone would not. |
+| 2, 3 | Each of `,`, `\|`, `[ ]` and `or` has one meaning, and each meaning one sign. |
 | 3 | The block for routes keeps its name `@place policy`. `@place route` would be a second name for it, and it also holds `drop` and `redirect`. |
 | 8 | Leaving a block out never makes a rule of another one count for more than is written there. |
 | 12 | What a device cannot do is off and says so. |

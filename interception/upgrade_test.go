@@ -28,7 +28,7 @@ func TestUpgradeMeansTheSame(t *testing.T) {
 	}
 	cond := func() string {
 		return one("a.example", "a.example", "~exam", "b.example", "a.example/x", "a.example and method == GET", "a.example and method == POST", "a.example and status == 200", "a.example and status == 404",
-			"not b.example", "a.example, b.example", "a.example and $v == 1", "a.example or b.example", "a.example and response_body contains "+word())
+			"not b.example", "a.example, b.example", "a.example and $v == 1", "a.example|b.example", "a.example and response_body contains "+word())
 	}
 	n := 6000
 	if testing.Short() {

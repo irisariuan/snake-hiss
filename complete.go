@@ -204,7 +204,11 @@ func (c *completer) goesOn() {
 }
 
 func (c *completer) operators(all bool) {
-	for _, o := range [][2]string{{"==", "is"}, {"!=", "is not"}, {"in", "one of a list, or in a range: in [GET, POST], in 400..499"}, {"contains", "has this text in it"}, {"matches", "a text with *, or a /regular expression/"}} {
+	in := "one of several, or in a range: in (GET|POST), in 400..499"
+	if before22(c.src) {
+		in = "one of a list, or in a range: in [GET, POST], in 400..499"
+	}
+	for _, o := range [][2]string{{"==", "is"}, {"!=", "is not"}, {"in", in}, {"contains", "has this text in it"}, {"matches", "a text with *, or a /regular expression/"}} {
 		c.add("keyword", o[0], o[1])
 	}
 	if all {

@@ -44,8 +44,8 @@ func TestFunctionHeads(t *testing.T) {
 	}
 	for in, want := range map[string]string{
 		"fn quiet() = -> drop\na.example -> quiet":                                       "write => in front",
-		"fn f(): site = a.example or 10.0.0.1\na.example":                                "gives a site, and this is a address",
-		"fn f(): address = 10.0.0.1 or a.example\na.example":                             "gives a address, and this is a site",
+		"fn f(): site = a.example|10.0.0.1\na.example":                                   "gives a site, and this is a address",
+		"fn f(): address = 10.0.0.1|a.example\na.example":                                "gives a address, and this is a site",
 		"fn f(): address = AS1\na.example":                                               "gives a address",
 		"fn f(a: text) = $a == none\na.example":                                          "this is a word",
 		"a.example => drop":                                                              "=> goes in a fn",
@@ -127,7 +127,7 @@ func TestFunctionsTried(t *testing.T) {
 	}
 	// and with a long list.
 	b.Reset()
-	b.WriteString("@rules 2.2\nconst l = [0" + strings.Repeat(", 7", 50_000) + "]\n")
+	b.WriteString("@rules 2.2\nconst l = (0" + strings.Repeat("|7", 999) + ")\n")
 	for i := range 600 {
 		b.WriteString("fn g" + strconv.Itoa(i) + "<A, B>(a: A, b: B) = port in $l\n")
 	}

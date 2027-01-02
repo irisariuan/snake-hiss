@@ -334,7 +334,7 @@ func lexRegex(s string, i int) (token, int, error) {
 // operator, and before a line that begins with one; also around then between two actions.
 func joinLines(in []token) []token {
 	goesOn := func(t token) bool {
-		return t.kind == tPunct && (t.text == "->" || t.text == "=>" || t.text == ",") || t.kind == tWord && (t.text == "and" || t.text == "or")
+		return t.kind == tPunct && (t.text == "->" || t.text == "=>" || t.text == "," || t.text == "|") || t.kind == tWord && (t.text == "and" || t.text == "or")
 	}
 	out := in[:0] // never ahead of what is read
 	do := false   // behind a ->

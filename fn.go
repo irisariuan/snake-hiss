@@ -387,6 +387,9 @@ func (c *checker) bothKnown(n *Node, in *scope, depth int) (out *Node, ok bool, 
 	if err != nil {
 		return nil, true, err
 	}
+	if out, err := c.anyOf(n, right, in, depth); out != nil || err != nil {
+		return out, true, err
+	}
 	w, err := c.value(right, nil)
 	if err != nil {
 		return nil, true, err

@@ -248,7 +248,7 @@ var andRe = regexp.MustCompile(`^\s*and\b`)
 // commas tells of a, b and c -> ...: what stands behind "and" is not for a.
 func (c *checker) commas(st *stmt) {
 	n := len(st.parts)
-	if n < 2 || c.old {
+	if n < 2 || !c.pre22 || c.old { // from 2.2 on that is refused, see apart
 		return
 	}
 	bare := func(q part) bool { return q.cond == nil || q.on == nil && q.cond.Op != OpAnd }

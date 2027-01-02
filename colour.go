@@ -141,6 +141,7 @@ type words struct {
 	pre22 bool    // or in 2.1
 	use   bool    // it is a line that brings names of an extension in
 	calls []token // the name in front of each ( that is open
+	right int     // behind a comparison and what | adds there: the depth of its sign, and 1
 	// In a place block: where the lines outside of it go, and how many { are open.
 	main   *Place
 	braces int
@@ -189,12 +190,13 @@ func (w *words) pass(t token) {
 		w.equal = true
 		t.kind = tPunct
 	}
+	w.right = w.rightOf(t)
 	if t.kind == tPunct {
 		switch t.text {
 		case "(", "[":
 			w.depth++
 			call := token{}
-			if t.text == "(" && w.prev.kind == tWord && (t.glued || !opensGroup(w.prev.text)) {
+			if t.text == "(" && w.prev.kind == tWord && !compares(w.prev) && (t.glued || !opensGroup(w.prev.text)) {
 				call = w.prev
 			}
 			w.calls = append(w.calls, call)
@@ -230,6 +232,23 @@ func (w *words) pass(t token) {
 		}
 	}
 	w.prev = t
+}
+
+// rightOf is right behind t.
+func (w *words) rightOf(t token) int {
+	switch {
+	case compares(t):
+		return w.depth + 1
+	case t.kind == tPunct && (t.text == "(" || t.text == "|"), t.kind == tWord && !reserved[t.text], t.kind == tString, t.kind == tRegex:
+		return w.right
+	case t.kind == tPunct && t.text == ")" && w.depth >= w.right:
+		return w.right
+	}
+	return 0
+}
+
+func compares(t token) bool {
+	return t.kind == tPunct && strings.Contains(" == != < <= > >= ", " "+t.text+" ") || t.kind == tWord && (t.text == "in" || t.text == "contains" || t.text == "matches")
 }
 
 // brings: t is in a use line, behind its first word.
@@ -341,7 +360,7 @@ func (w *words) kind(toks []token, i int, text string) string {
 		return SpanFact
 	case name && call:
 		return SpanFunction
-	case name && w.depth == 0 && !strings.ContainsAny(text, "."):
+	case name && (w.depth == 0 || w.first.text == "const" && !w.pre22) && !strings.ContainsAny(text, "."):
 		return SpanValue
 	}
 	return SpanSite
@@ -362,7 +381,10 @@ func (w *words) compared() bool {
 	if len(w.calls) > 0 && w.calls[len(w.calls)-1].text == "" && w.calls[len(w.calls)-1].kind == 0 && p.kind == tPunct && (p.text == "[" || p.text == ",") {
 		return w.first.kind == tWord || p.text == "["
 	}
-	return p.kind == tPunct && strings.Contains(" == != < <= > >= ", " "+p.text+" ") || p.kind == tWord && (p.text == "in" || p.text == "contains" || p.text == "matches")
+	if w.right > 0 && p.kind == tPunct && (p.text == "(" || p.text == "|") && (w.depth < w.right || w.calls[len(w.calls)-1].text == "") {
+		return true // (80|443)
+	}
+	return compares(p)
 }
 
 func (w *words) inAction() bool {

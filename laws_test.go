@@ -49,6 +49,12 @@ func TestLaws(t *testing.T) {
 		{"one of several", `(A) and network("H"|"I") -> drop`, `(A) and (network("H") or network("I")) -> drop`},
 		{"none of several", `(A) and not network("H"|"I") -> drop`, `(A) and not network("H") and not network("I") -> drop`},
 		{"several and none", `(A) and network("H"|none) -> drop`, `(A) and network("H") -> drop`},
+		{"any of sites", "a.example|b.example and (C) -> drop", "a.example and (C) -> drop\nb.example and (C) -> drop"},
+		{"any of values", "(A) and port == (80|443) -> drop", "(A) and (port == 80 or port == 443) -> drop"},
+		{"any of ranges", "(A) and port in (80|400..500) -> drop", "(A) and (port == 80 or (port >= 400 and port <= 500)) -> drop"},
+		{"none of values", "(A) and port != (80|443) -> drop", "(A) and port != 80 and port != 443 -> drop"},
+		{"how close | is", "not a.example|b.example and (C) -> drop", "not a.example and not b.example and (C) -> drop"},
+		{"comma and and", "(A), ((B) and (C)) -> drop", "(A) -> drop\n(B) and (C) -> drop"},
 		{"own function", "fn f(n: text[]) = (A) or not network($n)\nf(\"H\"|\"I\") -> drop", "fn f(n: text[]) = (A) or not network($n)\nf(\"H\") or f(\"I\") -> drop"},
 	}
 	n := map[string]int{}
