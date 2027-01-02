@@ -307,6 +307,9 @@ type checker struct {
 	more      func(s *Set, r *Rule) error // Place.Check
 	old       bool                        // the text is in version 2
 	pre22     bool                        // the text is in version 2 or 2.1
+	calling   int                         // see tried
+	tooOften  error                       // the error of it
+	often     bool                        // that was told of
 	trying    bool                        // a function with samples: how many destinations it gets, and which, is known at its calls
 	dated     bool                        // it may ask for a day, see nights
 	uses      map[string]*used
@@ -433,9 +436,10 @@ func (s *Set) Having(rules []*Rule) *Set {
 }
 
 func (c *checker) fail(err error) {
-	if c.told[err] {
+	if c.told[err] || c.often && err == c.tooOften {
 		return
 	}
+	c.often = c.often || err == c.tooOften
 	c.errs = append(c.errs, err)
 }
 
@@ -633,6 +637,10 @@ func (c *checker) defined(list []*stmt) {
 		if err != nil {
 			c.fail(err)
 		}
+		if err != nil && err == at.tooOften {
+			at.often = true
+			return // what stands below is not checked, and the text is refused
+		}
 	}
 }
 
@@ -644,44 +652,59 @@ func (c *checker) stands(st *stmt) (err error) {
 	case st.what == "fn" && c.fns[st.name] == st:
 		c.trying = true
 		defer func() { c.trying = false }()
-		var args []Arg
 		for _, p := range st.params {
-			if !c.old && c.known(p.name) && err == nil { // else a default could mean either
-				err = errAt(p.tok, "there is already something called %s", p.name)
-			}
-			n := *samples[p.typ.Name]
-			n.tok = p.tok
-			if p.typ.Order {
-				one, two := n, n
-				two.Text = "b.example"
-				n = Node{Op: OpElse, Kids: []*Node{&one, &two}, tok: p.tok}
-			}
-			args = append(args, Arg{Name: p.name, Value: &n})
-			if p.def != nil {
-				d, e := c.expandValue(p.def, c.consts, 0)
-				if e == nil {
-					e = c.typed(d, p)
-				}
-				if e != nil {
-					err = e
-				}
+			if !c.old && c.known(p.name) { // else a default could mean either
+				return errAt(p.tok, "there is already something called %s", p.name)
 			}
 		}
-		if err == nil && st.do != nil {
-			err = c.actions(&Rule{}, []*Do{{Name: st.name, Args: args, tok: token{pos: st.pos, end: st.end}}})
-		} else if err == nil {
-			call := &Node{Op: OpFact, Text: st.name, Args: args, called: true}
-			if c.isCalc(call) {
-				for _, p := range st.params {
-					if p.typ.Many {
-						return errAt(p.tok, "%s: a calculation takes one value, so the type is %s, without []", p.name, p.typ.Name)
-					}
-				}
-				_, err = c.calculate(call, c.consts, 0)
-			} else {
-				_, err = c.expand(call, c.consts, 0)
+		return st.each(func(as func(p param) string, result string) error { return c.standsAs(st, as, result) })
+	}
+	return err
+}
+
+// standsAs checks a function with values of these types.
+func (c *checker) standsAs(st *stmt, as func(p param) string, result string) (err error) {
+	var args []Arg
+	for _, p := range st.params {
+		p.typ.Name, p.of = as(p), nil
+		n := *samples[p.typ.Name]
+		n.tok = p.tok
+		if p.typ.Order {
+			one, two := n, n
+			two.Text = "b.example"
+			n = Node{Op: OpElse, Kids: []*Node{&one, &two}, tok: p.tok}
+		}
+		args = append(args, Arg{Name: p.name, Value: &n})
+		if p.def != nil {
+			d, e := c.expandValue(p.def, c.consts, 0)
+			if e == nil {
+				e = c.typed(d, p)
+			}
+			if e != nil {
+				err = e
 			}
 		}
+	}
+	if err != nil {
+		return err
+	}
+	if st.do != nil {
+		return c.actions(&Rule{}, []*Do{{Name: st.name, Args: args, tok: token{pos: st.pos, end: st.end}}})
+	}
+	call := &Node{Op: OpFact, Text: st.name, Args: args, called: true}
+	var n *Node
+	if slices.Contains(valueTypes, result) || result == "" && c.isCalc(call) {
+		for _, p := range st.params {
+			if p.typ.Many {
+				return errAt(p.tok, "%s: a calculation takes one value, so the type is %s, without []", p.name, p.typ.Name)
+			}
+		}
+		n, err = c.calculate(call, c.consts, 0)
+	} else {
+		n, err = c.expand(call, c.consts, 0)
+	}
+	if err == nil && result != "" {
+		err = c.gives(st, n, result)
 	}
 	return err
 }
@@ -1114,6 +1137,9 @@ func (s *so) add(n *Node) bool {
 			return true
 		}
 	case OpNot:
+		if x := n.Kids[0]; x.Op == OpAnd && len(x.Kids) == 0 { // not always, see bothKnown
+			return true
+		}
 		k := key(n.Kids[0])
 		if s.has(func(s *so) bool { return s.yes[k] }) {
 			return true
@@ -1723,7 +1749,11 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 
 // bind makes the names of a function's parameters.
 func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*scope, error) {
+	if err := c.tried(t); err != nil {
+		return nil, err
+	}
 	in := &scope{up: c.consts, vals: map[string]*Node{}}
+	found := map[string][]string{} // what the generics can be
 	at := 0
 	for _, a := range args {
 		name := a.Name
@@ -1744,11 +1774,12 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 			return nil, err
 		}
 		p := fn.params[slices.IndexFunc(fn.params, func(p param) bool { return p.name == name })]
-		if c.changes(v) && Kind(p.typ.Name) == plainKind(c.kind(v)) && fn.target != nil && c.isCalc(fn.target) {
-			in.vals[name] = v // it is worked out with what this is then
-			continue
-		}
-		if err := c.typed(v, p); err != nil {
+		if err := c.suits(v, p, found, func(n *Node, p param) error {
+			if !c.pre22 && fn.target != nil && c.changes(n) && valueKinds[p.typ.Name] != "" && valueKinds[p.typ.Name] == plainKind(c.kind(n)) {
+				return nil // it is worked out, or compared, with what this is then
+			}
+			return c.typed(n, p)
+		}); err != nil {
 			return nil, err
 		}
 		if isNone(v, Text) {
@@ -1766,6 +1797,11 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 				var err error
 				if v, err = c.expandValue(v, in, depth+1); err != nil {
 					return nil, err
+				}
+				if p.of != nil && found[p.typ.Name] != nil {
+					if err := c.suits(v, p, found, c.typed); err != nil {
+						return nil, err
+					}
 				}
 			}
 			if in.vals[p.name] = v; isNone(v, Text) {
@@ -2130,6 +2166,9 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 const onlyFacts = "only a fact or a variable can be compared, as in method == POST"
 
 func (c *checker) compare(n *Node, in *scope, depth int) (*Node, error) {
+	if out, ok, err := c.bothKnown(n, in, depth); ok || err != nil {
+		return out, err
+	}
 	left := n.Kids[0]
 	side := c.expand
 	if c.leads(left, in) {
@@ -2235,6 +2274,7 @@ func (c *checker) compareAsked(n, l, right *Node, v Value, done map[string]*Node
 
 // comparedTo is the comparison of l with what stands on the right, v, if they go together.
 func (c *checker) comparedTo(n, l, right *Node, v Value) (*Node, error) {
+	c.walked(v)
 	left, name := n.Kids[0], n.Kids[0].Text
 	if l.Op == OpCalc {
 		name = l.brief()

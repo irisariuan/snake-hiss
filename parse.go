@@ -67,26 +67,29 @@ type Do struct {
 
 // stmt is what one line (or block) says.
 type stmt struct {
-	what   string // rule, if, const, var, fn, place, use
-	uses   []*used
-	target *Node
-	parts  []part // of a rule: each starts it
-	out    bool   // !TARGET
-	do     []*Do
-	name   string
-	params []param
-	body   []*stmt // of if
-	other  []*stmt // of else
-	place  *Place  // of a place block
-	apps   bool    // it is in an app block, or is one
-	local  bool    // a name that counts only in its place block
-	pos    int
-	end    int
+	what     string // rule, if, const, var, fn, place, use
+	uses     []*used
+	target   *Node
+	parts    []part // of a rule: each starts it
+	out      bool   // !TARGET
+	do       []*Do
+	name     string
+	params   []param
+	generics []generic // of a fn: fn NAME<T>
+	result   string    // the type that it says it gives; "": it says none
+	body     []*stmt   // of if
+	other    []*stmt   // of else
+	place    *Place    // of a place block
+	apps     bool      // it is in an app block, or is one
+	local    bool      // a name that counts only in its place block
+	pos      int
+	end      int
 }
 
 type param struct {
 	name string
 	typ  Type
+	of   []string // what it can be, if that is not one type: typ is then a generic, or several with |
 	def  *Node
 	tok  token
 }
@@ -413,6 +416,9 @@ func (p *parser) stmt(errs *[]error) (*stmt, error) {
 		p.next()
 	}
 	a := p.cur()
+	if p.is("=>") {
+		return nil, errAt(a, "=> goes in a fn. In front of what a rule does stands ->, and a comparison is ==, >= or <=")
+	}
 	if !p.eat("->") {
 		return st, nil
 	}
@@ -592,6 +598,9 @@ func (p *parser) define(what string) (*stmt, error) {
 	st.name = t.text
 	many := token{kind: tEOF} // the first parameter that takes several
 	if what == "fn" {
+		if err := p.generics(st); err != nil {
+			return nil, err
+		}
 		if !p.eat("(") {
 			return nil, errAt(p.cur(), "a function has parentheses, as in fn below(name: site) = **.$name")
 		}
@@ -600,28 +609,14 @@ func (p *parser) define(what string) (*stmt, error) {
 			if n, _, _ := strings.Cut(t.text, ":"); t.kind != tWord || !nameRe.MatchString(n) || reserved[n] {
 				return nil, errAt(t, "the name of a parameter goes here")
 			}
-			name, typ, ok := strings.Cut(t.text, ":")
-			if ok && typ == "" {
-				typ = p.next().text
-			}
-			if samples[strings.TrimRight(typ, "?|.")] == nil {
-				return nil, errAt(t, "say what %s is, as in %s: site (%s)", name, name, typeNames)
-			}
-			for p.is("[") || p.is("]") || p.is("<>") || p.is("<") || p.is(">") || p.cur().kind == tWord && strings.Trim(p.cur().text, "?") == "" {
-				typ += p.next().text
-			}
-			if strings.ContainsAny(typ, "?[<") {
-				if err := newer(p.old, t); err != nil {
-					return nil, err
-				}
-			}
+			name, typ, _ := strings.Cut(t.text, ":")
 			q := param{name: name, tok: t}
 			var err error
-			if q.typ, err = ParseType(typ); err != nil {
-				return nil, errAt(t, "%v", err)
+			if q.typ, q.of, err = p.kindOf(st, t, name, typ); err != nil {
+				return nil, err
 			}
 			if p.eat("=") {
-				v, err := p.value()
+				v, err := p.initial(q)
 				if err != nil {
 					return nil, err
 				}
@@ -637,13 +632,37 @@ func (p *parser) define(what string) (*stmt, error) {
 			}
 		}
 	}
-	if !p.eat("=") {
+	if what == "fn" {
+		for _, g := range st.generics {
+			if !slices.ContainsFunc(st.params, func(q param) bool { return q.typ.Name == g.name }) {
+				return nil, errAt(g.tok, "no parameter is a %s, so nobody can tell what it is", g.name)
+			}
+		}
+		if err := p.result(st); err != nil {
+			return nil, err
+		}
+	}
+	does := p.is("=>")
+	if !does && !p.is("=") {
 		return nil, errAt(p.cur(), "expected = and what %s stands for", st.name)
 	}
+	if at := p.next(); does {
+		if err := newer22(p.pre22, at); err != nil {
+			return nil, err
+		}
+	} else if p.is("->") {
+		if does = true; !p.pre22 && what == "fn" && headRe.MatchString(p.src) { // an example without its first line can be in any version
+			return nil, errAt(at, "write => in front of what a function does, as in fn quiet() => drop(reply: pretend)")
+		}
+		p.next()
+	}
 	var err error
-	if p.eat("->") { // a function that is an action
+	if does { // a function that is an action
 		if what != "fn" {
 			return nil, errAt(p.cur(), "actions go in a fn, as in fn quiet() = -> drop(reply: pretend)")
+		}
+		if st.result != "" {
+			return nil, errAt(p.cur(), "nothing comes out of a function that does something: leave the type behind the ) out")
 		}
 		if many.kind != tEOF {
 			return nil, errAt(many, "a function that says what to do takes one value, not several: a type with [ ] goes in one that is a condition")
@@ -660,6 +679,25 @@ func (p *parser) define(what string) (*stmt, error) {
 		st.target, err = p.expr()
 	}
 	return st, err
+}
+
+// initial reads what a parameter is when it is left out.
+func (p *parser) initial(q param) (*Node, error) {
+	of := q.of
+	if of == nil {
+		of = []string{q.typ.Name}
+	}
+	if p.pre22 || slices.ContainsFunc(of, func(t string) bool { return slices.Contains(valueTypes, t) }) {
+		return p.value()
+	}
+	n, err := p.expr()
+	if err == nil {
+		n, err = p.some(n)
+	}
+	if err == nil {
+		n, err = p.inOrder(n)
+	}
+	return n, err
 }
 
 func (p *parser) actions() (out []*Do, err error) {

@@ -58,7 +58,7 @@ func Spans(src string, place *Place) []Span {
 			add(t.pos, t.end, SpanMistake)
 		case tPunct:
 			kind := SpanSign
-			if w.header() && strings.Contains("[]<>", t.text) { // text[]
+			if w.header() && strings.Contains("[]<>", t.text) || w.typing() && strings.Contains("<>|", t.text) { // text[]
 				kind = SpanType
 			}
 			add(t.pos, t.end, kind)
@@ -205,6 +205,8 @@ func (w *words) pass(t token) {
 			w.calls = w.calls[:min(len(w.calls), w.depth)]
 		case "->":
 			w.do = true
+		case "=>":
+			w.do, w.equal = true, w.equal || w.depth == 0
 		case "=":
 			w.equal = w.equal || w.depth == 0
 		case "{":
@@ -238,6 +240,11 @@ func (w *words) brings(t token) bool {
 // header: between the parentheses of fn name( ).
 func (w *words) header() bool { return w.first.text == "fn" && !w.equal && w.depth > 0 }
 
+// typing: in the head of a function, outside of its parentheses: fn name<T>(...): text.
+func (w *words) typing() bool {
+	return w.first.text == "fn" && !w.equal && w.depth == 0 && w.prev.text != "fn"
+}
+
 // defines: the = of a definition with a ( glued to it, const a =(b.example|c.example).
 func (w *words) defines(t token) bool {
 	return t.text == "=" && !w.equal && w.depth == 0 && (w.first.text == "const" || w.first.text == "var" || w.first.text == "fn")
@@ -269,7 +276,7 @@ func (w *words) kind(toks []token, i int, text string) string {
 	switch {
 	case text == placeWord && !w.begun, text == sequence && !w.begun && next.kind == tPunct && next.text == "{", !w.begun && (text == "global" || text == "local") && next.kind == tWord:
 		return SpanKeyword
-	case text == thenWord && w.do && w.depth == 0 && !(w.prev.kind == tPunct && (w.prev.text == "->" || w.prev.text == ",")) && w.prev.text != thenWord:
+	case text == thenWord && w.do && w.depth == 0 && !(w.prev.kind == tPunct && (w.prev.text == "->" || w.prev.text == "=>" || w.prev.text == ",")) && w.prev.text != thenWord:
 		return SpanKeyword
 	case text == useWord && !w.begun && next.kind == tWord && !reserved[next.text]:
 		return SpanKeyword
@@ -286,7 +293,9 @@ func (w *words) kind(toks []token, i int, text string) string {
 		return SpanSign
 	case call && !w.pre22 && !(w.do && w.depth == 0) && w.first.text != "fn" && functionOf(text) != nil:
 		return SpanFunction
-	case w.header() && samples[strings.TrimSuffix(text, "?")] != nil && (w.prev.kind == tWord || text != toks[i].text), w.header() && text == "?" && w.prev.text == "]":
+	case w.typing():
+		return SpanType
+	case w.header() && (samples[strings.TrimSuffix(text, "?")] != nil || genericRe.MatchString(strings.TrimSuffix(text, "?"))) && (w.prev.kind == tWord || w.prev.text == "|" || text != toks[i].text), w.header() && text == "?" && w.prev.text == "]":
 		return SpanType
 	case text == "none" && w.depth > 0:
 		return SpanValue

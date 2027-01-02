@@ -140,6 +140,12 @@ func (c *completer) all() {
 				c.add("value", t, "")
 			}
 		}
+	case w.typing():
+		if !w.pre22 && p.kind == tWord && strings.HasSuffix(p.text, ":") || is("|") {
+			for _, t := range TypeNames() {
+				c.add("value", t, "")
+			}
+		}
 	case w.begun && is("on"):
 		for _, t := range c.place.Triggers {
 			c.add("keyword", t.Name, t.Doc)
@@ -159,7 +165,7 @@ func (c *completer) all() {
 	case is("const"), is("var"), is("fn"):
 	case w.compared():
 		c.compared()
-	case w.do && w.depth == 0 && (is("->") || is(",") || is(thenWord)):
+	case w.do && w.depth == 0 && (is("->") || is("=>") || is(",") || is(thenWord)):
 		c.actions()
 	case w.do && w.depth == 0:
 		if c.whole && c.place == Interception {
@@ -552,7 +558,7 @@ func definitions(src string) (out []Definition) {
 		}
 		j := i
 		for ; toks[j].kind != tNewline && toks[j].kind != tEOF; j++ {
-			d.does = d.does || toks[j].kind == tPunct && toks[j].text == "->"
+			d.does = d.does || toks[j].kind == tPunct && (toks[j].text == "->" || toks[j].text == "=>")
 		}
 		d.Line = strings.Join(strings.Fields(src[t.pos:toks[j-1].end]), " ")
 		out = append(out, d)

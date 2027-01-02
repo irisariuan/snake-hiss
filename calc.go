@@ -298,6 +298,9 @@ func (c *checker) isCalc(n *Node) bool {
 		if fn == nil || fn.target == nil || c.pre22 {
 			return c.builtIn(n.Text) != nil
 		}
+		if c.canBeValue(fn) {
+			return true
+		}
 		n = fn.target
 	}
 	return false
@@ -351,6 +354,9 @@ func (c *checker) calculate(n *Node, in *scope, depth int) (*Node, error) {
 		in, err := c.bind(fn, n.Args, in, n.tok, depth)
 		if err != nil {
 			return nil, err
+		}
+		if !c.isCalc(fn.target) {
+			return c.expandValue(fn.target, in, depth+1)
 		}
 		return c.calculate(fn.target, in, depth+1)
 	}

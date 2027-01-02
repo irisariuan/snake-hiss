@@ -51,7 +51,7 @@ func errAt(t token, f string, a ...any) error {
 
 func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\r' }
 
-var puncts = []string{"->", "<>", "==", "!=", "<=", ">=", "<", ">", "(", ")", "{", "}", ",", "|", "!", "=", "[", "]"}
+var puncts = []string{"->", "=>", "<>", "==", "!=", "<=", ">=", "<", ">", "(", ")", "{", "}", ",", "|", "!", "=", "[", "]"}
 
 // lex cuts the text into tokens. Line ends inside ( ) and [ ], and those
 // around something that cannot end or begin a rule, are left out.
@@ -145,7 +145,7 @@ func lex(s string) (out []token, errs []error) {
 				if depth = max(0, depth-1); depth == 0 {
 					held = nil
 				}
-			case "->", "{", "}": // never inside ( )
+			case "->", "=>", "{", "}": // never inside ( )
 				release()
 			case "!":
 				if len(held) > 0 && strings.TrimSpace(s[held[len(held)-1].pos:i]) == "" {
@@ -334,13 +334,13 @@ func lexRegex(s string, i int) (token, int, error) {
 // operator, and before a line that begins with one; also around then between two actions.
 func joinLines(in []token) []token {
 	goesOn := func(t token) bool {
-		return t.kind == tPunct && (t.text == "->" || t.text == ",") || t.kind == tWord && (t.text == "and" || t.text == "or")
+		return t.kind == tPunct && (t.text == "->" || t.text == "=>" || t.text == ",") || t.kind == tWord && (t.text == "and" || t.text == "or")
 	}
 	out := in[:0] // never ahead of what is read
 	do := false   // behind a ->
 	for i := 0; i < len(in); i++ {
 		t := in[i]
-		do = do || t.kind == tPunct && t.text == "->"
+		do = do || t.kind == tPunct && (t.text == "->" || t.text == "=>")
 		if t.kind == tNewline {
 			for i+1 < len(in) && in[i+1].kind == tNewline {
 				i++
@@ -354,7 +354,7 @@ func joinLines(in []token) []token {
 			if i+2 < len(in) && do && in[i+1].kind == tWord && in[i+1].text == thenWord && in[i+2].text != "(" {
 				continue
 			}
-			if n := len(out); do && n > 1 && out[n-1].kind == tWord && out[n-1].text == thenWord && !(out[n-2].kind == tPunct && (out[n-2].text == "->" || out[n-2].text == ",")) {
+			if n := len(out); do && n > 1 && out[n-1].kind == tWord && out[n-1].text == thenWord && !(out[n-2].kind == tPunct && (out[n-2].text == "->" || out[n-2].text == "=>" || out[n-2].text == ",")) {
 				continue
 			}
 			do = false
