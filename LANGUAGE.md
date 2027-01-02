@@ -331,7 +331,7 @@ const browsers = app("/Applications/Safari.app") or app("Google Chrome*")
 const break    = 10m
 
 fn ads_of(name: site, word: text = "ads") = **.$name and ~$word
-fn quiet(time: duration) = -> drop(reply: pretend, for: $time)
+fn quiet(time: duration) => drop(reply: pretend, for: $time)
 
 ads_of(news.example) -> quiet($break)
 ads_of(shop.example, word: "promo") -> drop

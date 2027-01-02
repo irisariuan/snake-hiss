@@ -57,6 +57,7 @@ func splitGroups(src string) string {
 	var out []byte
 	var open []int // the ( around, by token
 	head := -1     // the ( of a function that is made: its | stand between types
+	made := false  // behind fn, before that
 	done := 0
 	for i := 0; i < len(toks); {
 		j := i // a line is toks[i:j]
@@ -67,13 +68,14 @@ func splitGroups(src string) string {
 				break
 			}
 			if t.kind != tPunct {
+				made = made || t.kind == tWord && t.text == "fn" && len(open) == 0
 				continue
 			}
 			k := len(open) - 1
 			switch t.text {
 			case "(", "[":
-				if j > 1 && toks[j-2].kind == tWord && toks[j-2].text == "fn" {
-					head = j
+				if made {
+					head, made = j, false
 				}
 				open = append(open, j)
 			case ")", "]":
@@ -231,6 +233,7 @@ type formatter struct {
 	deep  int  // the most that depth was
 	last  bool // the text so far ends with what goes on in the next line
 	plain bool // no arrow is lined up in cur
+	types bool // behind fn, before its (: there < > are around types
 }
 
 // space puts what stands between two tokens: nothing, a space or line ends,
@@ -269,7 +272,7 @@ func (f *formatter) space(from, to int, a, b token) {
 	}
 	if !f.open {
 		f.begin(b)
-	} else if between(a, b) {
+	} else if between(a, b) && !(f.types && (a.text == "<" || b.text == "<" || b.text == ">" || a.text == ">")) {
 		f.cur.b = append(f.cur.b, ' ')
 	}
 }
@@ -288,7 +291,7 @@ func (f *formatter) begin(b token) {
 
 // goesOn: the rule above is not at its end yet.
 func (f *formatter) goesOn(b token) bool {
-	if b.kind == tPunct && b.text == "->" || b.kind == tWord && (b.text == "and" || b.text == "or" || b.text == thenWord) {
+	if b.kind == tPunct && (b.text == "->" || b.text == "=>") || b.kind == tWord && (b.text == "and" || b.text == "or" || b.text == thenWord) {
 		return true
 	}
 	return f.last
@@ -297,8 +300,8 @@ func (f *formatter) goesOn(b token) bool {
 func (f *formatter) end() {
 	if f.open {
 		if f.cur.text, f.cur.b = string(f.cur.b), nil; f.cur.text != "" {
-			f.last = slices.ContainsFunc([]string{"->", ",", " and", " or", " not"}, func(end string) bool { return strings.HasSuffix(f.cur.text, end) })
-			if s, ok := strings.CutSuffix(f.cur.text, " "+thenWord); ok && (f.cur.on || f.cur.arrow >= 0) && !strings.HasSuffix(s, "->") && !strings.HasSuffix(s, ",") {
+			f.last = slices.ContainsFunc([]string{"->", "=>", ",", " and", " or", " not"}, func(end string) bool { return strings.HasSuffix(f.cur.text, end) })
+			if s, ok := strings.CutSuffix(f.cur.text, " "+thenWord); ok && (f.cur.on || f.cur.arrow >= 0) && !strings.HasSuffix(s, "->") && !strings.HasSuffix(s, "=>") && !strings.HasSuffix(s, ",") {
 				f.last = true
 			}
 		}
@@ -311,6 +314,7 @@ func (f *formatter) token(t token) {
 	if t.kind == tEOF {
 		return
 	}
+	f.types = (f.types || t.kind == tWord && t.text == "fn") && !(t.kind == tPunct && t.text == "(")
 	if t.kind == tPunct {
 		switch t.text {
 		case "{":
@@ -344,7 +348,7 @@ func between(a, b token) bool {
 		return false
 	case b.kind == tString || a.kind == tString:
 		return true
-	case b.glued && !sign(a, " , -> == != <= >= < > = { } ") && !sign(b, " -> == != <= >= < > = { } "):
+	case b.glued && !sign(a, " , -> => == != <= >= < > = { } ") && !sign(b, " -> => == != <= >= < > = { } "):
 		return false
 	}
 	return true

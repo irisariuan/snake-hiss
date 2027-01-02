@@ -1,0 +1,75 @@
+package hiss
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestFunctionHeads(t *testing.T) {
+	const head = "@rules 2.2\n"
+	for _, in := range []string{
+		"fn quiet(time: duration = 10m) => drop(reply: pretend, for: $time)\na.example -> quiet(1h)\nb.example -> quiet",
+		"fn quiet() =>\n  drop(reply: pretend)\na.example -> quiet",
+		"fn below(name: site): site = **.$name\nbelow(a.example) -> drop",
+		"fn shops(): site = (a.example|b.example)\nshops() -> drop",
+		"fn home():site = a.example\nhome -> drop",
+		"fn nap(): duration = 10m\na.example -> drop(for: nap())",
+		"fn word(): text = \"Home\"\na.example and network(word()) -> drop",
+		"fn two(n: number): number = $n * 2\na.example and port == two(4) -> drop",
+		"fn same(n: number): number = $n\na.example and port == same(4) -> drop",
+		"fn at(n: number): address = 192.0.2.1\nat(1) -> drop",
+		"fn open(p: number): condition = port == $p\na.example and open(80) -> drop",
+		"fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b\nvar n = 1\na.example and one_of($n, 1, 2) -> drop",
+		"fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b\na.example and one_of(1, 1, 2) -> drop",
+		"fn first<T>(a: T, b: T): T = $a\nfirst(a.example, b.example) -> drop\na.example and port == first(1, 2) -> drop",
+		"fn hide(a: text|number, b: site) = $b and network(\"A\")\nhide(1, a.example) -> drop\nhide(\"x\", a.example) -> drop",
+		"fn f(s: site = a.example) = $s\nf() -> drop", "fn f(s: site[] = (a.example|b.example)) = $s\nf() -> drop",
+		"fn to(s: site<>) => redirect($s)\na.example -> to(b.example else c.example)",
+		"fn all<T: site|address>(a: T[]) = $a\nall(a.example|b.example) -> drop",
+		"fn yes(): boolean = true\nvar n = false\na.example -> set($n, yes())",
+	} {
+		must(t, head+in, Connections)
+		if in, want := strings.Replace(head, "2.2", "2.1", 1)+in, "came with version 2.2"; !strings.Contains(in, "fn f(s: site = ") && !strings.Contains(in, "fn f(s: site[]") {
+			if _, errs := Compile(in, Connections); len(errs) == 0 || !strings.Contains(errs[0].Error(), want) {
+				t.Errorf("%s: %v", in, errs)
+			}
+		}
+		if once := Format(head + in); Format(once) != once || len(Check(once, Connections)) > 0 {
+			t.Errorf("%s", once)
+		}
+	}
+	for in, want := range map[string]string{
+		"fn quiet() = -> drop\na.example -> quiet": "write => in front",
+		"a.example => drop":                        "=> goes in a fn",
+		"a.example and port => 443":                "=> goes in a fn",
+		"const a => drop":                          "actions go in a fn",
+		"fn f(): text = a.example\na.example":      "says that it gives a text, and this is a site",
+		"fn f(): site = 1\na.example":              "goes here, not a value",
+		"fn f(): site = port == 1\na.example":      "says that it gives a site, and this is a condition",
+		"fn f(): number = 10m\na.example":          "says that it gives a number, and this is a duration",
+		"fn f(): condition = 1\na.example":         "condition",
+		"fn f(): text => drop\na.example":          "nothing comes out",
+		"fn f(): text[] = \"a\"\na.example":        "one type goes here",
+		"fn f(): foo = \"a\"\na.example":           "say what",
+		"fn f<T>(): site = a.example\na.example":   "no parameter is a T",
+		"fn f<T, T>(a: T) = $a\na.example":         "already something called T",
+		"fn f<t>(a: t) = $a\na.example":            "capital letter",
+		"fn f<T: foo>(a: T) = $a\na.example":       "there is no type",
+		"fn f(a: T) = $a\na.example":               "say that T is a type",
+		"fn f<T>(a: T|text) = $a\na.example":       "T stands by itself",
+		"fn f<T>(a: T) = $a\nf(a.example)":         "goes here, not a value",
+		"fn f<T: text|number>(a: T, b: T) = $a == $b\na.example and f(1, \"b\") -> drop": "T is a number here",
+		"fn f<T>(a: T, b: T): text = $a\na.example":                                      "says that it gives a text, and this is a",
+		"fn f<T: text|number>(a: T) = $a == 1\na.example":                                "this is a number",
+		"fn f<A, B, C>(a: A, b: B, c: C) = port == 1\na.example":                         "more than 100 ways",
+		"fn f(a: text|number) = a.example\nf(a.example) -> drop":                         "a text or number goes here",
+		"fn f(a: text|text) = a.example\nf(1) -> drop":                                   "text stands there twice",
+		"fn f<T: text|number>(a: T) = port == 1\na.example and f<text>(\"a\") -> drop":   "",
+		"fn f(a: number, b: number) = $a == $b\na.example and f(1, 2) -> drop":           "can never be",
+	} {
+		_, errs := Compile(head+in, Connections)
+		if len(errs) == 0 || !strings.Contains(errs[0].Error(), want) {
+			t.Errorf("%s: %v, not %s", in, errs, want)
+		}
+	}
+}

@@ -29,7 +29,7 @@ hiss convert [-mitm] [-session 10m] FILE
                               writes rules of version 1 in Hiss, and tells what
                               changed; exit code 1 if a rule has no form there.
                               -session is how long a session lasts in the settings
-hiss upgrade FILE [MITM FILE] writes rules of version 2 in version 2.1, so that they
+hiss upgrade FILE [MITM FILE] writes rules of version 2 in version 2.1, and those of 2.1 in 2.2, so that they
                               mean the same, and tells what changed; exit code 1
                               if something has no form there. A policy and its MITM
                               tab become one text
@@ -167,7 +167,12 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			}
 			text[i] = src
 		}
-		u := hiss.Upgrade(text[0], text[1])
+		u := hiss.Upgraded{}
+		if len(files) == 1 && hiss.Whole(text[0]+text[1]) {
+			u = hiss.Upgrade22(text[0] + text[1])
+		} else {
+			u = hiss.Upgrade(text[0], text[1])
+		}
 		fmt.Fprint(out, u.Text)
 		for _, n := range u.Notes {
 			fmt.Fprintf(notes, "%s\n  %s\n", n.Rule, n.Text)
