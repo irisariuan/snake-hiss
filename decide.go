@@ -624,6 +624,9 @@ func (r *Rule) order(o *Rule) int { return cmp.Or(r.Part-o.Part, r.Pos-o.Pos) }
 // place waits or stops the traffic; it never goes on as if the answer were no.
 func (d *Decision) Sure() bool { return len(d.waiting) == 0 }
 
+// CouldChange: r, of which it is not known whether it fits, could change what One says.
+func (s *Set) CouldChange(r *Rule, d *Decision, c *Case) bool { return s.waits(r, d, &asking{Case: c}) }
+
 // waits: r is not known yet, and could come before what was found.
 func (s *Set) waits(r *Rule, d *Decision, ask *asking) bool {
 	if d.One == nil || r.Out && !s.contest {

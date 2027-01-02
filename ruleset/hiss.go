@@ -547,9 +547,11 @@ func (p *program) match(policy int, f Flow) Answer {
 			out.Unsure = unsure
 		}
 	}
+	sure := p.sure(a, d, open)
 	if !f.Lookup && out.What != Leave {
-		out = p.remember(a, d, f, out)
+		out = p.remember(a, d, f, out, sure)
 	}
+	out.Cuts = out.Cuts && sure
 	if f.Opening && f.Sessions != nil {
 		if p.do(a, p.set.Steps(d)); d.Left != nil && d.Left.Stops() == "" {
 			p.past(a)
@@ -567,6 +569,12 @@ func (p *program) past(a *asked) {
 			a.f.Sessions.Changed()
 		}
 	}
+}
+
+// sure: none of these rules, of which it is not known whether they fit, can change what was
+// decided. Only then does a drop end what is open.
+func (p *program) sure(a *asked, d *hiss.Decision, open []*hiss.Rule) bool {
+	return d.Sure() && !slices.ContainsFunc(open, func(r *hiss.Rule) bool { return p.set.CouldChange(r, d, &a.c) })
 }
 
 // matters: what an extension says about r could change the decision. Nothing is
@@ -795,7 +803,7 @@ func strength(a Answer) int {
 
 // remember joins what the rules say now with what they said before for as long
 // as for: tells, and keeps it when the connection is opened.
-func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answer {
+func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer, sure bool) Answer {
 	s := f.Sessions
 	if s == nil || len(p.steps.rules) == 0 || !f.Dst.IsValid() {
 		return now
@@ -838,7 +846,7 @@ func (p *program) remember(a *asked, d *hiss.Decision, f Flow, now Answer) Answe
 		return before
 	}
 	for _, act := range acts {
-		act.reverse = f.reverse
+		act.reverse, act.keeps = f.reverse, act.keeps || !sure
 		s.keep(p, a.policy, f, act, fits)
 	}
 	return now
@@ -998,7 +1006,7 @@ func (p *program) lasting(a *asked, d *hiss.Decision) (out []action) {
 	for _, r := range d.With {
 		if x, lasts := p.kept(r, w); lasts {
 			if x.drop {
-				x.opts.Type, x.keeps = typeOf(d.Arg("reply")), !d.Cuts()
+				x.opts.Type, x.keeps = typeOf(d.Arg("reply")), !d.Cuts() || !d.Sure()
 			}
 			out = append(out, x)
 		}
@@ -1243,10 +1251,16 @@ func (p *program) looked(policy int, f Flow, addrs []netip.Addr) {
 		// While something is not known, what blocks does.
 		if r := blocks(&d); r != nil && r != d.One {
 			if act, lasts := p.kept(r, "drop"); lasts {
+				act.keeps = true
 				x.acts = []action{act}
 			}
 		} else {
 			x.acts = p.lasting(a, &d)
+			if !p.sure(a, &d, could) {
+				for i := range x.acts {
+					x.acts[i].keeps = true
+				}
+			}
 		}
 		if len(x.acts) > 0 {
 			x.fits = p.stillFit(a, f)
