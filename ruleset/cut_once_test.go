@@ -118,7 +118,7 @@ func TestCutOtherwise(t *testing.T) {
 	is("left", ": a b c")
 
 	look := Flow{Device: "phone", Names: []string{"a.example"}, Sessions: s, Again: true}
-	asks := inHiss(t, "on lookup(a.example) -> cut(b.example)")
+	asks := inHiss(t, "var x = false\non lookup(a.example) -> set($x, true), cut(b.example)")
 	asks.Looked(1, look, []netip.Addr{netip.MustParseAddr("192.0.2.1")})
 	is("asked by the program", "")
 	look.Again = false // and the app asks at once

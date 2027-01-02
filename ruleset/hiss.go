@@ -1086,15 +1086,17 @@ func ShownRule(rule string) string {
 
 // do gives variables their values. All values are from before.
 func (p *program) do(a *asked, steps []hiss.Step) {
-	set := p.values(a, steps)
-	cut := cuts(steps) && !a.f.Again
-	if (len(set) > 0 || cut) && a.f.Sessions != nil && (a.c.Trigger != "lookup" || a.f.Sessions.firstLook(a.policy, a.f.Device, a.f.Names[0])) {
-		if len(set) > 0 {
-			p.give(a, set)
-		}
-		if cut {
-			p.end(a, steps)
-		}
+	s := a.f.Sessions
+	// once: it is not the other half of a lookup that was there already. What the program
+	// asks itself gives values, and is no lookup for cut(...).
+	once := func(what string) bool {
+		return a.c.Trigger != "lookup" || s.firstLook(a.policy, a.f.Device+what, a.f.Names[0])
+	}
+	if set := p.values(a, steps); len(set) > 0 && s != nil && once("") {
+		p.give(a, set)
+	}
+	if s != nil && !a.f.Again && cuts(steps) && once("\ncut") {
+		p.end(a, steps)
 	}
 }
 
