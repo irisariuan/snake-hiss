@@ -383,7 +383,8 @@ From version 2.2 on each sign for "several" means one thing:
 - `x == (a|b)` is so if `x` is one of them, and `x != (a|b)` if it is none of them. A range goes
   with `in`: `status in (404|500..599)`. `contains` and `matches` take several too.
 - A function is called once for each of several values, see below, so `!=` is refused for a
-  parameter that takes several: write `==` there and `not f(80|443)`.
+  parameter that takes several: write `==` there and `not f(80|443)`. The same
+  goes for a `not` in it: `not port == $n` there is so for every port.
 - A `const` can stand for several: `const web = (80|443)`. Whether these are sites or values
   is known where it is used.
 - At most 1000 sites or values stand between `|`.

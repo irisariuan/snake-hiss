@@ -272,9 +272,14 @@ func (c *checker) noneOfSeveral(st *stmt) (found *Node) {
 		if n.Op != OpCompare || n.Text != "!=" {
 			return
 		}
-		for _, k := range n.Kids {
+		for i, k := range n.Kids {
+			if o := n.Kids[1-i]; o.Op == OpWord || o.Op == OpText && !o.Fills {
+				continue // $n != 80 only leaves one of the values out
+			}
 			k.first(func(k *Node) bool {
-				if k.Op == OpRef && slices.ContainsFunc(st.params, func(q param) bool { return q.name == k.Text && q.typ.Many }) {
+				if slices.ContainsFunc(st.params, func(q param) bool {
+					return q.typ.Many && (k.Op == OpRef && q.name == k.Text || k.Op == OpText && k.Fills && asksFor(k.Text, q.name))
+				}) {
 					found = k
 				}
 				return found != nil
@@ -282,6 +287,11 @@ func (c *checker) noneOfSeveral(st *stmt) (found *Node) {
 		}
 	})
 	return found
+}
+
+// asksFor: $name is in the text.
+func asksFor(text, name string) bool {
+	return slices.ContainsFunc(nameIn.FindAllStringSubmatch(text, -1), func(m []string) bool { return m[1] == name })
 }
 
 // someSites is a.example|$b in the place of a condition.
