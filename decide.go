@@ -38,6 +38,9 @@ type Case struct {
 	NoVars bool
 	// NoOuts: the lines with ! do not count. LeavesOut asks them by themselves.
 	NoOuts bool
+	// Outs are lines with ! that are known to fit, as LeavesOut tells them. They are
+	// compared with the others, also with NoOuts.
+	Outs []*Rule
 	// Without leaves the rules out that do this, as drop.
 	Without string
 	// Path of the request, without escapes such as %20; "": not known yet.
@@ -348,10 +351,13 @@ func (s *Set) name(site string) bool {
 	})
 	for _, i := range s.sites.near([]string{site}) {
 		if ok, _ := may(s.namedBy[i].Target, site); ok && s.named[i].Target.m.has(site) {
-			return !slices.ContainsFunc(s.out.near([]string{site}), func(i int32) bool {
-				ok, _ := may(s.outs[i].Target, site)
-				return ok
+			left := slices.ContainsFunc(s.out.near([]string{site}), func(j int32) bool {
+				ok, _ := may(s.outs[j].Target, site)
+				return ok && (!s.contest || s.over(s.outs[j], s.namedBy[i]) > 0)
 			})
+			if !left || !s.contest {
+				return !left
+			}
 		}
 	}
 	return false
@@ -577,8 +583,8 @@ func (d *Decision) Sure() bool { return len(d.waiting) == 0 }
 
 // waits: r is not known yet, and could come before what was found.
 func (s *Set) waits(r *Rule, d *Decision, ask *asking) bool {
-	if r.Out || d.One == nil {
-		return r.Out || r.number > 0
+	if d.One == nil || r.Out && !s.contest {
+		return r.number > 0
 	}
 	if r.number == 0 {
 		return false
@@ -657,7 +663,7 @@ func (s Step) same(o Step) bool {
 // request, before are the steps it did already: they are not told again, or a
 // set($n, not $n) would switch twice.
 func (s *Set) Steps(d *Decision, before ...Step) (out []Step) {
-	if d.Left != nil || !d.Sure() {
+	if d.Left != nil && d.Left.only == "" || !d.Sure() {
 		return nil
 	}
 	rules := slices.Clone(d.All)
@@ -701,7 +707,7 @@ func (s *Set) Decide(c *Case) (d Decision) {
 		case Maybe:
 			d.Open = append(d.Open, r)
 		default:
-			if r.Out {
+			if r.Out && !s.contest {
 				return Decision{Left: r}
 			}
 			if r.all {
@@ -717,7 +723,18 @@ func (s *Set) Decide(c *Case) (d Decision) {
 		}
 	}
 	d.not = s.beaten(fitting, ask)
-	v := s.choose(list, ask)
+	v := s.choose(append(list, c.Outs...), ask)
+	if v.one != nil && v.one.Out {
+		if d.Left = v.one; d.Left.only == "" {
+			d.All, d.not = nil, nil
+		}
+		for _, r := range d.Open {
+			if r.number > 0 && s.over(r, d.Left) > 0 {
+				d.waiting = append(d.waiting, r)
+			}
+		}
+		return d
+	}
 	d.One, d.With, d.Against, d.args = v.one, v.with, v.against, v.args
 	for _, r := range d.Open {
 		if s.waits(r, &d, ask) {
@@ -907,18 +924,24 @@ func (s *Set) Fitting(c *Case, action string) (out []*Rule) {
 // LeavesOut asks the lines with ! alone: the one that certainly fits, and those
 // that could once more is known. The place can ask them with less that is known
 // than the others (Case), for a line that leaves out opens a way.
-func (s *Set) LeavesOut(c *Case) (left *Rule, open []*Rule) {
+//
+// fit are those that certainly fit, where another line could come before them: for that
+// Decide gets them as Case.Outs, and left is nil then.
+func (s *Set) LeavesOut(c *Case) (left *Rule, open, fit []*Rule) {
 	ask := &asking{Case: c}
 	for _, i := range s.outside.near(c.Names) {
 		r := s.leaving[i]
 		switch s.fits(r, ask) {
 		case YesSure:
-			return r, nil
+			if !s.contest {
+				return r, nil, nil
+			}
+			fit = append(fit, r)
 		case Maybe:
 			open = append(open, r)
 		}
 	}
-	return nil, open
+	return nil, open, fit
 }
 
 // Could are the rules that do this action ("": any) and could fit, whatever
@@ -975,7 +998,10 @@ func (r *Rule) Key() string {
 		}
 		b.WriteString(" " + d.String())
 	}
-	if r.priority != 0 {
+	if r.Out && r.only != "" {
+		b.WriteString(" " + exclude + " " + r.only)
+	}
+	if r.priority != 0 && r.priority <= MaxPriority {
 		b.WriteString(" " + strconv.Itoa(r.priority))
 	}
 	return b.String()

@@ -374,6 +374,9 @@ func (c *toRouter) rule(r *hiss.Rule) (lines []string, blocks bool, err error) {
 		}
 	}
 	if r.Out {
+		if r.Stops() != "" {
+			return nil, false, fmt.Errorf("on a router what is left out is left out of all: write exclude without (%s)", r.Stops())
+		}
 		for _, n := range split(r.Target, hiss.OpOr) {
 			if n.Op != hiss.OpSite {
 				return nil, false, errors.New("on a router ! leaves out names of sites only, each by itself")

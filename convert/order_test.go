@@ -21,7 +21,7 @@ func TestForRouterUnordered(t *testing.T) {
 		return pick(r, n, n, n, "="+n, "."+n, "*."+n, "**."+n, "**"+n, "~ads", "~x", "~"+n, "ads-?."+n, "**x**", "**", "a*.example", "(a|b)."+n)
 	}
 	text := func(list bool) string {
-		out := "@rules 2.1\n"
+		out := "@rules " + pick(r, "2.1", "2.2") + "\n"
 		for range 1 + r.IntN(4) {
 			at := site()
 			do := pick(r, "drop", "route", "route", "redirect("+pick(r, "one.test", "two.test", "198.51.100.9")+")")
@@ -44,6 +44,9 @@ func TestForRouterUnordered(t *testing.T) {
 		}
 		if r.IntN(6) == 0 {
 			out += "!" + site() + "\n"
+			if strings.HasPrefix(out, "@rules 2.2") && r.IntN(2) == 0 {
+				out += site() + " -> exclude, prioritize(" + strconv.Itoa(r.IntN(5)-2) + ")\n"
+			}
 		}
 		return out
 	}
@@ -200,6 +203,32 @@ func TestForRouterUnorderedLong(t *testing.T) {
 			t.Errorf("%s: %v", x.name, d)
 		} else {
 			t.Log(x.name, d)
+		}
+	}
+}
+
+func TestForRouterExclude(t *testing.T) {
+	for text, want := range map[string]string{
+		"a.test -> exclude\n**.test":                                      "!a.test\n**.test",
+		"a.test -> exclude(route)\n**.test":                               "on a router what is left out is left out of all: write exclude without (route)",
+		"a.test -> exclude\nx.a.test -> route, prioritize(1)":             errLift.left,
+		"a.test -> exclude\nb.test -> route, prioritize(1)":               "!a.test\nb.test",
+		"a.test -> exclude, prioritize(1)\na.test -> drop, prioritize(1)": "!a.test\ndrop:a.test",
+	} {
+		s, errs := hiss.Compile("@rules 2.2\n"+text, hiss.Connections)
+		if len(errs) > 0 {
+			t.Fatal(text, errs)
+		}
+		rules, bad := ForRouter(s)
+		var got []string
+		for _, l := range rules {
+			got = append(got, l.Line)
+		}
+		for _, b := range bad {
+			got = []string{b.Text}
+		}
+		if g := strings.Join(got, "\n"); g != want {
+			t.Errorf("%s: %q, want %q", text, g, want)
 		}
 	}
 }

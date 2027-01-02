@@ -80,7 +80,7 @@ func TestUseList(t *testing.T) {
 			}}
 			say := func(s *Set) string {
 				c := ask
-				if left, open := s.LeavesOut(&c); left != nil || len(open) > 0 {
+				if left, open, _ := s.LeavesOut(&c); left != nil || len(open) > 0 {
 					return "left out"
 				}
 				d := s.Decide(&c)

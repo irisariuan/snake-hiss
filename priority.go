@@ -20,11 +20,8 @@ import (
 // these are compared, where the numbers of a list count as 0.
 
 // actions are those that a text has.
-func (p *Place) actions(old bool) []Action {
-	if !old {
-		return p.Actions
-	}
-	return slices.DeleteFunc(slices.Clone(p.Actions), func(a Action) bool { return a.New })
+func (p *Place) actions(old, pre22 bool) []Action {
+	return slices.DeleteFunc(slices.Clone(p.Actions), func(a Action) bool { return old && a.New || pre22 && a.New22 })
 }
 
 // facts are those that a text has.
@@ -117,7 +114,7 @@ func (s *Set) Over(r, o *Rule) int { return s.over(r, o) }
 // Weight are the numbers of a rule as they count outside of its text: that of
 // prioritize, and that of its action.
 func (s *Set) Weight(r *Rule) (priority, number int) {
-	if r.priority < -MaxPriority { // see Weakest
+	if r.priority < -MaxPriority || r.priority > MaxPriority { // see Weakest and leaving
 		return r.priority, r.number
 	}
 	if r.Part > 0 || s.ordered(0) {
@@ -500,7 +497,7 @@ func NodeKey(n *Node) string {
 }
 
 // Excludes: no other action that excludes others can be done with what r does.
-func (r *Rule) Excludes() bool { return r.number > 0 }
+func (r *Rule) Excludes() bool { return !r.Out && r.number > 0 }
 
 // OldPolicy: the policy's own text is in version 2.
 func (s *Set) OldPolicy() bool { return s.ordered(0) }

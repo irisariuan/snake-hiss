@@ -15,6 +15,7 @@ The one list of what `@rules 2.2` brings. What a word means stands in the
 | 8 | A function says what comes out | `fn below(name: site): site = **.$name` |
 | 9 | A function for values of any type | `fn same<T: text\|number>(a: T, b: T): condition = $a == $b` |
 | 10 | Calculations: `+ - *` between numbers, and 17 functions | `$n + 1`, `lowercase($name)`: see [Calculating](LANGUAGE.md#calculating) and [Functions](GLOSSARY.md#functions) |
+| 11 | Leaving out is an action | `bank.example -> exclude`, `!bank.example` for short |
 
 ```
 @rules 2.2
@@ -212,6 +213,23 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | **Refused** | a `T` that no parameter has, as it could not be found; two with one name. |
 | **Several types** | `text\|number` can also stand at a parameter. |
 | **Default** | a site needs no parentheses any more: `fn f(s: site = a.example)`. |
+
+## 11. Leaving out is an action
+
+| | |
+|---|---|
+| **Form** | `SITE -> exclude`, and `!SITE` as its short form: both are the same rule (standard 16). Several triggers go in one line, as `a.example, b.example -> exclude`. |
+| **Means** | The connection is left to the other policies. It comes before `drop`, `redirect` and `route`, and nothing is `set` for it. |
+| **Number** | 40, above `drop` with 30. So the priority is the same two numbers as for every other action (standard 10), and no longer a rule of its own. |
+| **`exclude(route)`** | stops `route` and nothing else. Its number is 11, between `redirect` and `route`. |
+| **A line above it** | `login.bank.example -> route, prioritize(1)` counts although `!bank.example` stands there. In 2.1 nothing could. |
+| **In the MITM block** | `exclude` and `!` stand above all, as before: a site that stays closed shows nothing that a rule could change. `prioritize` in the same line is refused. |
+| **Alone in its line** | only `prioritize` goes with it. |
+| **No `on`** | it counts for everything that starts a policy rule, as `!` always did; `on lookup(...) -> exclude` is refused. |
+| **While something is not known** | an exclusion opens a way, so it counts only if it is certain. A rule that could still come before it is waited for. |
+| **In a rule list** | its `prioritize` counts inside the list only, as for every line. |
+| **On a router** | `exclude` for names. `exclude(route)`, and a line that comes before an exclusion it can meet, are refused with the reason. |
+| **From 2.1** | `!SITE` stays. If a line of the text has a `prioritize` above 0, it becomes `SITE -> exclude, prioritize(N)` with the highest of these numbers, so that it still stands above them. |
 
 ## Checked against the standards
 
