@@ -77,10 +77,10 @@ func (q Param) Type() string {
 			name = string(q.Kind)
 		}
 	}
-	if q.Order {
+	if q.Order || q.Name == sitesWord {
 		name = "site" // also addresses, see typed
 	}
-	return Type{Name: name, None: q.Several, Many: q.Several, Left: !q.Must, Order: q.Order}.String()
+	return Type{Name: name, None: q.Several && q.Name != sitesWord, Many: q.Several, Left: !q.Must, Order: q.Order}.String()
 }
 
 const (

@@ -49,6 +49,8 @@ type Param struct {
 	// Max, of a number: a whole one from 1 to that. New: see Action.
 	Max float64
 	New bool
+	// New22: it came with version 2.2.
+	New22 bool
 }
 
 // Fact is something that a rule can ask for.
@@ -235,6 +237,8 @@ type Rule struct {
 	asked    bool     // Action.Asked
 	can      *proof   // what the variables of its text can be
 	start    *Trigger // what it starts with, if the line says so
+	made     bool     // by an action on other sites, see onOthers
+	past     bool     // its set(...) counts although the site is left out: it is for an exclude
 	plain    bool     // it asks no function of an extension
 }
 
@@ -259,6 +263,8 @@ type Set struct {
 	outside index
 	// contest: a line can come before one that leaves something out.
 	contest bool
+	// past: there is a rule that counts although the site is left out, see Past.
+	past bool
 	// whole is the set that these rules were joined to.
 	whole *Set
 	// shared are the vars that the rules of the other place have too.
@@ -314,6 +320,9 @@ type checker struct {
 	outIf     bool                        // a line with ! is in an if
 	more      func(s *Set, r *Rule) error // Place.Check
 	old       bool                        // the text is in version 2
+	others    []other                     // what the line that is read does to other sites
+	sites     bool                        // ^ can stand in what is read
+	starting  *Node                       // what it starts with, without the ifs around it
 	pre22     bool                        // the text is in version 2 or 2.1
 	calling   int                         // see tried
 	tooOften  error                       // the error of it
@@ -322,6 +331,7 @@ type checker struct {
 	dated     bool                        // it may ask for a day, see nights
 	uses      map[string]*used
 	have      Extensions
+	failed    map[Error]bool   // is in errs, from 2.2 on
 	saved     map[Error]bool   // is in Set.OnSave
 	lone      map[*Node]*Node  // what alone made
 	anys      map[*Node]*Node  // see anyOf
@@ -392,6 +402,7 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 	c.set.index = newIndex(c.set.Rules)
 	signs := 0 // the lines with !
 	for _, r := range c.set.Rules {
+		c.set.past = c.set.past || r.past
 		if r.Out {
 			c.set.leaving = append(c.set.leaving, r)
 			if src[r.Pos] == '!' {
@@ -433,14 +444,14 @@ func joined(sets []*Set, err error) (*Set, error) {
 	out := &Set{Vars: map[string]Value{}, shared: map[string]bool{}}
 	for i, s := range sets {
 		out.place, out.Lost = s.place, out.Lost || s.Lost
-		out.old = append(out.old, s.ordered(0))
+		out.old, out.past = append(out.old, s.ordered(0)), out.past || s.past
 		for _, r := range s.Rules {
 			r.Part = i
 		}
 		out.Uses, out.OnSave = append(out.Uses, s.Uses...), append(out.OnSave, s.OnSave...)
 		out.Rules, out.leaving = append(out.Rules, s.Rules...), append(out.leaving, s.leaving...)
 		for name, v := range s.Vars {
-			if _, had := out.Vars[name]; had && err == nil {
+			if _, had := out.Vars[name]; had && err == nil && !strings.HasPrefix(name, started) {
 				err = fmt.Errorf("two of the texts have a var %s: give one of them another name", shown(name))
 			}
 			out.Vars[name], out.shared[name] = v, s.shared[name]
@@ -463,6 +474,7 @@ func joined(sets []*Set, err error) (*Set, error) {
 func (s *Set) Having(rules []*Rule) *Set {
 	out := &Set{Rules: rules, Vars: s.Vars, Lost: s.Lost, place: s.place, old: s.old, can: s.can, shared: s.shared, index: newIndex(rules)}
 	for _, r := range rules {
+		out.past = out.past || r.past
 		if r.Out {
 			out.leaving = append(out.leaving, r)
 		}
@@ -475,6 +487,15 @@ func (s *Set) Having(rules []*Rule) *Set {
 func (c *checker) fail(err error) {
 	if c.told[err] || c.often && err == c.tooOften {
 		return
+	}
+	if e, ok := err.(*Error); ok && !c.pre22 {
+		if c.failed[*e] { // of a line that an action on other sites made, or of a fn and its use
+			return
+		}
+		if c.failed == nil {
+			c.failed = map[Error]bool{}
+		}
+		c.failed[*e] = true
 	}
 	c.often = c.often || err == c.tooOften
 	c.errs = append(c.errs, err)
@@ -894,6 +915,13 @@ func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
 					break
 				}
 				made = append(made, r)
+				more, err := c.rulesFor(st)
+				if err != nil {
+					c.fail(err)
+					made = nil
+					break
+				}
+				made = append(made, more...)
 			}
 			c.outIf = c.outIf || st.out && cond != nil
 			for _, r := range made {
@@ -939,7 +967,7 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 			return nil, err
 		}
 	}
-	r.Target = both(cond, n)
+	r.Target, c.starting = both(cond, n), n
 	if st.apps && !onlyApps(r.Target) {
 		return nil, errAt(q.tok, "this rule is not only for an app: it goes into @place policy { ... }")
 	}
@@ -1472,7 +1500,9 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 					y.After = last
 				}
 				for _, a := range x.Args {
+					c.sites = true
 					v, err := c.expandValue(a.Value, in, 0)
+					c.sites = false
 					if err != nil {
 						return err
 					}
@@ -1489,6 +1519,10 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 		}
 		last = &Do{Name: d.Name, Args: d.Args, tok: d.tok, After: behind}
 		all = append(all, last)
+	}
+	all, err := c.onOthers(r, all)
+	if err != nil {
+		return err
 	}
 	made := map[*Do]*Do{}
 	first := true
@@ -1507,7 +1541,7 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 			return err
 		}
 		c.late = true
-		args, err := c.args(d.Name, a.Params, d.Args, d.tok, false)
+		args, err := c.args(d.Name, c.params(a), d.Args, d.tok, false)
 		c.late = false
 		if err != nil {
 			return err
@@ -2010,7 +2044,7 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 // expandValue is expand for an argument: a text or a word stays one.
 func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 	switch {
-	case n.m != nil: // done before, where its names mean something else
+	case n.m != nil || n.Op == opTrigger && c.sites: // done before, where its names mean something else
 		return n, nil
 	case c.isCalc(n):
 		return c.calculate(n, in, depth)
@@ -2137,6 +2171,9 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	}
 	if n.Op == OpElse {
 		return nil, notInOrder(n)
+	}
+	if n.Op == opTrigger {
+		return nil, errAt(n.tok, "%s stands only for the sites of an action, as in -> route(^|b.example, for: renewed 10m)", n.Text)
 	}
 	if n.Op == opLife {
 		return nil, errAt(n.tok, "%s with a length of time goes only behind for:", n.Text)

@@ -496,6 +496,7 @@ func (p *program) match(policy int, f Flow) Answer {
 	a := p.ask(policy, f)
 	left, outs, fit := a.leaves(f.Names)
 	if left {
+		p.past(a)
 		return Answer{What: Leave}
 	}
 	a.c.Outs, a.c.CouldLeave = fit, outs
@@ -547,10 +548,22 @@ func (p *program) match(policy int, f Flow) Answer {
 		out = p.remember(a, d, f, out)
 	}
 	if f.Opening && f.Sessions != nil {
-		p.do(a, p.set.Steps(d))
+		if p.do(a, p.set.Steps(d)); d.Left != nil && d.Left.Stops() == "" {
+			p.past(a)
+		}
 		f.Sessions.Changed()
 	}
 	return out
+}
+
+// past does what counts for a connection that is left out.
+func (p *program) past(a *asked) {
+	if a.f.Opening && a.f.Sessions != nil {
+		if steps := p.set.Past(&a.c); len(steps) > 0 {
+			p.do(a, steps)
+			a.f.Sessions.Changed()
+		}
+	}
 }
 
 // matters: what an extension says about r could change the decision. Nothing is

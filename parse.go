@@ -1065,6 +1065,10 @@ func (p *parser) word(t token) (*Node, error) {
 		return nil, errAt(c, inPathText)
 	}
 	n := &Node{Text: t.text, tok: t}
+	if t.text == triggerSite || t.text == triggerSites {
+		n.Op = opTrigger
+		return n, newer22(p.pre22, t)
+	}
 	name := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(t.text, "$"), "{"), "}")
 	_, addr := isAddress(t.text)
 	switch {

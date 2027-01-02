@@ -69,7 +69,7 @@ func Check(src string, place *Place) []error {
 // its blocks can have moved.
 const ofBlock = "\x00"
 
-var ofBlockRe = regexp.MustCompile(ofBlock + `[0-9a-f]{16}`)
+var ofBlockRe = regexp.MustCompile(ofBlock + `\^?[0-9a-f]{16}`)
 
 // signOf is that sign. text is the sum of the whole text.
 func signOf(text [sha256.Size]byte, block int) string {

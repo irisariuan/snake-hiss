@@ -31,18 +31,23 @@ func TestRouterVars(t *testing.T) {
 		"on time(22:00) and $work -> set($work, false)":             "",
 		"a.example and $n + 1 == 3 -> drop":                         "if:<$n + 1 == 3>;then:drop:a.example",
 		"a.example -> set($n, $n + 1)":                              "",
+		"a.example -> route(b.example, for: renewed 1h)":            "if:<$started>;then:route:b.example",
+		"a.example -> drop(^|b.example, for: renewed 1h)":           "if:<$started>;then:drop:b.example\ndrop[ttl=1h]:a.example",
+		"(a.example|c.example) -> route(^^, for: renewed 1h)":       "a.example\nc.example\nif:<$started>;then:route:or:(a.example, c.example)",
 		// What cannot be done.
-		"a.example and port + 1 == 81 -> drop":                   "!the port",
-		"a.example -> set($n, port + 1)":                         "!the port",
-		"a.example or $work -> drop":                             "!a site on one side",
-		"$work -> drop":                                          "!names the sites",
-		"a.example and $work -> redirect(b.example)":             "!would count too late",
-		"$work -> set($who, 'x')":                                "!looks a site up",
-		"192.0.2.1 -> set($work, true)":                          "!looks a site up",
-		"not a.example -> set($work, true)":                      "!looks a site up",
-		"connected(a.example) and b.example -> set($work, true)": "!cannot ask connected",
-		"a.example and port == 80 -> set($work, true)":           "!the port",
-		"on time(22:00) -> set($work, true), route":              "!nothing else",
+		"a.example -> exclude(sites: b.example, for: renewed 1h)":             "!names of sites only",
+		"a.example -> redirect(c.example, sites: b.example, for: renewed 1h)": "!would count too late",
+		"a.example and port + 1 == 81 -> drop":                                "!the port",
+		"a.example -> set($n, port + 1)":                                      "!the port",
+		"a.example or $work -> drop":                                          "!a site on one side",
+		"$work -> drop":                                                       "!names the sites",
+		"a.example and $work -> redirect(b.example)":                          "!would count too late",
+		"$work -> set($who, 'x')":                                             "!looks a site up",
+		"192.0.2.1 -> set($work, true)":                                       "!looks a site up",
+		"not a.example -> set($work, true)":                                   "!looks a site up",
+		"connected(a.example) and b.example -> set($work, true)":              "!cannot ask connected",
+		"a.example and port == 80 -> set($work, true)":                        "!the port",
+		"on time(22:00) -> set($work, true), route":                           "!nothing else",
 		"a.example -> drop, prioritize(-1)\na.example and $work -> route\nx.example -> set($work, true)": "!or a variable, and these two",
 		"a.example and $work -> drop(for: renewed 1h)\na.example and not $work -> route":                 "!too early",
 	} {
@@ -69,6 +74,11 @@ func TestRouterVars(t *testing.T) {
 		for atom := range conds {
 			if !strings.Contains(all, atom) {
 				t.Errorf("%s: %s is not asked", src, atom)
+			}
+		}
+		for atom, n := range conds { // of an action on other sites
+			if s := hiss.Shown(n.String()); s == "$started" {
+				all, want = strings.ReplaceAll(all, atom, "started"), strings.ReplaceAll(want, "<$started>", "started")
 			}
 		}
 		// The names of conditions as they are written.
@@ -114,6 +124,10 @@ func TestVarsAsApps(t *testing.T) {
 		}
 		if r.IntN(2) == 0 {
 			lines = append(lines, pick(sites[:5])+pick([]string{"", " -> drop"}))
+		}
+		if r.IntN(2) == 0 {
+			lines[0], lines[7] = "@rules 2.2", "set-n.example and $a -> set($n, 2, for: renewed 1h)"
+			lines = append(lines, pick([]string{"set-a.example", "on lookup(set-b.example)", "set-n.example and $c"})+" -> "+pick([]string{"drop", "route"})+"("+pick(sites[:5])+", for: "+pick([]string{"renewed 30s", "forever"})+")")
 		}
 		text := strings.Join(lines, "\n")
 		s, bad := hiss.Compile(text, hiss.Connections)

@@ -78,6 +78,8 @@ The rest is no kind of its own:
 | Name | What it is | Example |
 |---|---|---|
 | **Trigger** | What starts a rule. A site alone is short for `on connect(SITE)`, and in the MITM tab for `on request(SITE)`. | `on connect(a.example) -> drop` |
+| **Trigger site** | The one site that started the rule, written `^`. An action is done to it if nothing else is said, so it seldom has to be written. | `a.example\|b.example -> route(^)` is the same as `a.example\|b.example -> route` |
+| **All trigger sites** | Every site that the trigger names, written `^^`: if one of them starts the rule, the action is done to all. A comma begins a new trigger with sites of its own. What stands behind `not` is none of them. | `a.example\|b.example -> route(^^, for: renewed 10m)` |
 | **Condition** | What has to be so for the rule to count: behind `and`, behind `if`, or alone in place of a site. | `a.example and port == 443` |
 | **Fact** | Something that Snake knows and a condition can ask for. | `a.example and network("Home")` |
 | **Comparison** | A fact or a variable, a sign or word, and a value. Which ones there are is below. | `a.example and port == 443` |
@@ -388,10 +390,10 @@ In policy rules:
 
 | Name | What it does | Arguments | Example |
 |---|---|---|---|
-| `exclude` | leaves it to the other policies: nothing of `drop`, `redirect`, `route` and `set` is done | `action`: with `route` only that is stopped, so a `drop` or `redirect` still counts | `a.example -> exclude`<br>`b.example -> exclude(route)` |
-| `drop` | blocks it | `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: renewed 10m)` |
-| `redirect` | connects to another site or address | `to`, and with `else` where to if that fails. `port`: the port there | `a.example -> redirect(b.example else 192.0.2.1, port: 8443)` |
-| `route` | sends it through this policy | `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: idle 10m, share: global)` |
+| `exclude` | leaves it to the other policies: nothing of `drop`, `redirect`, `route` and `set` is done | `action`: with `route` only that is stopped, so a `drop` or `redirect` still counts. `sites` and `for`, as for `route` | `a.example -> exclude`<br>`b.example -> exclude(route)` |
+| `drop` | blocks it | `sites`, as for `route`. `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: renewed 10m)` |
+| `redirect` | connects to another site or address | `to`, and with `else` where to if that fails. `port`: the port there. `sites` and `for`, as for `route` | `a.example -> redirect(b.example else 192.0.2.1, port: 8443)` |
+| `route` | sends it through this policy | `sites`: what it is done to, `^` if left out. For other sites it needs `for`. `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: idle 10m, share: global)`<br>`a.example -> route(b.example, for: renewed 10m)` |
 | `set` | gives a variable a value | `var`, `to`, `for` | `var open = false`<br>`a.example -> set($open, true, for: renewed 2h)` |
 | `prioritize` | says which line counts where two do not go together: the one with the higher number | `number`, from -1000 to 1000 | `a.example -> route, prioritize(10)` |
 | `turn_on` | turns a policy on, by the clock or a change of the network | `policy` | `on time(08:00) -> turn_on("Work VPN")` |

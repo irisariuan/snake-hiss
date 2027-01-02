@@ -181,8 +181,9 @@ func (c *completer) lifetimes() {
 		return
 	}
 	about := map[string]string{Idle: "once no connection is open any more", Renewed: "again each time", Fixed: "only the first time"}
+	call := c.w.calls[len(c.w.calls)-1]
 	for _, w := range []string{Idle, Renewed, Fixed} {
-		if w != Idle || c.w.calls[len(c.w.calls)-1].text == "route" {
+		if w != Idle || call.text == "route" && !toOthers(c.src[call.end:c.w.prev.end]) {
 			c.add("value", w+" 10m", about[w])
 		}
 	}
