@@ -4,6 +4,8 @@
  "\"{0}\" does not read as {1}": "「{0}」不是 {1}",
  "\"{0}\" is no address": "「{0}」不是位址",
  "\"{0}\" is no function": "沒有名為「{0}」的函式",
+ "\"{0}\" is a path, no name": "「{0}」是路徑，不是名稱",
+ "\"{0}\" is no full path": "「{0}」不是完整路徑",
  "\"{0}\" is no number of a process": "「{0}」不是程序 ID",
  "\"{0}\" is no site and no fact: write {1}.example, or ={2} for a device with that name": "「{0}」既不是網站也不是條件項：請寫 {1}.example；如果是同名裝置，請寫 ={2}",
  "\"{0}\" is none of {1}": "「{0}」不在可選值之中：{1}",
