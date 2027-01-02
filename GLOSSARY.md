@@ -390,10 +390,11 @@ In policy rules:
 
 | Name | What it does | Arguments | Example |
 |---|---|---|---|
-| `exclude` | leaves it to the other policies: nothing of `drop`, `redirect`, `route` and `set` is done | `action`: with `route` only that is stopped, so a `drop` or `redirect` still counts. `sites` and `for`, as for `route` | `a.example -> exclude`<br>`b.example -> exclude(route)` |
+| `exclude` | leaves it to the other policies: nothing of `drop`, `redirect`, `route`, `set` and `cut` is done | `action`: with `route` only that is stopped, so a `drop` or `redirect` still counts. `sites` and `for`, as for `route` | `a.example -> exclude`<br>`b.example -> exclude(route)` |
 | `drop` | blocks it | `sites`, as for `route`. `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `cut`: open connections end at once, which `cut: false` leaves out. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: renewed 10m)` |
 | `redirect` | connects to another site or address | `to`, and with `else` where to if that fails. `port`: the port there. `sites` and `for`, as for `route` | `a.example -> redirect(b.example else 192.0.2.1, port: 8443)` |
 | `route` | sends it through this policy | `sites`: what it is done to, `^` if left out. For other sites it needs `for`. `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: idle 10m, share: global)`<br>`a.example -> route(b.example, for: renewed 10m)` |
+| `cut` | ends the connections that are open now, once, and blocks none | `sites`: to which, `^` if left out | `a.example -> cut(b.example)`<br>`on time(22:00) -> cut(**)` |
 | `set` | gives a variable a value | `var`, `to`, `for` | `var open = false`<br>`a.example -> set($open, true, for: renewed 2h)` |
 | `prioritize` | says which line counts where two do not go together: the one with the higher number | `number`, from -1000 to 1000 | `a.example -> route, prioritize(10)` |
 | `turn_on` | turns a policy on, by the clock or a change of the network | `policy` | `on time(08:00) -> turn_on("Work VPN")` |

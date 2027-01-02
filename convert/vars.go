@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -64,11 +65,11 @@ func anyVar(n *hiss.Node) bool {
 	return n != nil && (asksVar(n) || slices.ContainsFunc(n.Kids, anyVar))
 }
 
-// sets takes the set(...) out of what a rule does.
+// sets takes the set(...) and cut(...) out of what a rule does.
 func sets(r *hiss.Rule) (set []*hiss.Do, rest *hiss.Rule) {
 	var other []*hiss.Do
 	for _, do := range r.Do {
-		if do.Name == "set" {
+		if do.Name == "set" || do.Name == "cut" {
 			set = append(set, do)
 		} else {
 			other = append(other, do)
@@ -87,7 +88,7 @@ func sets(r *hiss.Rule) (set []*hiss.Do, rest *hiss.Rule) {
 func canSet(r *hiss.Rule, set []*hiss.Do) error {
 	for _, do := range r.Do {
 		if do.After != nil {
-			return errors.New("on a router then does not go with set(...): write a line for each")
+			return fmt.Errorf("on a router then does not go with %s(...): write a line for each", set[0].Name)
 		}
 	}
 	for _, do := range set {
@@ -96,7 +97,7 @@ func canSet(r *hiss.Rule, set []*hiss.Do) error {
 				return err
 			}
 			if asksLive(to) {
-				return errLive
+				return errLive(set)
 			}
 		}
 	}
@@ -104,15 +105,20 @@ func canSet(r *hiss.Rule, set []*hiss.Do) error {
 		return nil
 	}
 	if asksLive(r.Target) {
-		return errLive
+		return errLive(set)
 	}
 	if r.Trigger != "time" && (has(r.Target, hiss.OpAddr, hiss.OpNet) || !namesSite(r.Target)) {
+		if set[0].Name == "cut" {
+			return errors.New("on a router cut(...) counts when a device looks a site up: name the site, as in a.example -> cut")
+		}
 		return errors.New("on a router a variable is set when a device looks a site up: name the site, as in a.example -> set($work, yes)")
 	}
 	return nil
 }
 
-var errLive = errors.New("on a router a line with set(...) cannot ask connected(...) or extension(...)")
+func errLive(set []*hiss.Do) error {
+	return fmt.Errorf("on a router a line with %s(...) cannot ask connected(...) or extension(...)", set[0].Name)
+}
 
 func asksLive(n *hiss.Node) bool {
 	return n.Op == hiss.OpFact && (n.Text == "connected" || n.Text == "extension") || slices.ContainsFunc(n.Kids, asksLive)

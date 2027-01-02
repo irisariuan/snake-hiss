@@ -1055,6 +1055,9 @@ func (s *Set) Walk(f func(n *Node)) {
 	for _, r := range s.Rules {
 		walk(r.Target)
 		for _, do := range r.Do {
+			if at := do.Arg(sitesWord); at != nil {
+				walk(at)
+			}
 			if to := do.Arg("to"); do.Name == "set" && (to.Op == OpFact || to.Op == OpNot || to.Op == OpCalc) {
 				walk(to)
 			}

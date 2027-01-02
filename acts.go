@@ -3,6 +3,7 @@ package hiss
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/netip"
 	"slices"
 	"strings"
 )
@@ -83,7 +84,7 @@ func (c *checker) onOthers(r *Rule, whole []*Do) (out []*Do, err error) {
 	}
 	for _, d := range whole {
 		a := c.action(d.Name)
-		if a == nil || !slices.ContainsFunc(a.Params, func(q Param) bool { return q.Name == sitesWord }) {
+		if a == nil || d.Name == cutWord || !slices.ContainsFunc(a.Params, func(q Param) bool { return q.Name == sitesWord }) {
 			out = append(out, d)
 			continue
 		}
@@ -184,6 +185,53 @@ func (c *checker) onOthers(r *Rule, whole []*Do) (out []*Do, err error) {
 		}
 	}
 	return out, nil
+}
+
+// cuts is what cut(...) is given. Nothing: only the site that started the rule.
+func (c *checker) cuts(r *Rule, d *Do) ([]Arg, error) {
+	if _, err := pair(d.Name, c.action(d.Name).Params, d.Args); err != nil {
+		return nil, err
+	}
+	own, every, named := true, false, (*Node)(nil)
+	at := d.tok
+	if len(d.Args) > 0 && !isNone(d.Args[0].Value, Target) {
+		var err error
+		at = d.Args[0].Value.tok
+		if own, every, named, err = c.sitesOf(r, d.Args[0].Value); err != nil {
+			return nil, err
+		}
+	}
+	if t := c.startOf(r); (own || every) && r.Trigger != "" && t != nil && (t.Of == Text || t.Of == Time) {
+		return nil, errAt(at, "on %s there is no site that started the rule: say which connections end, as in cut(a.example), or cut(**) for all sites", t.Name)
+	}
+	if named == nil {
+		return nil, nil
+	}
+	if r.Apps {
+		return nil, errAt(at, "here stand only rules for an app: what is done to other sites goes into @place policy { ... }")
+	}
+	if own {
+		named = &Node{Op: OpOr, any: true, Kids: []*Node{{Op: opTrigger, Text: triggerSite, tok: at, m: newMatcher(more{})}, named}, tok: at, m: newMatcher(more{})}
+	}
+	return []Arg{{Name: sitesWord, Value: named, first: true}}, nil
+}
+
+// Ends reports whether cut(...) ends a connection with these names, to this address. by are
+// the names of what started the rule, the site itself first, and addr is its address, which counts
+// where it has no name.
+func (s *Set) Ends(do *Do, by []string, addr netip.Addr, c *Case) bool {
+	sites := do.Arg(sitesWord)
+	own := sites == nil
+	if !own && sites.Op == OpOr && sites.Kids[0].Op == opTrigger {
+		own, sites = true, sites.Kids[1]
+	}
+	if own && len(by) == 0 && addr.IsValid() && addr == c.Addr {
+		return true
+	}
+	if own && len(by) > 0 && slices.ContainsFunc(c.Names, func(n string) bool { return strings.EqualFold(n, by[0]) }) {
+		return true
+	}
+	return sites != nil && s.Fits(&Rule{Target: sites}, c) == YesSure
 }
 
 // outlasts: the action can hold for its own site too, after the rule.

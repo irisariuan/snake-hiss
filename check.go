@@ -110,9 +110,12 @@ type Trigger struct {
 }
 
 // actions are those that make sense then in a version; nil: all.
-func (t *Trigger) actions(old bool) []string {
+func (t *Trigger) actions(old, pre22 bool) []string {
 	if old && t.Old != nil {
 		return t.Old
+	}
+	if pre22 {
+		return slices.DeleteFunc(slices.Clone(t.Actions), func(a string) bool { return a == cutWord })
 	}
 	return t.Actions
 }
@@ -520,6 +523,10 @@ func (c *checker) taken(name string) bool {
 	return o.fact(name) != nil || o.action(name) != nil
 }
 
+// newAction: it became an action with version 2.2. A const or var with that name is from a text
+// that is older, and with its $ it is never taken for one.
+func newAction(name string) bool { return name == exclude || name == cutWord }
+
 func (c *checker) names(list []*stmt, outside bool) {
 	for _, st := range list {
 		if st.what == "if" || st.what == sequence {
@@ -537,7 +544,7 @@ func (c *checker) names(list []*stmt, outside bool) {
 			c.bring(st)
 		case c.known(st.name):
 			c.fail(errAt(at, "there is already something called %s", st.name))
-		case c.taken(shown(st.name)) || st.what == "fn" && !c.pre22 && functionOf(shown(st.name)) != nil || st.name == "site" || slices.Contains(parts, st.name):
+		case c.taken(shown(st.name)) && !(st.what != "fn" && newAction(shown(st.name))) || st.what == "fn" && !c.pre22 && functionOf(shown(st.name)) != nil || st.name == "site" || slices.Contains(parts, st.name):
 			c.fail(errAt(at, "%s means something already: choose another name", st.name))
 		case slices.ContainsFunc(st.params, func(p param) bool { return slices.Contains(parts, p.name) }):
 			c.fail(errAt(at, "%s are parts of the request: choose another name", strings.Join(parts, ", ")))
@@ -1342,9 +1349,9 @@ func (c *checker) trigger(r *Rule, on *trigger, do []*Do, n *Node) (*Node, error
 				return nil, noNetwork(d.tok)
 			}
 		}
-		actions := t.actions(c.old)
+		actions := t.actions(c.old, c.pre22)
 		if actions != nil && !slices.Contains(actions, d.Name) && c.action(d.Name) != nil && d.Name != prioritize {
-			if slices.Contains(t.Actions, d.Name) {
+			if slices.Contains(t.Actions, d.Name) && d.Name != cutWord {
 				return nil, newer(c.old, d.tok)
 			}
 			return nil, errAt(d.tok, "on %s there is nothing to %s (%s)", t.Name, d.Name, strings.Join(actions, ", "))
@@ -1542,7 +1549,12 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 			return err
 		}
 		c.late = true
-		args, err := c.args(d.Name, c.params(a), d.Args, d.tok, false)
+		var args []Arg
+		if d.Name == cutWord {
+			args, err = c.cuts(r, d)
+		} else {
+			args, err = c.args(d.Name, c.params(a), d.Args, d.tok, false)
+		}
 		c.late = false
 		if err != nil {
 			return err

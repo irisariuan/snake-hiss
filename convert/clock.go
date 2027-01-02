@@ -235,8 +235,8 @@ func (t *Times) cut(n *hiss.Node, way string, neg bool) (*hiss.Node, hiss.Sure) 
 func started(r *hiss.Rule) (why string) {
 	set, _ := sets(r)
 	for _, do := range r.Do {
-		if do.Name != "turn_on" && do.Name != "turn_off" && do.Name != "set" {
-			return "on a router on time(...) sets variables and turns policies on and off, and nothing else: for a time of day write a condition, as in ads.example and time in 22:00..07:00 -> drop"
+		if do.Name != "turn_on" && do.Name != "turn_off" && do.Name != "set" && do.Name != "cut" {
+			return "on a router on time(...) sets variables, ends connections and turns policies on and off, and nothing else: for a time of day write a condition, as in ads.example and time in 22:00..07:00 -> drop"
 		}
 	}
 	if r.Target != nil {

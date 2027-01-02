@@ -37,7 +37,8 @@ var priority = Action{Name: prioritize, Doc: "says which line counts where two d
 // exclude is the action that leaves out what its trigger names. !SITE is its short form.
 const exclude = "exclude"
 
-// cutWord is the parameter of drop that says whether open connections end.
+// cutWord is the action that ends open connections, and the parameter of drop that says
+// whether it does so.
 const cutWord = "cut"
 
 func lasting(more ...Param) []Param {
@@ -61,10 +62,10 @@ var Connections = &Place{
 	Names: []string{"route", "redirect"},
 	Triggers: []Trigger{
 		{Name: "connect", Doc: "an app connects", Of: Target},
-		{Name: "lookup", Doc: "an app looks the name up", Of: Site, Actions: []string{"route", "drop", "set"}, Lasting: []string{"route", "drop"}, Without: []string{"port", "protocol", "extension"}},
-		{Name: "join", Doc: "the device comes onto a network", Of: Text, Fact: "network", Actions: []string{"set", "turn_on", "turn_off"}, Old: []string{"set"}, Without: noConnection},
-		{Name: "leave", Doc: "the device leaves a network", Of: Text, Fact: "network", Actions: []string{"set", "turn_on"}, Old: []string{"set"}, Without: noConnection},
-		{Name: "time", Doc: "the clock comes to a time of day, as 22:00", Of: Time, Fact: "time", Actions: []string{"set", "turn_on", "turn_off"}, Without: append([]string{"connected"}, noConnection...)},
+		{Name: "lookup", Doc: "an app looks the name up", Of: Site, Actions: []string{"route", "drop", "set", cutWord}, Lasting: []string{"route", "drop"}, Without: []string{"port", "protocol", "extension"}},
+		{Name: "join", Doc: "the device comes onto a network", Of: Text, Fact: "network", Actions: []string{"set", "turn_on", "turn_off", cutWord}, Old: []string{"set"}, Without: noConnection},
+		{Name: "leave", Doc: "the device leaves a network", Of: Text, Fact: "network", Actions: []string{"set", "turn_on", cutWord}, Old: []string{"set"}, Without: noConnection},
+		{Name: "time", Doc: "the clock comes to a time of day, as 22:00", Of: Time, Fact: "time", Actions: []string{"set", "turn_on", "turn_off", cutWord}, Without: append([]string{"connected"}, noConnection...)},
 	},
 	Facts: append([]Fact{{Name: "extension", Doc: "what an extension answers", Kind: Text, Params: []Param{{Name: "name", Doc: "its name", Kind: Text, Must: true}, {Name: "on_fail", Doc: "what happens when the extension gives no answer", Kind: Word, Words: []string{"drop"}, Named: true}}}}, connectionFacts...),
 	Actions: []Action{
@@ -72,6 +73,7 @@ var Connections = &Place{
 		{Name: "drop", Doc: "blocks it", Number: 30, Params: lasting(onSites(false), Param{Name: "reply", Doc: "what the app sees: refuse, or pretend that nothing answers", Kind: Word, Named: true, Words: []string{"refuse", "pretend"}}, Param{Name: "dns", Doc: "lookups of the name are blocked too", Kind: Bool, Named: true}, Param{Name: cutWord, Doc: "connections that are open already end at once: true, if it is left out", Kind: Bool, Named: true, New22: true})},
 		{Name: "redirect", Doc: "connects to another site or address instead", Number: 20, Asked: true, Params: []Param{{Name: "to", Doc: "the site or address, and with else those to try if it fails", Kind: Target, Must: true, Order: true}, {Name: "port", Doc: "the port to connect to there", Kind: Number, Named: true, Max: 65535, New: true}, onSites(true), forSites}},
 		{Name: "route", Doc: "sends it through this policy", Number: 10, Params: lasting(onSites(false), Param{Name: "reverse_dns", Doc: "an address counts by its own name too", Kind: Bool, Named: true})},
+		{Name: cutWord, Doc: "ends the connections that are open now, and blocks none", All: true, New22: true, Params: []Param{onSites(false)}},
 		set,
 		priority,
 		turns("turn_on", "turns a policy on"),

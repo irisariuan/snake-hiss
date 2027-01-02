@@ -411,7 +411,7 @@ func (c *checker) startedBy(on *trigger) *Trigger {
 	if u == nil {
 		return nil
 	}
-	return &Trigger{Name: u.Name, Of: Text, Actions: []string{"set"}, Without: noConnection}
+	return &Trigger{Name: u.Name, Of: Text, Actions: []string{"set", cutWord}, Without: noConnection}
 }
 
 // starts is the condition of a line that a trigger of an extension starts: that it

@@ -20,6 +20,7 @@ The one list of what `@rules 2.2` brings. What a word means stands in the
 | 13 | `for:` says when the time starts | `fixed 10m`, `renewed 10m`, `idle 10m` |
 | 14 | Actions for other sites than the one that started the rule | `a.example -> route(^\|b.example, for: renewed 10m)` |
 | 15 | `drop` ends connections that are open | `drop(cut: false)` only blocks new ones |
+| 16 | An action that ends connections once | `login.example -> cut(media.example)` |
 
 ```
 @rules 2.2
@@ -289,6 +290,17 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | **Two lines** | what one leaves out the other can say, as with `reply:`. `cut: true` and `cut: false` for one site are an error. |
 | **From 2.1** | the text stays as it is, and a note says that open connections end from then on. |
 | **On a router** | `drop` ends them in every version of the rules. `cut: false` goes there too. |
+
+## 16. Ending connections once
+
+| | |
+|---|---|
+| **`cut`** | ends what is open to its sites when its rule starts, and blocks nothing. |
+| **Sites** | as for `route`: `^` if left out, `^^`, or others. It takes no `for:`, as it is done once. |
+| **Starts with** | a connection, a lookup, the clock, a network, a trigger of an extension. The last three have no site, so there it needs its sites. |
+| **Goes on** | the connection that started it, and others to that site from the last two seconds. |
+| **Beside other actions** | it goes with each of them, and has no priority: `a.example -> route, cut(b.example)`. |
+| **In 2.1** | `cut` is a free name there. The change to 2.2 renames a `fn cut` to `my_cut`. |
 
 ## Checked against the standards
 

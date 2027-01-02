@@ -39,3 +39,20 @@ func TestUpgradeTellsOfCut(t *testing.T) {
 		}
 	}
 }
+
+// cut is an action from 2.2 on: a fn of 2.1 with that name gets another one.
+func TestUpgradeFnCut(t *testing.T) {
+	up := Upgrade22("@rules 2.1\nfn cut() = -> drop(reply: pretend)\na.example -> cut()")
+	if want := "@rules 2.2\nfn my_cut() => drop(reply: pretend)\na.example -> my_cut()"; strings.TrimSpace(up.Text) != want {
+		t.Errorf("%q", up.Text)
+	}
+}
+
+// A const or var of 2.1 keeps its name.
+func TestUpgradeVarCut(t *testing.T) {
+	for _, text := range []string{"var cut = false\na.example          -> set($cut, true)\nb.example and $cut -> drop", "const exclude = a.example\n$exclude -> route"} {
+		if up := Upgrade22("@rules 2.1\n" + text); strings.TrimSpace(up.Text) != "@rules 2.2\n"+text || slices.ContainsFunc(up.Notes, func(n UpgradeNote) bool { return n.Lost }) {
+			t.Errorf("%q, %v", up.Text, up.Notes)
+		}
+	}
+}

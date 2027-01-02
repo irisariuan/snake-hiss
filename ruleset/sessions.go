@@ -77,6 +77,10 @@ type Sessions struct {
 	// OnChange, when set (before use), is called after the sessions that
 	// never expire changed. It must return at once: a connection waits.
 	OnChange func()
+	// Cut, when set (before use), is told of connections that a rule ends with cut(...). It is
+	// called while the connection or lookup that started the rule is decided, with the locks of
+	// whoever asks, so it may only note it.
+	Cut func(Ending)
 	// TTL, when set (before use), is how long a session lasts whose rule
 	// does not say (0: SessionTTL). It is called with Sessions locked.
 	TTL func() time.Duration

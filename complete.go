@@ -227,7 +227,7 @@ func (c *completer) actions() {
 	on := c.triggers()
 	for _, a := range c.place.actions(c.old(), before22(c.src)) {
 		if !slices.ContainsFunc(on, func(t Trigger) bool {
-			can := t.actions(c.old())
+			can := t.actions(c.old(), before22(c.src))
 			return can != nil && !slices.Contains(can, a.Name) || a.On != nil && !slices.Contains(a.On, t.Name)
 		}) {
 			c.add("keyword", a.Name, a.Doc)
@@ -346,7 +346,7 @@ func (c *completer) valuesOf(q *Param) {
 		c.lifetimes()
 		return
 	}
-	if q.Name == sitesWord {
+	if q.Name == sitesWord && !slices.ContainsFunc(c.triggers(), func(t Trigger) bool { return t.Of == Text || t.Of == Time }) {
 		c.add("value", triggerSite, aboutTrigger[triggerSite])
 		c.add("value", triggerSites, aboutTrigger[triggerSites])
 	}
@@ -430,7 +430,9 @@ func (c *completer) call() []Param {
 	if f := c.builtIn(name); f != nil {
 		return f.Params
 	}
-	return params(c.place, name, c.w.do && c.w.depth == 1)
+	at := *c.place
+	at.Actions = c.place.actions(c.old(), before22(c.src))
+	return params(&at, name, c.w.do && c.w.depth == 1)
 }
 
 func params(p *Place, name string, action bool) []Param {
