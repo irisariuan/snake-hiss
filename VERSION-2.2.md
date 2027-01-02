@@ -13,8 +13,8 @@ The one list of what `@rules 2.2` brings. What a word means stands in the
 | 6 | Rules only on one device, in Hiss too | a second text, "Only on this device" |
 | 7 | `=>` for a function that does something | `fn quiet() => drop(reply: pretend)` |
 | 8 | A function says what comes out | `fn below(name: site): site = **.$name` |
-| 9 | A function for values of any type | `fn same<T>(a: T, b: T): condition = ...` |
-| 10 | Functions that calculate | [Calculating](LANGUAGE.md) |
+| 9 | A function for values of any type | `fn same<T: text\|number>(a: T, b: T): condition = $a == $b` |
+| 10 | Functions that calculate | `lower_case($name)`, built and described in a pull request of their own |
 
 ```
 @rules 2.2
@@ -44,7 +44,8 @@ The one list of what `@rules 2.2` brings. What a word means stands in the
 
 A text in 2.1 stays as it is and means the same for ever (standard 13). What is new here
 needs `@rules 2.2`, and the message for 2 and 2.1 says so. An older Snake refuses a 2.2
-text as a whole, so the shared document of a sync gets a new format number, as with 2.1.
+text as a whole, so a shared document with such a text gets a new format number. One with 2.1
+keeps its number, so that older apps go on with the sync.
 
 ## 2. App block
 
@@ -77,6 +78,11 @@ text as a whole, so the shared document of a sync gets a new format number, as w
 - It is still read and checked on every device (standard 7). Its names count in the whole
   text, and `*` means its sites too, so that the other blocks mean the same everywhere.
   What is off answers each `app(...)` with "no".
+- **Nothing left is not the same as nothing written.** Whether a policy has rules is asked of
+  its text with the blocks that are off. A policy whose routing rules all stand in a block that
+  is off takes nothing. It never counts as one without rules, which on the router is for all
+  traffic of its devices, and which lets MITM rules open what no policy takes. What waits for
+  a yes, and its mark, go by the same.
 - It is always shown, with the reason, in the editor and in the list of policies (standard
   12: nothing is accepted and then does nothing without a word).
 - The line of its state says what follows from it, each only if the block has such a rule:
@@ -106,8 +112,7 @@ It goes away for policies in 2.2. Changing a policy shows its text first, as fro
 | apps left out | `!app("Safari")` in the app block, above all others |
 | names with `*`, patterns `re:`, paths, `folder:`, `id:`, `pid:`, `children`, `where:` | the arguments that `app(...)` has already |
 | `tag`, `route=false` | a `const` with the name of the tag, and no line that takes the app |
-| `device:` and `group:` | `if device("...") { ... }` in the policy block: they are no apps, and the router knows them |
-| an app that is not known here (`unknown`) | the same word in `app(...)` |
+| `device:` and `group:` | `if device("...") { ... }` in the policy block, as they are no apps; left out: `!device("...")` there. With apps in the same box the sites stand in both blocks. |
 
 - What stands outside of the `if`: `const`, `var`, `fn`, `use`, rules for a time or for a
   network (`on time`, `on join`, `on leave`, also with `turn_on` and `turn_off`), and the
@@ -118,32 +123,59 @@ It goes away for policies in 2.2. Changing a policy shows its text first, as fro
   old version with its box, and the page says which line and why.
 - The test for it: the policy before and the text after are asked for the same connections,
   for every form that an entry of the box can have.
+- **An app that is left out** with `!app("Safari")` alone is also left out of leak protection,
+  as with the box.
+- **The one difference:** while it is not known which app connects, a `drop` and leak
+  protection for an app hold too, where the box let it pass. The page says so before the change.
 
-**All Traffic** is about what the policy takes besides its rules:
+**All Traffic** is about what the policy takes besides its rules. It goes by the lines that
+have only an app or a device, as `app("Slack")`, `!app("Safari")` or `device("tv")`:
 
-| App block | All Traffic means |
+| In the text | All Traffic means |
 |---|---|
-| none | all traffic, as now |
-| takes whole apps, `app("Slack")` | all traffic of those apps |
-| only leaves some out, `!app("Safari")` | all traffic but theirs; all traffic where the block is off |
-| takes apps, and is off here | none, never that of every app (standard 8) |
+| no rule for an app or a device | all traffic, as now |
+| such lines | all traffic of those apps and devices |
+| only lines with `!` | all traffic but theirs; all traffic where the block is off |
+| apps or devices, but only with sites or conditions | nothing more than the rules |
+| apps, and the block is off here | nothing more than the rules, never that of every app (standard 8) |
+
+- If the box has apps and All Traffic is on, the text gets `app("Slack")` alone on a line too.
+- These lines also count while All Traffic is on and the other rules are kept but not used.
+- This is the one exception to the law of blocks that are off (16).
 
 **The fields stay.** Add App, the lists of apps and the fields for sites write a new line into
 the block where it belongs, and make the block if there is none. They never change or sort a
-line that is there. This goes for all four apps and the router's page.
+line that is there. This goes for all four apps. The router keeps its own list of devices: its
+page gets no fields for apps, reads an app block and shows it as off.
 
 ## 5. A rule list only for some apps
 
-`use list "Work sites"` brings in a rule list that the policy may use. Inside of an `if` all
-its rules count only while the `if` does, also its `!`. Outside it is the same as choosing the
-list for the policy. It is refused for a name that no list has, in a rule list itself (so
-lists cannot lead back to each other), and twice for one list.
+`use list "Work sites"` brings in a rule list. Inside of an `if` its policy rules count only
+while the `if` does, also its `!`.
+
+- Its `const`, `var` and `fn`, its rules without a connection and its MITM block count as if
+  the list were chosen for the policy: they never asked for an app.
+- The lists of a policy are those that its text names and those chosen beside it. One that is
+  in both counts once, as the text says.
+- A list in version 1 can be named too. Several in the same `if` are read together, as now.
+- Renaming a list changes its name in the texts that use it, also in the rules of a router that
+  is followed. Deleting one that a text names is refused, with the name of the policy.
+- Refused: a name that no list has; in a rule list itself, so that lists cannot lead back to
+  each other; twice for one list in one block.
 
 ## 6. Only on this device
 
 A second text of a policy, in Hiss, that stays on one device and is never synced. It counts
 together with the first one and has its own names. Version 1 can keep single rules and apps
-on one device; for Hiss they were missing.
+on one device; for Hiss only the apps in the box could stay.
+
+- A policy is not synced while the others would take more without its second text: more apps,
+  more sites, or more that is opened. The page says why, as now.
+- MITM rules in it need no yes, as they come from this device.
+- An app that does not know the text keeps it when it saves. An export leaves it out, and the
+  history of changes stays on the device with it.
+- An app that is kept here and shares the sites of the policy has no form in two texts. Such a
+  policy is not changed to 2.2, and the page says so.
 
 ## 7 to 9. Functions
 
@@ -160,6 +192,8 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | **`=>`** | in front of what a function does. It takes the place of `= ->`, so that there is one form (standard 3). Changing a text to 2.2 rewrites it; 2.1 keeps `= ->`. |
 | **Where not** | `a.example => drop` and `port => 443` are refused, with the sign that was meant. |
 | **Result** | behind the `)`: `site`, `address`, `condition`, `text`, `number`, `duration`, `speed`, `time`, `boolean`. It can be left out. If it is there and something else comes out, that is told at the function, used or not. A function with `=>` has none. |
+| **Where a result can stand** | A site or a condition where one goes, as now. Any other value wherever a value of that type goes: given to something, on either side of a comparison, in `set`. |
+| **Comparing** | `==` and `!=` stand between two values of the same type: text, number, duration, speed, time, boolean. |
 | **Generic** | `<T>` names a type that is found from what is given. It begins with a capital letter. The same `T` is the same type each time: `one_of(1, "a", "b")` is refused. |
 | **Bound** | `<T: text\|number>` lists the types it can be; without it all. The function is checked for each of them when it is saved. |
 | **Never in a call** | `one_of<text>(...)` is refused: the type is known from the values. |
@@ -176,4 +210,4 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | 8 | Leaving a block out never makes a rule of another one count for more than is written there. |
 | 12 | What a device cannot do is off and says so. |
 | 13 | It is a new version, as 2.1 is in use. |
-| 16 | The law for the tests: a block that is off gives the same answers as one in which every `app(...)` is "no". |
+| 16 | The law for the tests: a block that is off gives the same answers as one in which every `app(...)` is "no", but for All Traffic (item 4). |
