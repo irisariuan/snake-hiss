@@ -331,6 +331,7 @@ type checker struct {
 	dated     bool                        // it may ask for a day, see nights
 	uses      map[string]*used
 	have      Extensions
+	failed    map[Error]bool   // is in errs, from 2.2 on
 	saved     map[Error]bool   // is in Set.OnSave
 	lone      map[*Node]*Node  // what alone made
 	anys      map[*Node]*Node  // see anyOf
@@ -487,8 +488,14 @@ func (c *checker) fail(err error) {
 	if c.told[err] || c.often && err == c.tooOften {
 		return
 	}
-	if e, ok := err.(*Error); ok && !c.pre22 && slices.ContainsFunc(c.errs, func(o error) bool { o2, ok := o.(*Error); return ok && *o2 == *e }) {
-		return // of a line that an action on other sites made, or of a fn and its use
+	if e, ok := err.(*Error); ok && !c.pre22 {
+		if c.failed[*e] { // of a line that an action on other sites made, or of a fn and its use
+			return
+		}
+		if c.failed == nil {
+			c.failed = map[Error]bool{}
+		}
+		c.failed[*e] = true
 	}
 	c.often = c.often || err == c.tooOften
 	c.errs = append(c.errs, err)

@@ -279,13 +279,20 @@ func triggered(n *Node) (out []*Node) {
 	if n == nil {
 		return nil
 	}
-	if x, names := narrowed(n); names {
+	x, names := narrowed(n)
+	if names {
 		return []*Node{x}
 	}
 	if n.Op == OpAnd || n.Op == OpOr {
 		for _, k := range n.Kids {
 			out = append(out, triggered(k)...)
 		}
+	}
+	if x != nil && n.Op == OpAnd && len(out) > 0 { // what is left out stays so
+		if len(out) > 1 {
+			out = []*Node{{Op: OpOr, any: true, Kids: out, tok: n.tok, m: newMatcher(more{})}}
+		}
+		out = []*Node{{Op: OpAnd, Kids: []*Node{out[0], x}, tok: n.tok, m: newMatcher(more{})}}
 	}
 	return out
 }

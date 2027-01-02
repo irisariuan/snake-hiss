@@ -92,6 +92,19 @@ func TestTriggerSites(t *testing.T) {
 	}
 }
 
+func TestTriggerSitesLeftOut(t *testing.T) {
+	for on, want := range map[string]string{
+		"(~a.example or app('x')) and not b.a.example":                           "~a.example and not b.a.example",
+		"(a.example or app('x')) and (b.example or port == 1) and not c.example": "(a.example|b.example) and not c.example",
+		"((a.example and not w.a.example) or app('x')) and not c.a.example":      "(a.example and not w.a.example) and not c.a.example",
+	} {
+		n := must(t, "@rules 2.2\n"+on+" -> drop", Connections).Rules[0].Target
+		if got := triggered(n); len(got) != 1 || got[0].String() != must(t, "@rules 2.2\n"+want, Connections).Rules[0].Target.String() {
+			t.Errorf("%s: %s", on, got)
+		}
+	}
+}
+
 func TestSitesNotInMITM(t *testing.T) {
 	_, _, errs := CompileBoth("@rules 2.2\n@place mitm {\na.example -> drop(b.example)\n}")
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "drop takes no") {
