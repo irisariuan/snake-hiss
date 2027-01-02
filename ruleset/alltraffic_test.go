@@ -51,6 +51,7 @@ func TestAllTraffic(t *testing.T) {
 		"!app('Slack')\napp('Slack')":                             {"---?", "---?"},
 		"app('Slack') and b.example -> redirect(c.example)":       {"----", "----"},
 		"app('Slack') -> redirect(c.example)":                     {"r---", "----"},
+		"app('Slack') -> exclude, prioritize(-1)\napp('Slack')":   {"r--?", "r--?"},
 		"b.example -> redirect(c.example)":                        {"aaaa", "aaaa"},
 		"a.example -> exclude":                                    {"----", "aaaa"},
 		"a.example and app('Safari') -> exclude":                  {"a-aa", "aaaa"},

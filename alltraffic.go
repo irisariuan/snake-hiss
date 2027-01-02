@@ -33,11 +33,17 @@ func (s *Set) AllTraffic(used bool, facts ...string) (*Set, *All) {
 	var rules []*Rule
 	says := func(d *Do) bool { return d.Name == s.place.Default || d.Name == prioritize }
 	for _, r := range s.Rules {
+		if r.Out && f.only(r.Target) {
+			all.left = append(all.left, r)
+		}
+	}
+	over := func(r *Rule) bool { // it wins over one that leaves somebody out
+		return slices.ContainsFunc(all.left, func(o *Rule) bool { return s.over(r, o) > 0 })
+	}
+	for _, r := range s.Rules {
 		switch {
 		case r.Out:
-			if f.only(r.Target) {
-				all.left = append(all.left, r)
-			} else if !used {
+			if !used && !f.only(r.Target) {
 				continue
 			}
 			rules = append(rules, r)
@@ -48,7 +54,7 @@ func (s *Set) AllTraffic(used bool, facts ...string) (*Set, *All) {
 		case r.Does(s.place.Default) == nil:
 		case f.only(r.Target):
 			all.whole = append(all.whole, r)
-			if r.priority != 0 || r.Seq != 0 || r.Does(s.place.Default).Arg("share") != nil { // it does more than to say for whom
+			if r.priority != 0 || r.Seq != 0 || over(r) || r.Does(s.place.Default).Arg("share") != nil { // it does more than to say for whom
 				if !used { // then only who it is for counts, also against a line that leaves them out
 					x := *r
 					x.Do = slices.DeleteFunc(slices.Clone(r.Do), func(d *Do) bool { return !says(d) })
