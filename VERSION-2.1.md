@@ -54,7 +54,7 @@ are the **markers**: they describe the text and do nothing by themselves.
 | **Place block** | `@place mitm { ... }` | where the rules between the braces go |
 
 `use`, `const`, `var` and `fn` have no `@`: they give a name to something, and are the
-**declarations**.
+**definitions**.
 
 `// @function` and `// @trigger` stand in the code of an extension, not in Hiss. They are
 the **lines at the top of an extension**, as `// @storage` and `// @timer` are today.
