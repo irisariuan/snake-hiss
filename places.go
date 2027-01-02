@@ -29,7 +29,7 @@ var connectionFacts = []Fact{
 var parts = []string{"url", "host", "path", "query", "method"}
 
 var set = Action{Name: "set", Doc: "gives a variable a value", All: true, Params: []Param{
-	{Name: "var", Doc: "the variable", Kind: Var, Must: true}, {Name: "to", Doc: "its new value", Kind: Any, Must: true}, {Name: "for", Doc: "how long it holds", Kind: Long, Named: true}}}
+	{Name: "var", Doc: "the variable", Kind: Var, Must: true}, {Name: "to", Doc: "its new value", Kind: Any, Must: true}, {Name: "for", Doc: "how long it holds", Kind: Life, Named: true}}}
 
 var priority = Action{Name: prioritize, Doc: "says which line counts where two do not go together: the one with the higher number", All: true, New: true, Params: []Param{
 	{Name: "number", Doc: "from -1000 to 1000. A line without it has 0", Kind: Number, Must: true}}}
@@ -39,7 +39,7 @@ const exclude = "exclude"
 
 func lasting(more ...Param) []Param {
 	return append(more,
-		Param{Name: "for", Doc: "how long it holds", Kind: Long, Named: true},
+		Param{Name: "for", Doc: "how long it holds, and from when", Kind: Life, Named: true},
 		Param{Name: "share", Doc: "who else it holds for", Kind: Any, Named: true})
 }
 

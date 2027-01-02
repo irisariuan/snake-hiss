@@ -174,7 +174,7 @@ func TestDecideWhatIsMeant(t *testing.T) {
 		{Interception, "param", Value{}, `a.example and param("id") == "" -> drop`, ""},
 		{Interception, "param", Value{}, `a.example and param("id") != "1" -> drop`, "drop"},
 		{Interception, "param", Value{Kind: Text}, `a.example and param("id") -> drop`, "drop"},
-		{Connections, "port", num(1), "var g = false\na.example -> set(for: 2h, $g, true)", "set($g, true, for: 2h)"},
+		{Connections, "port", num(1), "var g = false\na.example -> set(for: renewed 2h, $g, true)", "set($g, true, for: renewed 2h)"},
 		{Connections, "port", num(1), "var g = false\na.example -> set(to: true, var: $g)", "set($g, true)"},
 		{Connections, "port", num(1), "@rules 2\nvar y = false\nfn f(x: condition, y: site) = $x and $y\nf($y, a.example) -> drop", ""},
 		{Connections, "port", num(1), "@rules 2\na.example -> drop", "drop"},

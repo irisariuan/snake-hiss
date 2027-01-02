@@ -154,11 +154,11 @@ func TestUseListMistakes(t *testing.T) {
 	if uses := ListUses("@rules 2.2\nif app(\"x\") and { use list \"A\" }"); len(uses) != 1 || uses[0].Name != "A" || uses[0].Block != -1 {
 		t.Error(uses)
 	}
-	set, err := listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif app(\"x\") { use list \"A\" }", "@rules 2.2\non lookup(a.example) -> drop(for: 10m)")
+	set, err := listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif app(\"x\") { use list \"A\" }", "@rules 2.2\non lookup(a.example) -> drop(for: renewed 10m)")
 	if err != nil || !strings.Contains(set.Rules[0].Target.String(), "app") {
 		t.Error(err, set.Rules[0].Target)
 	}
-	if _, err = listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif port == 1 { use list \"A\" }", "@rules 2.2\non lookup(a.example) -> drop(for: 10m)"); err == nil || !strings.Contains(err.Error(), "has a rule on lookup") {
+	if _, err = listed2(t, [][]string{nil, {"A"}}, "@rules 2.2\nif port == 1 { use list \"A\" }", "@rules 2.2\non lookup(a.example) -> drop(for: renewed 10m)"); err == nil || !strings.Contains(err.Error(), "has a rule on lookup") {
 		t.Error(err)
 	}
 	// A rule without a connection asks for no app.

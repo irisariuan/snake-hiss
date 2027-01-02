@@ -201,7 +201,7 @@ version 2.2 on they have to be there:
 | **Constant** | A name for something used more than once. It never changes. | `const web = (80\|443)`<br>`a.example and port == $web` |
 | **Variable** | A value that Snake remembers for each device, and that `set` changes. | `var guests = false`<br>`door.example -> set($guests, true)`<br>`$guests and bank.example -> drop` |
 | **Function** | A name with parentheses, which can have parameters in them. It works out a site, a condition or what to do, and does nothing by itself. | `fn below(name: site) = **.$name`<br>`below(a.example) -> drop` |
-| **Parameter** | What a function is to be given: a name and its type. What it then gets is the argument. | `fn quiet(time: duration = 10m) => drop(for: $time)`<br>`a.example -> quiet(1h)` |
+| **Parameter** | What a function is to be given: a name and its type. What it then gets is the argument. | `fn quiet(time: duration = 10m) => drop(for: renewed $time)`<br>`a.example -> quiet(1h)` |
 | **Result type** | The type of what comes out of a function, behind its `)`. | `@rules 2.2`<br>`fn below(name: site): site = **.$name`<br>`below(a.example) -> drop` |
 | **Generic type** | A type of a function that is found from what is given. It has a name with a capital letter. | `@rules 2.2`<br>`fn same<T: text\|number>(a: T, b: T) = $a == $b`<br>`a.example and same(port, 443) -> drop` |
 | **Use of a name** | `$` and the name: what it stands for goes there. | `const shop = a.example`<br>`$shop -> drop` |
@@ -222,6 +222,7 @@ Every value has one type, and it is never turned into another one by itself. In 
 | **text** | `'...'` as it stands, `"..."` with `$name` and `\n` in it | `'C:\x'`, `"Hello $who"` | `text` |
 | **time of day** | on the clock of the device | `22:30` | `time` |
 | **length of time** | `ms`, `s`, `m`, `h`, `d`, or `forever` | `10m` | `duration` |
+| **lifetime** | how long something lasts: `fixed`, `renewed` or `idle` with a length of time, or `forever`. Goes behind `for:` | `renewed 10m` | `lifetime` |
 | **speed** | `KB`, `MB`, `Kbit` or `Mbit` a second | `50KB` | `speed` |
 | **word** | one of a few that the language knows | `tcp`, `sat`, `GET` | |
 | **site** | a name or a pattern for names | `a.example`, `~ads` | `site` |
@@ -276,6 +277,8 @@ With a **path** behind it, as in `a.example/news`, a site is known in the MITM t
 | **Strength** | Which line counts when several fit that do not go together. `!` stands above all. In version 2.1 it is the priority, and then the smaller site; the order of the lines does not matter. In version 2 the action tells it, and then the line that stands first. |
 | **Priority** | Two numbers that are compared one after the other, the higher one counts: the one of `prioritize`, and the built-in number of the action. |
 | **Built-in number** | The one that Hiss gives an action, as no other one of them can be done with it. In a policy: `drop` 30, `redirect` 20, `route` 10. In the MITM tab: `drop` 40, `fake` 30, `rewrite` 20. |
+| **Lifetime** | How long something lasts, and when its time starts. What a rule does ends with its connection, unless `for:` says longer. |
+| **Fixed**, **renewed**, **idle** | When the time of a lifetime starts: only the first time, again each time, or once no connection is open any more. |
 | **Kept decision** | What `for:` makes Snake remember for a site, its address and a device. |
 | **Alias** | Another name that a site's name leads to when it is looked up. |
 | **Open a site** | Take HTTPS apart, so that MITM rules can see what is inside. |
@@ -290,7 +293,7 @@ With a **path** behind it, as in `a.example/news`, a site is known in the MITM t
 | Name | It starts when | Example |
 |---|---|---|
 | `connect` | an app connects | `on connect(a.example) -> drop` |
-| `lookup` | an app looks the name up | `on lookup(a.example) -> route(for: 10m)` |
+| `lookup` | an app looks the name up | `on lookup(a.example) -> route(for: renewed 10m)` |
 | `join` | the device comes onto a network | `var home = false`<br>`on join("Home") -> set($home, true)` |
 | `leave` | the device leaves a network | `var home = true`<br>`on leave("Home") -> set($home, false)` |
 | `time` | the clock comes to a time of day | `on time(22:00) -> turn_on("Work VPN")` |
@@ -386,10 +389,10 @@ In policy rules:
 | Name | What it does | Arguments | Example |
 |---|---|---|---|
 | `exclude` | leaves it to the other policies: nothing of `drop`, `redirect`, `route` and `set` is done | `action`: with `route` only that is stopped, so a `drop` or `redirect` still counts | `a.example -> exclude`<br>`b.example -> exclude(route)` |
-| `drop` | blocks it | `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: 10m)` |
+| `drop` | blocks it | `reply`: `refuse`, or `pretend` that nothing answers. `dns`: lookups are blocked too. `for`: how long it holds. `share`: who else it holds for: `global`, or the name of a device or group | `a.example -> drop(reply: pretend, for: renewed 10m)` |
 | `redirect` | connects to another site or address | `to`, and with `else` where to if that fails. `port`: the port there | `a.example -> redirect(b.example else 192.0.2.1, port: 8443)` |
-| `route` | sends it through this policy | `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: 10m, share: global)` |
-| `set` | gives a variable a value | `var`, `to`, `for` | `var open = false`<br>`a.example -> set($open, true, for: 2h)` |
+| `route` | sends it through this policy | `for` and `share`, as above. `reverse_dns`: an address counts by its own name too | `a.example -> route(for: idle 10m, share: global)` |
+| `set` | gives a variable a value | `var`, `to`, `for` | `var open = false`<br>`a.example -> set($open, true, for: renewed 2h)` |
 | `prioritize` | says which line counts where two do not go together: the one with the higher number | `number`, from -1000 to 1000 | `a.example -> route, prioritize(10)` |
 | `turn_on` | turns a policy on, by the clock or a change of the network | `policy` | `on time(08:00) -> turn_on("Work VPN")` |
 | `turn_off` | turns a policy off, by the clock or on a network that the device joins | `policy` | `on time(18:00) -> turn_off("Work VPN")` |
@@ -453,7 +456,7 @@ In MITM rules:
 | Version 1 | In Hiss |
 |---|---|
 | command (`drop:`) | action |
-| option (`[ttl=10m]`), part (`;to:new`) | argument (`for: 10m`), condition (`method == POST`), or trigger (`on lookup(...)`) |
+| option (`[ttl=10m]`), part (`;to:new`) | argument (`for: renewed 10m`), condition (`method == POST`), or trigger (`on lookup(...)`) |
 | target | site, address, or the fact `app(...)` |
 | expression (`or:( )`, `and:( )`) | `or` is a choice; `and` joins conditions |
 | branch (`then:`, `else:`) | block |

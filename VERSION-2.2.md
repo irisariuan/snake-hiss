@@ -197,7 +197,7 @@ on one device; for Hiss only the apps in the box could stay.
 
 ```
 fn below(name: site): site = **.$name
-fn quiet(time: duration = 10m) => drop(reply: pretend, for: $time)
+fn quiet(time: duration = 10m) => drop(reply: pretend, for: renewed $time)
 fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 ```
 
@@ -252,6 +252,17 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | **How many** | 1000 between `\|`, where 2.1 took 100. |
 | **From 2.1** | all of it is written anew: `in [80, 443]` as `in (80\|443)`, `in [80]` as `== 80`, `in [400..499]` as `in 400..499`, `or` between sites as `\|`, with sites that stood apart side by side, and parentheses around a trigger with `and` beside a comma. No form have: more than 1000 sites or values in one place, a `const` with a list that stands behind `in` and is also given to an action, and `!=` in a function with a parameter for several (see below). Such a policy stays in 2.1, and the page says which line. |
 | **In a function** | One with a parameter for several, as `n: number[]`, counts for each of them by itself, so `f(80\|443)` is `f(80) or f(443)` (standard 16). `port != $n` in it would fit every port and is refused: `port == $n`, with `not f(80\|443)`. |
+
+## 13. Lifetimes
+
+| | |
+|---|---|
+| **Type** | `lifetime`: `fixed`, `renewed` or `idle` with a length of time behind it, or `forever`. `for:` takes one, and a parameter of a `fn` can be one. It is no result of a `fn`, and none of several types. |
+| **When the time starts** | `fixed`: the first time, never made longer. `renewed`: again each time. `idle`: once no connection is open any more, for `route` only. |
+| **No plain time** | `for: 10m` is refused, and the message shows the forms. |
+| **From 2.1** | `route(for: 10m)` becomes `idle 10m`; behind `on lookup`, and for `drop` and `set`, `renewed 10m`. That is what they did. A line or a `fn` that routes both behind `on lookup` and without it has no one word: then the text stays in 2.1, and the message asks for one of each. |
+| **On a router** | `idle`, and `renewed` for `drop` and behind `on lookup`. The rest is refused with the reason. |
+| **Standard** | 18. |
 
 ## Checked against the standards
 

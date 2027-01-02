@@ -239,8 +239,8 @@ func TestSetsFound(t *testing.T) {
 		{"a.example and anywhere contains 'a' -> set($v, '1'), prioritize(1)\na.example -> set($v, '2')", "1"},
 		{"a.example -> set($v, '2')\na.example and anywhere contains 'a' -> set($v, '1'), prioritize(1)", "1"},
 		{"a.example -> set($v, '2')\na.example and response_body contains 'a' -> set($v, '1')", ""},
-		{"sequence {\na.example and anywhere contains 'a' -> set($v, '2', for: 1m), prioritize(1)\na.example and anywhere contains 'a' -> set($v, '2', for: 9m), prioritize(-1)\n}\na.example and anywhere contains 'a' -> set($v, '1')", "1"},
-		{"a.example and anywhere contains 'a' -> set($v, '1')\nsequence {\na.example and anywhere contains 'a' -> set($v, '2', for: 1m), prioritize(1)\na.example and anywhere contains 'a' -> set($v, '2', for: 9m), prioritize(-1)\n}", "1"},
+		{"sequence {\na.example and anywhere contains 'a' -> set($v, '2', for: renewed 1m), prioritize(1)\na.example and anywhere contains 'a' -> set($v, '2', for: renewed 9m), prioritize(-1)\n}\na.example and anywhere contains 'a' -> set($v, '1')", "1"},
+		{"a.example and anywhere contains 'a' -> set($v, '1')\nsequence {\na.example and anywhere contains 'a' -> set($v, '2', for: renewed 1m), prioritize(1)\na.example and anywhere contains 'a' -> set($v, '2', for: renewed 9m), prioritize(-1)\n}", "1"},
 	} {
 		d, errs := Compile("var v = ''\n"+x.rules+"\na.example -> set_header('X-V', \"$v\", in: response), set_header('X-Q', \"$v\", in: request)", nil)
 		if (len(errs) > 0) != (x.want == "") {

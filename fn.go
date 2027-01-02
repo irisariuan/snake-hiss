@@ -70,7 +70,7 @@ func (p *parser) generics(st *stmt) error {
 		if slices.ContainsFunc(st.generics, func(g generic) bool { return g.name == name }) {
 			return errAt(t, "there is already something called %s", name)
 		}
-		g := generic{name: name, of: TypeNames(), tok: t}
+		g := generic{name: name, of: strings.Split(typeNames, ", "), tok: t}
 		if bound {
 			var err error
 			if g.of, err = p.oneOf(t, of, nil); err != nil {
@@ -90,7 +90,7 @@ func (p *parser) oneOf(at token, first string, st *stmt) (out []string, err erro
 		if first == "" {
 			t := p.cur()
 			if t.kind != tWord {
-				return nil, errAt(t, "the name of a type goes here: %s", typeNames)
+				return nil, errAt(t, "the name of a type goes here: %s", typesOf(p.pre22))
 			}
 			at, first = p.next(), t.text
 		}
@@ -99,7 +99,13 @@ func (p *parser) oneOf(at token, first string, st *stmt) (out []string, err erro
 			if genericRe.MatchString(name) && st != nil {
 				return nil, errAt(at, "%s stands by itself: what it can be goes behind its name, as in fn of<%s: text|number>(...)", name, name)
 			}
-			return nil, errAt(at, "there is no type %q: write one of %s", first, typeNames)
+			return nil, errAt(at, "there is no type %q: write one of %s", first, typesOf(p.pre22))
+		}
+		if name == string(Life) {
+			if err := newer22(p.pre22, at); err != nil {
+				return nil, err
+			}
+			return nil, errAt(at, "lifetime is a type by itself: nothing else goes where it does, so it is none of several")
 		}
 		if slices.Contains(out, name) {
 			return nil, errAt(at, "%s stands there twice", name)
@@ -138,7 +144,7 @@ func (p *parser) kindOf(st *stmt, t token, name, first string) (typ Type, of []s
 		if !p.pre22 && genericRe.MatchString(base) {
 			return typ, nil, errAt(t, "say that %s is a type, as in fn %s<%s>(...)", base, shown(st.name), base)
 		}
-		return typ, nil, errAt(t, "say what %s is, as in %s: site (%s)", name, name, typeNames)
+		return typ, nil, errAt(t, "say what %s is, as in %s: site (%s)", name, name, typesOf(p.pre22))
 	case p.is("|") && base == first:
 		if of, err = p.oneOf(t, first, st); err != nil {
 			return typ, nil, err
@@ -158,9 +164,18 @@ func (p *parser) kindOf(st *stmt, t token, name, first string) (typ Type, of []s
 			return typ, nil, err
 		}
 	}
+	if base == string(Life) {
+		if err := newer22(p.pre22, t); err != nil {
+			return typ, nil, err
+		}
+	}
 	if of == nil {
 		if typ, err = ParseType(base + end); err != nil {
-			err = errAt(t, "%v", err)
+			text := err.Error()
+			if p.pre22 {
+				text = strings.Replace(text, typesOf(false), typesOf(true), 1)
+			}
+			err = errAt(t, "%s", text)
 		}
 		return typ, nil, err
 	}
@@ -194,6 +209,9 @@ func (p *parser) result(st *stmt) error {
 	typ, of, err := p.kindOf(st, t, "what comes out", t.text[1:])
 	if err != nil {
 		return err
+	}
+	if typ.Name == string(Life) {
+		return errAt(t, "a function gives no lifetime: let it give the duration, as in for: renewed $time, or write a const")
 	}
 	if typ.Many || typ.Left || typ.Order || of != nil && !genericRe.MatchString(typ.Name) {
 		return errAt(t, "one type goes here, for what comes out: a site can also be a group of sites")

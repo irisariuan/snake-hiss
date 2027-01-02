@@ -936,6 +936,9 @@ func (p *parser) primary() (*Node, error) {
 	if reserved[t.text] && t.text != "true" && t.text != "false" {
 		return nil, errAt(t, "unexpected %q", t.text)
 	}
+	if n, ok, err := p.life(t); ok {
+		return n, err
+	}
 	return p.word(t)
 }
 

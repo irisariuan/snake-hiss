@@ -40,7 +40,7 @@ func TestNotes(t *testing.T) {
 		{"a.example -> route\ny.a.example -> drop\nz.a.example -> drop\n\nport == 80 -> drop\nx.a.example -> drop\nb.example -> drop", []string{"1: 4 lines can block a part of this, as y.a.example, z.a.example, port == 80"}},
 		{"a.example and port == 80 -> route\na.example and port == 443 -> drop", nil},
 		{"a.example -> route\nb.example -> drop\na.example -> set($v, 1)\nvar v = 0", nil},
-		{"a.example -> route\non lookup(ads.a.example) -> drop(for: 1m)", nil},
+		{"a.example -> route\non lookup(ads.a.example) -> drop(for: renewed 1m)", nil},
 		// And what a higher number lifts.
 		{"ads.a.example -> route, prioritize(10)\na.example -> drop", []string{"1: this line can lift the block of line 2: a.example"}},
 		{"a.example -> route, prioritize(10)\nads.a.example -> drop\nb.a.example -> drop", []string{"1: this line can lift the blocks of 2 lines, as ads.a.example, b.a.example", "2: has the higher number", "3: has the higher number"}},

@@ -67,7 +67,8 @@ func Upgrade22(src string) (out Upgraded) {
 			write(toks[i+1], "")
 		}
 	}
-	several22(src, toks, ed)
+	lost := lives22(several22(src, toks, ed), src, ed)
+	out.Notes = append(out.Notes, lost...)
 	out.Text = Format(ed.all())
 	keys := func(src string) (out []string, errs []error) {
 		a, b, errs := CompileBoth(src)
@@ -83,6 +84,7 @@ func Upgrade22(src string) (out Upgraded) {
 					r.priority = aboveAll
 				}
 				r.Target = unordered(r.Target, rename, done)
+				r.alive()
 				out = append(out, r.Key())
 			}
 			vars := []string{""}
@@ -100,7 +102,7 @@ func Upgrade22(src string) (out Upgraded) {
 		e := err.(*Error)
 		out.Notes = append(out.Notes, UpgradeNote{Rule: lineAt(out.Text, e.Pos), Text: e.Text, Lost: true})
 	}
-	if len(errs) == 0 && len(wrong) == 0 && !slices.Equal(was, is) {
+	if len(errs) == 0 && len(wrong) == 0 && len(lost) == 0 && !slices.Equal(was, is) {
 		out.Notes = append(out.Notes, UpgradeNote{Text: "these rules would mean something else in version 2.2", Lost: true})
 	}
 	return out
@@ -167,8 +169,8 @@ func (e *edits) part(from, to int) string {
 
 // several22 gives each "several" its sign: in [80, 443] is in (80|443), sites are joined
 // with | in place of or, and in a line with commas an and with what it joins stands in
-// parentheses.
-func several22(src string, toks []token, ed *edits) {
+// parentheses. list are the lines.
+func several22(src string, toks []token, ed *edits) (list []*stmt) {
 	p := &parser{toks: toks, src: src, pre22: true, whole: true, joins: map[*Node]joint{}}
 	if p.cur().kind == tHead {
 		p.next()
@@ -177,7 +179,7 @@ func several22(src string, toks []token, ed *edits) {
 		p.i, p.placed = end, true
 	}
 	var errs []error
-	list := p.lines(false, &errs)
+	list = p.lines(false, &errs)
 	c := &checker{consts: &scope{vals: map[string]*Node{}}, fns: map[string]*stmt{}}
 	index := map[int]int{} // where a token begins: which it is
 	for i, t := range toks {
@@ -307,6 +309,7 @@ func several22(src string, toks []token, ed *edits) {
 			return open + strings.Join(append([]string{strings.Join(sites, "|")}, rest...), " or ") + end
 		}})
 	})
+	return list
 }
 
 // closing is the ) or ] of the ( or [ at i.

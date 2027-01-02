@@ -143,7 +143,7 @@ func TestGlossary(t *testing.T) {
 			t.Errorf("the type %s is missing", k)
 		}
 	}
-	for _, k := range strings.Split(typeNames, ", ") {
+	for _, k := range TypeNames() {
 		m := regexp.MustCompile("(?m)^\\| .* \\| (.*) \\| `" + k + "` \\|$").FindStringSubmatch(doc)
 		if m == nil {
 			t.Errorf("the type %s of a fn is missing", k)

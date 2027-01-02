@@ -575,11 +575,20 @@ var samples = map[string]*Node{
 	"speed":     {Op: OpWord, Text: "1KB"},
 	"time":      {Op: OpWord, Text: "12:00"},
 	"boolean":   {Op: OpFact, Text: "true"},
+	"lifetime":  {Op: opLife, Text: Renewed, Kids: []*Node{{Op: OpWord, Text: "1m"}}},
 }
 
 const typeNames = "site, address, condition, text, number, duration, speed, time, boolean"
 
-var valueKinds = map[string]Kind{"text": Text, "number": Number, "duration": Long, "speed": Speed, "time": Time, "boolean": Bool}
+// typesOf are the types that a version of the text has.
+func typesOf(pre22 bool) string {
+	if pre22 {
+		return typeNames
+	}
+	return typeNames + ", " + string(Life)
+}
+
+var valueKinds = map[string]Kind{"text": Text, "number": Number, "duration": Long, "speed": Speed, "time": Time, "boolean": Bool, "lifetime": Life}
 
 // typed checks an argument of a function.
 func (c *checker) typed(n *Node, p param) error {
@@ -643,6 +652,11 @@ func (c *checker) typed(n *Node, p param) error {
 		}
 		v, err := c.value(n, nil)
 		ok = err == nil && v.Kind == valueKinds[p.typ.Name] && v.List == nil && !v.Range && v.re == nil
+		if p.typ.Name == "lifetime" && v.Kind == Long && !v.Range && v.List == nil {
+			if ok = v.Num < 0; !ok {
+				return errAt(n.tok, "%s: say when the time starts: renewed %s, idle %s or fixed %s", p.name, n, n, n)
+			}
+		}
 	}
 	if !ok {
 		return errAt(n.tok, "%s: a %s goes here", p.name, p.typ.Name)
@@ -958,7 +972,7 @@ func (c *checker) rule(st *stmt, q part, cond *Node, around *so) (*Rule, error) 
 	}
 	for _, d := range r.Do { // now that one that is none is gone
 		if t := c.startOf(r); slices.Contains(t.Lasting, d.Name) && d.Arg("for") == nil {
-			return nil, errAt(d.tok, "on %s there is no connection yet: say how long, as in %s(for: 10m)", t.Name, d.Name)
+			return nil, errAt(d.tok, "on %s there is no connection yet: say how long, as in %s(for: %s)", t.Name, d.Name, c.example("10m"))
 		}
 	}
 	if (&so{up: around}).add(n) {
@@ -1462,6 +1476,11 @@ func (c *checker) actions(r *Rule, do []*Do) error {
 					if err != nil {
 						return err
 					}
+					if a.Name == "for" && v.Op == OpWord && !c.pre22 { // here it is known how it is written
+						if _, err := c.lasting(x.Name, v, a.Value); err != nil {
+							return err
+						}
+					}
 					y.Args = append(y.Args, Arg{Name: a.Name, Value: v})
 				}
 				all, last = append(all, y), y
@@ -1660,7 +1679,11 @@ func (c *checker) args(name string, params []Param, args []Arg, t token, fact bo
 		if n.Op == OpCalc && !(name == "set" && q.Kind == Any) {
 			return nil, errAt(a.Value.tok, "%s: this is worked out when the rule is used. Give it to a variable with set(...), and write that one here", q.Name)
 		}
-		if n, err = c.fits(n, *q); err != nil {
+		if q.Kind == Life {
+			if n, err = c.lasting(name, n, a.Value); err != nil {
+				return nil, err
+			}
+		} else if n, err = c.fits(n, *q); err != nil {
 			return nil, err
 		}
 		if q.Max > 0 {
@@ -1797,6 +1820,9 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 	v, err := c.value(n, q.Words)
 	if err != nil {
 		return nil, err
+	}
+	if v.Kind == Life {
+		return nil, errAt(n.tok, "%s with a length of time goes only behind for:", n.Text)
 	}
 	if q.Kind != Any && (v.Kind != q.Kind || v.List != nil || v.Range) {
 		return nil, bad()
@@ -1994,6 +2020,8 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 		return c.ordered(n, in, depth)
 	case n.Op == OpText && n.Fills && !n.late:
 		return c.filled(n, in, depth)
+	case n.Op == opLife:
+		return c.lived(n, in, depth)
 	case n.Op == OpText || n.Op == OpWord || n.Op == OpRegex:
 		return n, nil
 	case n.Op == OpList && in != c.consts && c.fixed(n):
@@ -2109,6 +2137,9 @@ func (c *checker) expand(n *Node, in *scope, depth int) (*Node, error) {
 	}
 	if n.Op == OpElse {
 		return nil, notInOrder(n)
+	}
+	if n.Op == opLife {
+		return nil, errAt(n.tok, "%s with a length of time goes only behind for:", n.Text)
 	}
 	if n.m != nil {
 		return n, nil
@@ -2733,6 +2764,9 @@ func (c *checker) value(n *Node, words []string) (Value, error) {
 		return Value{}, errAt(n.tok, "what goes here has to be known when saving. To compare two that change, write their difference on the left, as in $a - $b > 0")
 	case OpCall:
 		return Value{}, isAnswer(n)
+	case opLife:
+		v, err := c.value(n.Kids[0], nil)
+		return Value{Kind: Life, Text: n.Text, Num: v.Num}, err
 	case OpText:
 		if n.Fills {
 			return Value{}, errAt(n.tok, "this has to be known when saving: a var or a part of the request goes only in what an action writes")

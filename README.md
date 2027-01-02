@@ -5,7 +5,7 @@ Hiss is the rule language of [Snake](https://github.com/irisariuan/snake-app). A
 ```
 ads.example.com                     -> drop
 shop.example/api and method == POST -> record
-on lookup(cdn.example)              -> route(for: 10m)
+on lookup(cdn.example)              -> route(for: renewed 10m)
 ```
 
 - [LANGUAGE.md](LANGUAGE.md): the language, beside version 1.
