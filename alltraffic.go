@@ -2,6 +2,7 @@ package hiss
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -18,36 +19,45 @@ import (
 // All says whose traffic a policy takes that takes all.
 type All struct {
 	s     *Set
-	whole []*Node // of lines like app("Slack")
-	left  []*Node // of those like !app("Safari")
+	whole []*Rule // lines like app("Slack")
+	left  []*Rule // those like !app("Safari")
 	parts bool    // a rule takes an app or a device, but not all of it
 }
 
 // AllTraffic is this set for a policy that takes all traffic, and whose that is. facts are
 // those that say who connects. The lines that say it are no rules of their own in it. used:
-// the other rules count too; else only those that leave somebody out.
+// the other rules count too; else only those that say for whom.
 func (s *Set) AllTraffic(used bool, facts ...string) (*Set, *All) {
 	f := &factsOnly{facts: facts, made: map[*Node]*Node{}, and: map[*Node]*Node{}}
 	all := &All{s: s}
 	var rules []*Rule
+	says := func(d *Do) bool { return d.Name == s.place.Default || d.Name == prioritize }
 	for _, r := range s.Rules {
 		switch {
 		case r.Out:
 			if f.only(r.Target) {
-				all.left = append(all.left, r.Target)
+				all.left = append(all.left, r)
 			} else if !used {
 				continue
 			}
 			rules = append(rules, r)
 			continue
-		case r.Target == nil || r.Trigger != s.place.Triggers[0].Name || r.Does(s.place.Default) == nil:
+		case r.Target == nil || r.Trigger != s.place.Triggers[0].Name:
+		case r.Does("redirect") != nil:
+			all.parts = all.parts || f.of(r.Target) != nil // to another site: that is no "all of it"
+		case r.Does(s.place.Default) == nil:
 		case f.only(r.Target):
-			all.whole = append(all.whole, r.Target)
-			if r.priority != 0 || r.Seq != 0 { // it comes before others
+			all.whole = append(all.whole, r)
+			if r.priority != 0 || r.Seq != 0 || r.Does(s.place.Default).Arg("share") != nil { // it does more than to say for whom
+				if !used { // then only who it is for counts, also against a line that leaves them out
+					x := *r
+					x.Do = slices.DeleteFunc(slices.Clone(r.Do), func(d *Do) bool { return !says(d) })
+					rules = append(rules, &x)
+				}
 				break
 			}
 			x := *r
-			x.Do = slices.DeleteFunc(slices.Clone(r.Do), func(d *Do) bool { return d.Name == s.place.Default || d.Name == prioritize })
+			x.Do = slices.DeleteFunc(slices.Clone(r.Do), says)
 			if r = &x; len(x.Do) == 0 {
 				continue
 			}
@@ -68,17 +78,19 @@ func (s *Set) AllTraffic(used bool, facts ...string) (*Set, *All) {
 // ask is as Case.Ask.
 func (a *All) Of(ask func(fact string, in map[string]*Node) (Value, bool)) (is Sure, named bool) {
 	c := &asking{Case: &Case{Ask: ask}}
-	fits := func(list []*Node) (out Sure) {
-		for _, n := range list {
-			out = max(out, a.s.is(n, c, "", false))
+	var over *Rule // the strongest of those that leave them out
+	for _, r := range a.left {
+		if (over == nil || a.s.over(r, over) > 0) && a.s.is(r.Target, c, "", false) == YesSure {
+			over = r
 		}
-		return out
+	}
+	for _, r := range a.whole {
+		if over == nil || a.s.over(r, over) > 0 {
+			is = max(is, a.s.is(r.Target, c, "", false))
+		}
 	}
 	switch {
-	case fits(a.left) == YesSure:
-		return No, false
-	case len(a.whole) > 0:
-		is = fits(a.whole)
+	case over != nil || len(a.whole) > 0:
 		return is, is == YesSure
 	case a.parts:
 		return No, false
@@ -89,9 +101,10 @@ func (a *All) Of(ask func(fact string, in map[string]*Node) (Value, bool)) (is S
 // Key is the same for lines that say the same.
 func (a *All) Key() string {
 	var out []string
-	for i, list := range [][]*Node{a.whole, a.left} {
-		for _, n := range list {
-			out = append(out, string(rune('+'+2*i))+key(n)) // + or -
+	for i, list := range [][]*Rule{a.whole, a.left} {
+		for _, r := range list {
+			p, n := a.s.Weight(r)
+			out = append(out, string(rune('+'+2*i))+key(r.Target)+" "+strconv.Itoa(p)+" "+strconv.Itoa(n)) // + or -
 		}
 	}
 	slices.Sort(out)

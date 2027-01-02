@@ -154,7 +154,9 @@ rules that take something count here: a `drop` or `set` for an app changes nothi
 - If the box has apps and All Traffic is on, the text gets `app("Slack")` alone on a line too.
 - These lines also count while All Traffic is on and the other rules are kept but not used.
 - While All Traffic is on, such a line says for whom it is, and is no rule of its own: the
-  networks that the device is on stay out, as with the box.
+  networks that the device is on stay out, as with the box. One with `prioritize` or `share:`,
+  or in a `sequence`, does more than that, so it stays a rule too: for its apps these networks
+  are taken as well.
 - A text in 2.1 with All Traffic, no apps in the box and a rule that takes an app only with
   sites is not changed to 2.2. The page says which line.
 - This is the one exception to the law of blocks that are off (16).

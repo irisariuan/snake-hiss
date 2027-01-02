@@ -46,7 +46,12 @@ func TestAllTraffic(t *testing.T) {
 		"app('Slack') -> drop":                                    {"daad", "aaaa"},
 		"not app('Safari') -> route":                              {"N-N?", "N-N?"},
 		"var x = false\napp('Slack') -> route, set($x, true)":     {"N--?", "N--?"},
-		"app('Slack') -> route, prioritize(3)\na.example -> drop": {"rddd", "N--?"},
+		"app('Slack') -> route, prioritize(3)\na.example -> drop": {"rddd", "r--?"},
+		"!app('Slack')\napp('Slack') -> route, prioritize(1)":     {"r--?", "r--?"},
+		"!app('Slack')\napp('Slack')":                             {"---?", "---?"},
+		"app('Slack') and b.example -> redirect(c.example)":       {"----", "----"},
+		"app('Slack') -> redirect(c.example)":                     {"r---", "----"},
+		"b.example -> redirect(c.example)":                        {"aaaa", "aaaa"},
 		"a.example -> exclude":                                    {"----", "aaaa"},
 		"a.example and app('Safari') -> exclude":                  {"a-aa", "aaaa"},
 	} {
