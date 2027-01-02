@@ -922,7 +922,7 @@ func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do
 				n = n.Kids[0]
 			}
 			// Only what turns itself goes by what is now, so two requests at once turn it twice.
-			x.set(n.Text != name || s.last[name] != nil)
+			x.set(!slices.Contains(n.Within(), name) || s.last[name] != nil)
 			if s.last == nil {
 				s.last = map[string]*hiss.Do{}
 			}
@@ -932,6 +932,9 @@ func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do
 	}
 }
 
+// asksFact: a part of a calculation is from the request or the answer.
+func asksFact(n *hiss.Node) bool { return n.Asks() || slices.ContainsFunc(n.Kids, asksFact) }
+
 // value is what a variable becomes. What is from the request or the answer is
 // written as $path is: the variable can be put into a page later.
 func (c *conn) value(n *hiss.Node, x *hiss.Case, text func(n *hiss.Node) (string, bool)) (v hiss.Value, ok bool) {
@@ -939,14 +942,18 @@ func (c *conn) value(n *hiss.Node, x *hiss.Case, text func(n *hiss.Node) (string
 		s, ok := text(n)
 		return hiss.Value{Kind: hiss.Text, Text: s}, ok
 	}
-	if v, ok = c.set.Eval(n, x); n.Op != hiss.OpFact {
+	if v, ok = c.set.Eval(n, x); n.Op != hiss.OpFact && n.Op != hiss.OpCalc {
 		return v, ok
 	}
 	if len(v.List) > 0 {
 		v = v.List[0]
 	}
-	if v.Kind == hiss.Text {
+	switch {
+	case v.Kind != hiss.Text:
+	case n.Op == hiss.OpFact:
 		v.Text = content.Safe(v.Text, true)
+	case asksFact(n): // a variable in it can be safe already, and is not to get longer each time
+		v.Text = content.Safe(strings.ReplaceAll(v.Text, "&amp;", "&"), true)
 	}
 	return v, ok
 }

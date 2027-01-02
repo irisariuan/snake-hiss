@@ -103,6 +103,13 @@ func (a *asks) of(n *hiss.Node) error {
 			a.add(x)
 		}
 		return nil
+	case hiss.OpCalc:
+		for _, k := range n.Kids {
+			if err := a.of(k); err != nil {
+				return err
+			}
+		}
+		return nil
 	case hiss.OpNot:
 		var x asks
 		if err := x.of(n.Kids[0]); err != nil {

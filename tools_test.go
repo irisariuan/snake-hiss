@@ -150,8 +150,8 @@ func TestHeader(t *testing.T) {
 		t.Errorf("definitions: %+v", d)
 	}
 	with, without := Complete(src, 9, Connections, Known{}), Complete(src[9:], 0, Connections, Known{})
-	// What came with version 2.1 is not offered below @rules 2.
-	without.Items = slices.DeleteFunc(without.Items, func(x suggest.Item) bool { return x.Text == "night_of" })
+	// What came with version 2.1 and 2.2 is not offered below @rules 2.
+	without.Items = slices.DeleteFunc(without.Items, func(x suggest.Item) bool { return x.Text == "night_of" || x.Text != "*" && functionOf(x.Text) != nil })
 	if len(with.Items) != len(without.Items) {
 		t.Errorf("%d suggestions below the header, %d without it", len(with.Items), len(without.Items))
 	}

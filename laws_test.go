@@ -161,6 +161,61 @@ func TestLawsInFull(t *testing.T) {
 
 // The index only leaves out rules that cannot fit: with many lines around it a rule is
 // decided as if each had been asked by itself.
+// A calculation gives the same in every way to write it, also for several values, for
+// none and while something is not known.
+func TestLawsOfCalculations(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	laws := [][2]string{
+		{"N + M", "M + N"}, {"(N + M) + K", "N + (M + K)"}, {"N * M", "M * N"}, {"N * (M + K)", "(N * M) + (N * K)"},
+		{"N - M", "0 - (M - N)"}, {"N + 0", "N * 1"}, {"lowest(N, M)", "0 - highest(0 - N, 0 - M)"}, {"absolute(N)", "highest(N, 0 - N)"},
+		{"divided(N, by: 4) * 4", "N + 0"}, {"remainder(N, by: 3)", "N - (rounded(divided(N - 1, by: 3)) * 3)"},
+		{"length(joined(T, U))", "length(T) + length(U)"}, {"count(T, \"a\")", "length(T) - length(replaced(T, \"a\", \"\"))"},
+		{"length(uppercase(T))", "length(lowercase(T))"}, {"joined(slice(T, from: 1, to: 2), slice(T, from: 3))", "joined(T, \"\")"},
+		{"count(T, \"b\") + 1", "with_default(length(item(joined(T, \"b\"), by: \"b\", at: -1)), 9) + count(joined(T, \"b\"), \"b\")"},
+	}
+	texts := []string{"", "a", "ab", "éaba", " b "}
+	for range 4000 {
+		l := laws[r.IntN(len(laws))]
+		names := strings.NewReplacer("T", `request_header("t")`, "U", `request_header("u")`, "N", "$n", "M", "$m", "K", "$k")
+		form := func(s string) string {
+			fn := strings.Contains(s, "length") || strings.Contains(s, "count") || strings.Contains(s, "number")
+			if kind := "k"; !fn && strings.Contains(s, "T") {
+				kind = "w"
+				return "a.example -> set($" + kind + ", " + names.Replace(s) + ")"
+			}
+			return "a.example -> set($k, " + names.Replace(s) + ")"
+		}
+		facts := map[string]Value{}
+		for _, h := range []string{"t", "u"} {
+			switch one := (Value{Kind: Text, Text: texts[r.IntN(len(texts))]}); r.IntN(4) {
+			case 0:
+			case 1:
+				facts[h] = Value{}
+			case 2:
+				if strings.Count(l[0], "T") == 1 && strings.Count(l[1], "T") == 1 {
+					one = Value{Kind: Text, List: []Value{one, {Kind: Text, Text: "b"}}}
+				}
+				fallthrough
+			default:
+				facts[h] = one
+			}
+		}
+		vars := map[string]Value{"n": number(float64(r.IntN(41) - 20)), "m": number(float64(r.IntN(41) - 20)), "k": number(float64(r.IntN(9)))}
+		var got [2]string
+		for i, s := range l {
+			set := must(t, "@rules 2.2\n@place mitm\nvar n = 0\nvar m = 0\nvar k = 0\nvar w = \"\"\n"+form(s), Interception)
+			v, ok := set.Eval(set.Rules[0].Do[0].Arg("to"), &Case{Var: func(name string) (Value, bool) { v, ok := vars[name]; return v, ok }, Ask: func(_ string, in map[string]*Node) (Value, bool) {
+				v, ok := facts[in["name"].Value().Text]
+				return v, ok
+			}})
+			got[i] = fmt.Sprint(v, ok)
+		}
+		if got[0] != got[1] {
+			t.Fatalf("%s: %s\n%s: %s\n%v %v", l[0], got[0], l[1], got[1], facts, vars)
+		}
+	}
+}
+
 func TestLawsWithIndex(t *testing.T) {
 	r := rand.New(rand.NewPCG(3, 4))
 	names := []string{"a.example", "b.example", "www.a.example", "x.www.a.example", "cdn1.a.example", "ads.test", "example", "b.a.example"}

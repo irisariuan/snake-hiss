@@ -428,6 +428,27 @@ a.example/y and $code == 404 and $kind == "tea" -> drop`)
 	}
 }
 
+// Calculations count each request, keep what came of them and are safe to put in a page.
+func TestVarsCalculated(t *testing.T) {
+	d := compiled(t, `var n = 0
+var all = ""
+var last = ""
+var size = 0
+a.example/c -> set($n, $n + 1), set($all, joined($all, param("q"), between: ",")), set($last, uppercase(param("q")))
+a.example/c and status * 2 == 404 -> set($size, number(response_header("X-Size")) * 2)
+a.example/x and item(request_url, by: "/", at: -1) == "x" -> fake("$n;$all;$last;$size")`)
+	s := ruleset.NewSessions()
+	at := func(path, size string) string {
+		return exchange{method: "GET", url: "https://a.example" + path, status: 202, answer: http.Header{"X-Size": {size}}}.run(t, d.For(Conn{Site: "a.example", Device: "d", Policy: 1, Sessions: s}))
+	}
+	at("/c?q=a%26b", "21")
+	at("/c?q=%3Cb%3E", "none")
+	at("/c", "") // no q: what comes of it is not set
+	if got, want := at("/x", ""), "3;,a&amp;b,%3Cb%3E;%3CB%3E;42"; !strings.HasSuffix(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
 func TestVarsChange(t *testing.T) {
 	get := exchange{method: "GET", url: "https://a.example/s?id=abc&z='onclick='x<b>", head: http.Header{"X-Q": {"<i>", "2"}}, status: 200, got: "old", msgSent: "old", msgGot: "old"}
 	for _, x := range []struct{ rules, first, second string }{

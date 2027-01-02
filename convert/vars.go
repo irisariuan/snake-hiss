@@ -56,7 +56,7 @@ func Conditions(s *hiss.Set) map[string]*hiss.Node {
 
 // asksVar: it is a question about a variable, not several with and, or, not.
 func asksVar(n *hiss.Node) bool {
-	return n.Op == hiss.OpRef || n.Op == hiss.OpCompare && slices.ContainsFunc(n.Kids, func(k *hiss.Node) bool { return k.Op == hiss.OpRef })
+	return n.Op == hiss.OpRef || n.Op == hiss.OpCompare && len(n.Kids[0].Within()) > 0
 }
 
 // anyVar: some part of it is.

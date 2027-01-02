@@ -1032,8 +1032,14 @@ func newVar(rules *hiss.Set, do *hiss.Do, value func(n *hiss.Node) (hiss.Value, 
 	if turns(to) {
 		// Worked out when it is set: two at once turn it twice.
 		x.v.Kind, x.turn = hiss.Bool, to
+	} else if to.Op == hiss.OpCalc && slices.Contains(to.Within(), x.name) {
+		// So is $n + 1: two at once count twice. All else of it is known now.
+		if x.turn, ok = to.Own(x.name, value); !ok {
+			return x, false
+		}
+		x.v.Kind = to.Value().Kind
 	} else {
-		if x.v, ok = value(to); !ok {
+		if x.v, ok = value(to); !ok || to.Op == hiss.OpCalc && x.v.Kind == "" { // nothing comes out: it stays as it is
 			return x, false
 		}
 		if len(x.v.List) > 0 { // several headers with that name
@@ -1074,7 +1080,9 @@ func (v *Vars) Now() func(name string) (hiss.Value, bool) {
 func (v *Vars) Do(do *hiss.Do, was bool, value func(n *hiss.Node) (hiss.Value, bool)) {
 	if x, ok := newVar(v.set, do, value); ok {
 		if was && x.turn != nil {
-			x.v, _ = value(x.turn)
+			if x.v, ok = value(x.turn); !ok || x.v.Kind == "" {
+				return
+			}
 			x.turn = nil
 		}
 		v.s.setVars(v.key, []varSet{x}, v.set, v.s.Now())
@@ -1507,6 +1515,12 @@ func (s *Sessions) setVars(k varKey, set []varSet, rules *hiss.Set, now time.Tim
 		v := varValue{v: x.v, at: now}
 		if x.turn != nil {
 			v.v, _ = rules.Eval(x.turn, &hiss.Case{Var: func(name string) (hiss.Value, bool) { v, ok := was[name]; return v, ok }})
+			if len(v.v.List) > 0 {
+				v.v = v.v.List[0]
+			}
+			if v.v.Kind == "" { // nothing comes out: it stays as it is
+				continue
+			}
 		}
 		if x.long > 0 {
 			v.until = now.Add(x.long)

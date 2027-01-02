@@ -14,7 +14,7 @@ import (
 )
 
 func TestRouterVars(t *testing.T) {
-	const head = "@rules 2.1\nvar work = false\nvar who = 'me'\nvar day = mon\n"
+	const head = "@rules 2.2\nvar n = 0\nvar work = false\nvar who = 'me'\nvar day = mon\n"
 	for src, want := range map[string]string{
 		"a.example and $work -> drop":                             "if:<$work>;then:drop:a.example",
 		"a.example and not $work":                                 "if:not:not:<$work>;then:route:=nothing.invalid;else:route:a.example",
@@ -29,7 +29,11 @@ func TestRouterVars(t *testing.T) {
 		"a.example and $work -> set($day, weekday)":               "",
 		"a.example and time < 09:00 -> set($work, true)":          "",
 		"on time(22:00) and $work -> set($work, false)":           "",
+		"a.example and $n + 1 == 3 -> drop":                       "if:<$n + 1 == 3>;then:drop:a.example",
+		"a.example -> set($n, $n + 1)":                            "",
 		// What cannot be done.
+		"a.example and port + 1 == 81 -> drop":                   "!the port",
+		"a.example -> set($n, port + 1)":                         "!the port",
 		"a.example or $work -> drop":                             "!a site on one side",
 		"$work -> drop":                                          "!names the sites",
 		"a.example and $work -> redirect(b.example)":             "!would count too late",

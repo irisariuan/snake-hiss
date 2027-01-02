@@ -73,6 +73,10 @@ func (f *factsOnly) of(n *Node) *Node {
 		if f.of(n.Kids[0]) != nil {
 			out = n
 		}
+	case OpCalc:
+		if slices.ContainsFunc(n.Kids, func(k *Node) bool { return f.of(k) != nil }) {
+			out = n
+		}
 	case OpAnd, OpOr:
 		var kids []*Node
 		rest := false

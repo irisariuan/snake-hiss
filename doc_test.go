@@ -193,3 +193,37 @@ func version1(s, place string) error {
 	}
 	return nil
 }
+
+// What the glossary says of each function is so, and none is missing there.
+func TestGlossaryFunctions(t *testing.T) {
+	b, err := os.ReadFile("GLOSSARY.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, doc, _ := strings.Cut(string(b), "### Functions\n")
+	doc, _, _ = strings.Cut(doc, "\n### ")
+	rows := map[string]string{}
+	for _, l := range strings.Split(doc, "\n") {
+		if !strings.HasPrefix(l, "| `") {
+			continue
+		}
+		c := cells(l)
+		rows[codes(c[0])] = l
+		s := must(t, "@rules 2.2\na.example and protocol == tcp -> route\nconst x = "+codes(c[2])+"\nb.example and network(\"$x\") -> drop", Connections)
+		if got, want := s.Rules[1].Target.Kids[1].String(), `network("`+codes(c[3])+`")`; got != want {
+			t.Errorf("%s: %s, not %s", codes(c[2]), got, want)
+		}
+	}
+	for _, f := range functions {
+		if rows[f.Name] == "" {
+			t.Errorf("%s is missing", f.Name)
+		}
+		for _, q := range f.Params {
+			for _, w := range append([]string{q.Name}, q.Words...) {
+				if (q.Named || w != q.Name) && !strings.Contains(rows[f.Name], "`"+w+"`") {
+					t.Errorf("%s lacks %s", f.Name, w)
+				}
+			}
+		}
+	}
+}

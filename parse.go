@@ -745,6 +745,9 @@ func (p *parser) unary() (*Node, error) {
 		return &Node{Op: OpNot, Kids: []*Node{k}, tok: t}, err
 	}
 	n, err := p.primary()
+	if err == nil {
+		n, err = p.sum(n)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -763,6 +766,15 @@ func (p *parser) unary() (*Node, error) {
 
 // value is what stands behind a comparison, or in a const or var.
 func (p *parser) value() (*Node, error) {
+	n, err := p.plain()
+	if err != nil {
+		return nil, err
+	}
+	return p.sum(n)
+}
+
+// plain is one without a sign for calculating.
+func (p *parser) plain() (*Node, error) {
 	t := p.cur()
 	if err := p.nested(t); err != nil {
 		return nil, err
@@ -810,7 +822,7 @@ func (p *parser) primary() (*Node, error) {
 	case tPunct:
 		if t.text == "[" {
 			p.i--
-			return p.value()
+			return p.plain()
 		}
 		if t.text != "(" {
 			return nil, errAt(t, "unexpected %q", t.text)
@@ -839,6 +851,9 @@ func (p *parser) group(t token, before string) (*Node, error) {
 			return nil, errAt(p.cur(), "a ) is missing")
 		}
 		if c := p.cur(); c.glued && c.kind == tWord {
+			if !p.pre22 && strings.IndexByte("+-*", c.text[0]) >= 0 {
+				return nil, noSpace(c)
+			}
 			return nil, errAt(c, "a path or a name behind ) needs only sites in the parentheses, as in (a.com|b.com)/news")
 		}
 		return n, nil
