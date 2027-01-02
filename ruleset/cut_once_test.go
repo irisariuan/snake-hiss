@@ -60,7 +60,11 @@ func TestCutOnce(t *testing.T) {
 		if Match(1, []*Rules{d}, f); got != "-" {
 			t.Errorf("%s: only asked, and it ends %s", rules, got)
 		}
-		f.Opening = true
+		f.Opening, f.Again = true, true
+		if Match(1, []*Rules{d}, f); got != "-" {
+			t.Errorf("%s: for a connection that is open it ends %s", rules, got)
+		}
+		f.Again = false
 		if Match(1, []*Rules{d}, f); got != want {
 			t.Errorf("%s: ends %q, want %q", rules, got, want)
 		}
@@ -112,6 +116,15 @@ func TestCutOtherwise(t *testing.T) {
 	is("home", ": b")
 	d.Joined(s, 1, "Home", false)
 	is("left", ": a b c")
+
+	look := Flow{Device: "phone", Names: []string{"a.example"}, Sessions: s, Again: true}
+	asks := inHiss(t, "var x = false\non lookup(a.example) -> set($x, true), cut(b.example)")
+	asks.Looked(1, look, []netip.Addr{netip.MustParseAddr("192.0.2.1")})
+	is("asked by the program", "")
+	look.Again = false // and the app asks at once
+	asks.Looked(1, look, []netip.Addr{netip.MustParseAddr("192.0.2.1")})
+	is("asked by an app", "phone: b")
+	now = now.Add(time.Minute)
 
 	// A router knows lookups alone.
 	text := "on lookup(a.example) -> cut(b.example)\na.example -> cut\nc.example -> cut(b.example)\na.example|c.example -> route"

@@ -47,6 +47,9 @@ type Flow struct {
 	Opening bool
 	// Lookup: the name is being looked up (there is no Dst yet).
 	Lookup bool
+	// Again: no app begins anything. The program itself connects or asks once more, for a
+	// connection of the app that is open, so cut(...) ends nothing.
+	Again bool
 	// PastDrops leaves the drop: rules for names out: where would the flow
 	// go without them?
 	PastDrops bool
