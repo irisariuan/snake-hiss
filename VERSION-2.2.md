@@ -112,7 +112,7 @@ It goes away for policies in 2.2. Changing a policy shows its text first, as fro
 | apps left out | `!app("Safari")` in the app block, above all others |
 | names with `*`, patterns `re:`, paths, `folder:`, `id:`, `pid:`, `children`, `where:` | the arguments that `app(...)` has already |
 | `tag`, `route=false` | a `const` with the name of the tag, and no line that takes the app |
-| `device:` and `group:` | `if device("...") { ... }` in the policy block, as they are no apps; left out: `!device("...")` there. With apps in the same box the sites stand in both blocks. |
+| `device:` and `group:` | `if device("...") { ... }` in the policy block, as they are no apps; left out: `!device("...")` there. With apps in the same box all of it stands in the policy block, as `if app("...") or device("...") { ... }`: a line in two blocks would be done twice, as `set($n, not $n)`. |
 
 - What stands outside of the `if`: `const`, `var`, `fn`, `use`, rules for a time or for a
   network (`on time`, `on join`, `on leave`, also with `turn_on` and `turn_off`), and the
