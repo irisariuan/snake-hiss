@@ -12,6 +12,7 @@ func TestUpgrade22(t *testing.T) {
 		"fn length(s: site) = **.$s\nlength(a.example) -> drop":               "fn my_length(s: site) = **.$s\nmy_length(a.example) -> drop\n",
 		"fn my_length() = b.example\nfn length() = a.example\nlength -> drop": "fn my_length() = b.example\nfn my_length_2() = a.example\nmy_length_2 -> drop\n",
 		"@place mitm {\nlocal fn x() = -> drop # = -> x\na.example/b -> x\n}": "@place mitm {\n  local fn x() => drop  # = -> x\n  a.example/b -> x\n}\n",
+		"fn length() = a.example\nvar mode = length\nlength -> set($mode, x)": "fn my_length() = a.example\nvar mode = length\nmy_length -> set($mode, x)\n",
 		"const a = a.example\n$a -> drop(reply: pretend)":                     "const a = a.example\n$a -> drop(reply: pretend)\n",
 	} {
 		u := Upgrade22("@rules 2.1\n" + in)

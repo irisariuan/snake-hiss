@@ -307,6 +307,8 @@ type checker struct {
 	more      func(s *Set, r *Rule) error // Place.Check
 	old       bool                        // the text is in version 2
 	pre22     bool                        // the text is in version 2 or 2.1
+	calling   int                         // see tried
+	tooOften  error                       // told of once
 	trying    bool                        // a function with samples: how many destinations it gets, and which, is known at its calls
 	dated     bool                        // it may ask for a day, see nights
 	uses      map[string]*used
@@ -632,6 +634,9 @@ func (c *checker) defined(list []*stmt) {
 		}
 		if err != nil {
 			c.fail(err)
+		}
+		if err != nil && err == c.tooOften {
+			return // what stands below is not checked, and the text is refused
 		}
 	}
 }
@@ -1741,6 +1746,9 @@ func (c *checker) fits(n *Node, q Param) (*Node, error) {
 
 // bind makes the names of a function's parameters.
 func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*scope, error) {
+	if err := c.tried(t); err != nil {
+		return nil, err
+	}
 	in := &scope{up: c.consts, vals: map[string]*Node{}}
 	found := map[string][]string{} // what the generics can be
 	at := 0

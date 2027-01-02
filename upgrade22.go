@@ -40,16 +40,19 @@ func Upgrade22(src string) (out Upgraded) {
 		b.WriteString(src[at:t.pos] + text)
 		at = t.end
 	}
-	makes := false // behind the fn of a definition, before its =
+	remembers := false // in the line of a var, where a word is no function
+	makes := false     // behind the fn of a definition, before its =
 	for i, t := range toks {
 		switch {
 		case t.kind == tHead:
 			write(t, strings.Replace(src[t.pos:t.end], "2.1", "2.2", 1))
 		case t.kind == tNewline:
-			makes = false
+			makes, remembers = false, false
+		case t.kind == tWord && t.text == "var" && !remembers && toks[i+1].kind == tWord && (i == 0 || toks[i-1].kind != tPunct || toks[i-1].text == "{"):
+			remembers = true
 		case t.kind == tWord && t.text == "fn" && (i == 0 || toks[i-1].kind != tPunct || toks[i-1].text == "{"):
 			makes = true
-		case t.kind == tWord && other[t.text] != "":
+		case t.kind == tWord && other[t.text] != "" && !remembers:
 			write(t, other[t.text])
 		case makes && t.kind == tPunct && t.text == "=" && toks[i+1].kind == tPunct && toks[i+1].text == "->":
 			makes = false
@@ -66,7 +69,12 @@ func Upgrade22(src string) (out Upgraded) {
 			for _, r := range s.Rules {
 				out = append(out, r.Key())
 			}
-			out = append(out, "")
+			vars := []string{""}
+			for name, v := range s.Vars {
+				vars = append(vars, name[:len(Shown(name))]+" "+string(v.Kind)+" "+v.String())
+			}
+			slices.Sort(vars)
+			out = append(out, vars...)
 		}
 		return out, errs
 	}

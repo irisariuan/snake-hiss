@@ -19,6 +19,24 @@ type generic struct {
 
 var genericRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 
+// maxTried is how often the functions of a text are called, in all, while each is checked
+// with every type that it can have.
+const maxTried = 50_000
+
+// tried counts one of those calls.
+func (c *checker) tried(t token) error {
+	if !c.trying {
+		return nil
+	}
+	if c.calling++; c.calling <= maxTried {
+		return nil
+	}
+	if c.tooOften == nil {
+		c.tooOften = errAt(t, "the functions up to here are called too often while they are checked with all their types: say what the types can be, as in <T: text|number>")
+	}
+	return c.tooOften
+}
+
 // maxTypes is how many combinations of types a function is checked for.
 const maxTypes = 100
 
@@ -287,9 +305,19 @@ func (c *checker) gives(st *stmt, n *Node, want string) error {
 		if want == "condition" || want == "site" && !slices.ContainsFunc(many, func(k *Node) bool { return k.Op != OpSite }) || want == "address" && !slices.ContainsFunc(many, func(k *Node) bool { return k.Op != OpAddr }) {
 			return nil
 		}
-		if got = "site"; many[0].Op != OpSite {
-			got = "address"
+		for _, k := range many { // the first one that does not fit
+			if got = "site"; k.Op != OpSite {
+				got = "address"
+			}
+			if got != want {
+				break
+			}
 		}
+		if got == want {
+			got = "number of a network"
+		}
+	case want == "condition" && (n.Op == OpRef || n.Asks()) && c.kind(n) == Bool:
+		return nil
 	case n.Op == OpText, n.Op == OpWord, n.Op == OpFact && n.m == nil, n.Op == OpFact && slices.Contains([]string{"true", "false"}, n.Text), n.Op == OpCalc, n.Op == OpRef, n.Asks() && c.kind(n) != Bool:
 		k := Text
 		if n.Op == OpCalc || n.Op == OpRef || n.Asks() {
@@ -327,7 +355,7 @@ func (c *checker) gives(st *stmt, n *Node, want string) error {
 // ok false: the left one is not.
 func (c *checker) bothKnown(n *Node, in *scope, depth int) (out *Node, ok bool, err error) {
 	left := n.Kids[0]
-	if c.pre22 || left.Op != OpRef && !(left.Op == OpFact && left.called && c.fns[left.Text] != nil && c.canBeValue(c.fns[left.Text])) {
+	if c.pre22 || left.Op != OpRef && !(in != c.consts && c.isCalc(left)) && !(left.Op == OpFact && left.called && c.fns[left.Text] != nil && c.canBeValue(c.fns[left.Text])) {
 		return nil, false, nil
 	}
 	if left.Op == OpRef {
@@ -353,13 +381,6 @@ func (c *checker) bothKnown(n *Node, in *scope, depth int) (out *Node, ok bool, 
 	w, err := c.value(right, nil)
 	if err != nil {
 		return nil, true, err
-	}
-	v.Kind = plainKind(v.Kind)
-	if w.Kind = plainKind(w.Kind); w.List != nil {
-		w.List = slices.Clone(w.List)
-		for i := range w.List {
-			w.List[i].Kind = plainKind(w.List[i].Kind)
-		}
 	}
 	k := &Node{Op: OpText, Text: l.Text, tok: left.tok, m: newMatcher(more{value: v})}
 	x, err := c.comparedTo(n, k, right, w)
