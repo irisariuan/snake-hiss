@@ -637,7 +637,8 @@ func (c *checker) defined(list []*stmt) {
 		if err != nil {
 			c.fail(err)
 		}
-		if err != nil && err == c.tooOften {
+		if err != nil && err == at.tooOften {
+			at.often = true
 			return // what stands below is not checked, and the text is refused
 		}
 	}

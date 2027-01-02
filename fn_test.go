@@ -110,10 +110,21 @@ func TestFunctionsTried(t *testing.T) {
 		one := "f" + strconv.Itoa(i-1) + "($a, $b, $c, $d, $e)"
 		b.WriteString("fn f" + strconv.Itoa(i) + "(a: number, b: number, c: number, d: number, e: number): number = f" + strconv.Itoa(i-1) + "(" + strings.Repeat(one+", ", 4) + one + ")\n")
 	}
+	chain := strings.TrimPrefix(b.String(), "@rules 2.2\n")
 	for i := range 500 {
 		b.WriteString("a" + strconv.Itoa(i) + ".example and port == f5(1, 1, 1, 1, 1) -> drop\n")
 	}
 	refused(b.String())
+	// told of once where they are of the other place,
+	b.Reset()
+	b.WriteString("@rules 2.2\n" + chain)
+	for i := range 50 {
+		b.WriteString("const c" + strconv.Itoa(i) + " = f5(1, 1, 1, 1, 1)\n")
+	}
+	refused(b.String())
+	if _, errs := Compile(b.String(), Interception); len(errs) != 1 {
+		t.Error(len(errs), errs)
+	}
 	// and with a long list.
 	b.Reset()
 	b.WriteString("@rules 2.2\nconst l = [0" + strings.Repeat(", 7", 50_000) + "]\n")
