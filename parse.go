@@ -41,6 +41,7 @@ type Node struct {
 	tok    token
 	called bool // ( ) stands behind its name
 	late   bool // Fills, and all else is filled in
+	from   Op   // what this value was, see Own
 
 	m *matcher // made by the check
 }
@@ -128,6 +129,8 @@ func before22(src string) bool {
 var (
 	nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	wordRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$`)
+	// belowRe is a number below 0, or a range from one.
+	belowRe = regexp.MustCompile(`^-[0-9]+(?:\.[0-9]+)?(?:\.\.-?[0-9]+(?:\.[0-9]+)?)?$`)
 )
 
 var reserved = map[string]bool{"and": true, "or": true, "not": true, "if": true, "else": true, "const": true, "var": true, "fn": true, "on": true, "contains": true, "matches": true, "in": true, "true": true, "false": true}
@@ -795,7 +798,7 @@ func (p *parser) plain() (*Node, error) {
 	}
 	if t.kind == tWord && t.text[0] != '$' && !p.nextIs("(") {
 		p.next()
-		if !wordRe.MatchString(t.text) {
+		if !wordRe.MatchString(t.text) && (p.pre22 || !belowRe.MatchString(t.text)) {
 			return nil, errAt(t, "%q needs quotation marks", t.text)
 		}
 		return &Node{Op: OpWord, Text: t.text, tok: t}, nil

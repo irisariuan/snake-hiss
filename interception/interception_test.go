@@ -449,6 +449,32 @@ a.example/x and item(request_url, by: "/", at: -1) == "x" -> fake("$n;$all;$last
 	}
 }
 
+// A calculation never leaves a part of a safe text that is not safe, in both ways to work one
+// out, and keeps what the rules say themselves.
+func TestVarsCalculatedSafely(t *testing.T) {
+	for _, x := range []struct{ rules, want string }{
+		{`a.example/c -> set($v, slice(param("q"), from: 1, to: 2))`, "a&amp;"},
+		{`a.example/c -> set($w, param("q"))` + "\n" + `a.example/d -> set($v, slice($w, from: 1, to: 4))`, "a&amp;#3"},
+		{`a.example/c -> set($v, param("q"))` + "\n" + `a.example/d -> set($v, slice($v, from: 1, to: 4))`, "a&amp;#3"},
+		{`a.example/c -> set($v, replaced(joined($v, "a:b"), param("o"), param("n")))`, "a%3Cb"},
+		{`a.example/c -> set($v, with_default(request_header("X-No"), "no <b>value</b> & more"))`, "no <b>value</b> & more"},
+		{`a.example/c -> set($v, joined($v, with_default(request_header("X-No"), "no value")))`, "no value"},
+		{`a.example/c -> set($v, joined(param("q"), "<br>"))`, "a&amp;#39;b<br>"},
+		{`a.example/c -> set($v, joined(joined($v, param("q")), "<br>"))`, "a&amp;#39;b<br>"},
+		{`a.example/c -> set($v, replaced(joined($v, param("q")), "#", "<"))`, "a&amp;%3C39;b"},
+		{`a.example/c -> set($v, replaced(param("q"), "#", "<"))`, "a&amp;%3C39;b"},
+	} {
+		d, s := compiled(t, "var v = ''\nvar w = ''\n"+x.rules+"\na.example/x -> fake(\"[$v]\")"), ruleset.NewSessions()
+		got := ""
+		for _, path := range []string{"/c", "/d", "/x"} {
+			got = exchange{method: "GET", url: "https://a.example" + path + "?q=a%26%2339%3Bb&o=%3A&n=%3C", status: 200}.run(t, d.For(Conn{Site: "a.example", Device: "d", Policy: 1, Sessions: s}))
+		}
+		if !strings.HasSuffix(got, "["+x.want+"]") {
+			t.Errorf("%s: %q, want %q", x.rules, got, x.want)
+		}
+	}
+}
+
 func TestVarsChange(t *testing.T) {
 	get := exchange{method: "GET", url: "https://a.example/s?id=abc&z='onclick='x<b>", head: http.Header{"X-Q": {"<i>", "2"}}, status: 200, got: "old", msgSent: "old", msgGot: "old"}
 	for _, x := range []struct{ rules, first, second string }{

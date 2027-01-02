@@ -316,6 +316,7 @@ func (d *Rules) of(c Conn) *conn {
 	x := &conn{Rules: d, Conn: c}
 	if c.Sessions != nil && len(d.set.Vars) > 0 {
 		x.vars = c.Sessions.Vars(c.Policy, c.Device, hiss.Interception.Name, d.set)
+		x.vars.Safe = safe
 	}
 	return x
 }
@@ -862,7 +863,7 @@ func (c *conn) make(r *rule, p *part, j int, w *content.Rule, q content.Request,
 				return
 			}
 			sets.add(given{one, own, p.do, func(was bool) {
-				c.vars.Do(p.do, was, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, by, text) })
+				c.vars.Do(p.do, was, func(n *hiss.Node) (hiss.Value, bool) { return c.value(n, by, text) }, func(n *hiss.Node) (hiss.Value, bool) { return c.set.Eval(n, by) })
 			}}, does)
 		}
 	}
@@ -932,8 +933,7 @@ func (s *setting) add(g given, does func([]*hiss.Rule) func(*hiss.Rule, *hiss.Do
 	}
 }
 
-// asksFact: a part of a calculation is from the request or the answer.
-func asksFact(n *hiss.Node) bool { return n.Asks() || slices.ContainsFunc(n.Kids, asksFact) }
+func safe(text string) string { return content.Safe(text, true) }
 
 // value is what a variable becomes. What is from the request or the answer is
 // written as $path is: the variable can be put into a page later.
@@ -942,18 +942,17 @@ func (c *conn) value(n *hiss.Node, x *hiss.Case, text func(n *hiss.Node) (string
 		s, ok := text(n)
 		return hiss.Value{Kind: hiss.Text, Text: s}, ok
 	}
-	if v, ok = c.set.Eval(n, x); n.Op != hiss.OpFact && n.Op != hiss.OpCalc {
+	if n.Op == hiss.OpCalc {
+		return c.set.Safely(n, x, safe)
+	}
+	if v, ok = c.set.Eval(n, x); n.Op != hiss.OpFact {
 		return v, ok
 	}
 	if len(v.List) > 0 {
 		v = v.List[0]
 	}
-	switch {
-	case v.Kind != hiss.Text:
-	case n.Op == hiss.OpFact:
-		v.Text = content.Safe(v.Text, true)
-	case asksFact(n): // a variable in it can be safe already, and is not to get longer each time
-		v.Text = content.Safe(strings.ReplaceAll(v.Text, "&amp;", "&"), true)
+	if v.Kind == hiss.Text {
+		v.Text = safe(v.Text)
 	}
 	return v, ok
 }

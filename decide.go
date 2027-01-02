@@ -261,6 +261,8 @@ func (s *Set) is(n *Node, c *asking, name string, neg bool) Sure {
 			return c.unknown(n, neg)
 		}
 		return sure(v.Kind != "" && (v.Kind != Bool || v.Num != 0)) // param("id"): it is there
+	case OpCalc: // neither yes nor no, so no rule has one: see bare
+		return Maybe
 	case OpCompare:
 		v, ok := s.fact(n.Kids[0], c)
 		if !ok {

@@ -66,7 +66,10 @@ var functions = []Function{
 		if x < 0 {
 			x += v[1].Num
 		}
-		return number(x)
+		if out := number(x); out.Num < v[1].Num {
+			return out
+		}
+		return number(0) // 0.3 is a little less than three times 0.1
 	}},
 	{Name: "rounded", Doc: "the nearest whole number, or the next one up or down", Params: []Param{ofNumber, {Name: "to", Doc: "which whole number", Kind: Word, Words: []string{"nearest", "up", "down"}, Named: true}}, Gives: Number, work: func(v []Value) Value {
 		switch v[1].Text {
@@ -278,7 +281,7 @@ func noSpace(t token) error {
 var gluedRe = regexp.MustCompile(`^\$(?:\{[a-z][a-z0-9_]*\}|[a-z][a-z0-9_]*)[-+*](?:[0-9]+|\$[a-z{].*)?$`)
 
 // gluedNumbersRe is 10*60, which reads as one too. 10-60 can be a name.
-var gluedNumbersRe = regexp.MustCompile(`^[0-9.]+[*+][0-9.]+$`)
+var gluedNumbersRe = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[*+][0-9]+(?:\.[0-9]+)?$`)
 
 // ---- checking ----
 
@@ -310,6 +313,11 @@ func (c *checker) builtIn(name string) *Function {
 		return f
 	}
 	return nil
+}
+
+// changes: it is a value that is known when the rule is used.
+func (c *checker) changes(n *Node) bool {
+	return n.Op == OpCalc || n.Op == OpRef || n.Asks() && !slices.Contains(notWorked, n.Text)
 }
 
 // leads: it is a calculation, or a name that stands for one.
@@ -362,12 +370,16 @@ func (c *checker) calculate(n *Node, in *scope, depth int) (*Node, error) {
 	kinds := make([]Kind, len(f.Params))
 	for i, a := range given {
 		at := slices.IndexFunc(f.Params, func(q Param) bool { return q.Name == to[i].Name })
-		k, err := c.operand(a.Value, *to[i], in, depth)
+		q := to[i]
+		k, err := c.operand(a.Value, *q, in, depth)
 		if err != nil {
 			return nil, err
 		}
 		out.Kids[at], kinds[at] = k, c.kind(k)
-		known = known && k.m.value.Kind != "" && k.Op != OpRef && k.Op != OpFact && k.Op != OpCalc
+		if k.Op == opNone && q.Must && !(f.Fills && at == 0) && !sample {
+			return nil, errAt(a.Value.tok, "%s: this is none, so nothing comes out", q.Name)
+		}
+		known = known && k.Op != OpRef && k.Op != OpFact && k.Op != OpCalc
 		if err := f.takes(*to[i], k); err != nil && !sample {
 			return nil, err
 		}
@@ -382,8 +394,12 @@ func (c *checker) calculate(n *Node, in *scope, depth int) (*Node, error) {
 	}
 	gives := f.Gives
 	if gives == Any {
-		if gives = plainKind(kinds[0]); gives != plainKind(kinds[1]) {
-			return nil, errAt(out.Kids[1].tok, "%s is a %s: this is a %s", out.Kids[0].String(), gives, plainKind(kinds[1]))
+		gives = plainKind(kinds[0])
+		if out.Kids[0].Op == opNone {
+			gives = plainKind(kinds[1])
+		}
+		if gives != plainKind(kinds[1]) {
+			return nil, errAt(out.Kids[1].tok, "%s is a %s: this is a %s", nameOf(out.Kids[0]), gives, plainKind(kinds[1]))
 		}
 	}
 	if known {
@@ -392,7 +408,10 @@ func (c *checker) calculate(n *Node, in *scope, depth int) (*Node, error) {
 			v = map[Kind]Value{Number: {Kind: Number, Num: 1}, Text: {Kind: Text, Text: "text"}}[gives]
 		}
 		if v.Kind == "" {
-			return nil, errAt(n.tok, "nothing comes out of this: %s", out.String())
+			return nil, errAt(n.tok, "nothing comes out of this: %s", out.brief())
+		}
+		if c.texts += len(v.Text); c.texts > maxTexts {
+			return nil, errAt(n.tok, "all texts together are too long once their names are filled in")
 		}
 		x := &Node{Op: OpText, Text: v.Text, tok: n.tok}
 		if v.Kind == Number {
@@ -478,10 +497,10 @@ func (c *checker) operand(n *Node, q Param, in *scope, depth int) (*Node, error)
 		return n, nil
 	case n.Op == OpText && n.Fills:
 		return nil, errAt(tok, "a text with a name in it does not go here: write joined(...)")
-	case n.Op != OpText && n.Op != OpWord && n.Op != OpFact:
+	case n.Op != OpText && n.Op != OpWord && n.Op != OpFact && n.Op != opNone:
 		return nil, bad()
-	case isNone(n, q.Kind):
-		return nil, bad()
+	case isNone(n, Text):
+		return &Node{Op: opNone, Text: "none", tok: tok, m: newMatcher(more{})}, nil
 	}
 	v, err := c.value(n, q.Words)
 	if err != nil {
@@ -558,7 +577,7 @@ func (f *Function) each(n *Node, kids []Value) (Value, bool) {
 // of works one out. Of none comes none.
 func (f *Function) of(n *Node, v []Value) Value {
 	for i, q := range f.Params {
-		left := n.Kids[i].Op == opNone
+		left := n.Kids[i].Op == opNone && !q.Must
 		if v[i].Kind == "" && !left && !(f.Fills && i == 0) ||
 			!left && slices.Contains(f.above, q.Name) && v[i].Num <= 0 ||
 			!left && slices.Contains(f.whole, q.Name) && (v[i].Num == 0 || v[i].Num != math.Trunc(v[i].Num)) {
@@ -568,14 +587,12 @@ func (f *Function) of(n *Node, v []Value) Value {
 	return f.work(v)
 }
 
-// Own is a calculation with what value tells in place of all that does not go by the
-// variable name, which is what it is when the new value is worked out: of two requests
+// Own is a calculation with what value tells in place of all facts and variables but the
+// one with this name, which is what it is when the new value is worked out: of two requests
 // at once that add 1 both count. ok false: something of it is not known.
 func (n *Node) Own(name string, value func(n *Node) (Value, bool)) (out *Node, ok bool) {
-	if n.Op == OpRef && n.Text == name || n.Op == opNone {
-		return n, true
-	}
-	if n.Op == OpCalc && slices.Contains(n.Within(), name) {
+	switch {
+	case n.Op == OpCalc:
 		x := *n
 		x.Kids = make([]*Node, len(n.Kids))
 		for i, k := range n.Kids {
@@ -584,12 +601,139 @@ func (n *Node) Own(name string, value func(n *Node) (Value, bool)) (out *Node, o
 			}
 		}
 		return &x, true
+	case n.Op == OpFact && n.m.fact != nil, n.Op == OpRef && n.Text != name:
+		v, ok := value(n)
+		return &Node{Op: OpText, Text: v.Text, tok: n.tok, from: n.Op, m: newMatcher(more{value: v})}, ok
 	}
-	if n.Op != OpRef && n.Op != OpFact && n.Op != OpCalc {
-		return n, true
+	return n, true
+}
+
+// Safely is Eval for a value that is kept and can be put in a page later. safe writes a
+// text of a request or an answer so that it can be no part of the page. What stands in the
+// rules stays as it is, where it can be told apart: in joined and with_default.
+func (s *Set) Safely(n *Node, c *Case, safe func(text string) string) (Value, bool) {
+	return s.safely(n, &asking{Case: c}, func(text string) string { return whole(safe(text)) })
+}
+
+func (s *Set) safely(n *Node, c *asking, safe func(string) string) (Value, bool) {
+	if n.Op != OpCalc {
+		v, ok := s.part(n, c)
+		if n.Asks() || n.from == OpFact {
+			v = v.texts(safe)
+		} else if n.Op == OpRef || n.from == OpRef {
+			v = v.texts(whole)
+		}
+		return v, ok
 	}
-	v, ok := value(n)
-	return &Node{Op: OpText, Text: v.Text, tok: n.tok, m: newMatcher(more{value: v})}, ok
+	if n.m.value.Kind != Text {
+		return s.fact(n, c)
+	}
+	if n.Text == "joined" || n.Text == "with_default" {
+		kids := make([]Value, len(n.Kids))
+		for i, k := range n.Kids {
+			v, ok := s.safely(k, c, safe)
+			if !ok {
+				return Value{}, false
+			}
+			kids[i] = v
+		}
+		v, ok := functionOf(n.Text).each(n, kids)
+		return v.texts(whole), ok
+	}
+	// The others can cut a text anywhere, so they get it as it was, and then it is made safe.
+	told, was := false, false
+	v, ok := s.raw(n, c, &told, &was)
+	switch {
+	case told:
+		v = v.texts(safe)
+	case was:
+		v = v.texts(func(text string) string { return whole(strings.ReplaceAll(text, "&", safeAnd)) })
+	}
+	return v, ok
+}
+
+// safeAnd is how a text that was made safe has the sign &, and never another way: it would
+// begin a letter of HTML.
+const safeAnd = "&amp;"
+
+// raw works out with what is kept as it was before. told: a text of a request is in it. was:
+// a kept one.
+func (s *Set) raw(n *Node, c *asking, told, was *bool) (Value, bool) {
+	if n.Op != OpCalc {
+		v, ok := s.part(n, c)
+		switch {
+		case plainKind(v.Kind) != Text:
+		case n.Asks() || n.from == OpFact:
+			*told = true
+		case n.Op == OpRef || n.from == OpRef:
+			v = v.texts(func(text string) string {
+				*was = *was || strings.Contains(text, safeAnd)
+				return strings.ReplaceAll(text, safeAnd, "&")
+			})
+		}
+		return v, ok
+	}
+	kids, all := make([]Value, len(n.Kids)), true
+	for i, k := range n.Kids {
+		v, ok := s.raw(k, c, told, was)
+		kids[i], all = v, all && ok
+	}
+	if !all {
+		return Value{}, false
+	}
+	return functionOf(n.Text).each(n, kids)
+}
+
+// part is the value of what is no calculation.
+func (s *Set) part(n *Node, c *asking) (Value, bool) {
+	if n.Op == OpRef || n.Asks() {
+		return s.fact(n, c)
+	}
+	return n.m.value, true // also none
+}
+
+// texts is the value with f done to its texts.
+func (v Value) texts(f func(string) string) Value {
+	if plainKind(v.Kind) == Text {
+		v.Text = f(v.Text)
+	}
+	if v.List != nil {
+		v.List = slices.Clone(v.List)
+		for i := range v.List {
+			v.List[i] = v.List[i].texts(f)
+		}
+	}
+	return v
+}
+
+// whole cuts a safe text that is too long, but not inside of a safeAnd.
+func whole(s string) string {
+	if s = cut(s); len(s) > maxWorked-utf8.UTFMax {
+		if i := strings.LastIndexByte(s, '&'); i >= 0 && len(s)-i < len(safeAnd) {
+			s = s[:i]
+		}
+	}
+	return s
+}
+
+// nameOf is brief for any value.
+func nameOf(n *Node) string {
+	if n.Op == OpCalc {
+		return n.brief()
+	}
+	return n.String()
+}
+
+// brief names a calculation in a message, which is no place for long texts.
+func (n *Node) brief() string {
+	long := size(n) > 30 || n.first(func(k *Node) bool { return len(k.Text) > 100 }) != nil
+	switch {
+	case !long:
+		return n.String()
+	case functionOf(n.Text).Sign:
+		return "... " + n.Text + " ..."
+	}
+	return n.Text + "(...)"
 }
 
 // written is a calculation as it stands in a rule.

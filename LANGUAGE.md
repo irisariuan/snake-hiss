@@ -546,9 +546,11 @@ From version 2.2 on a value can be worked out of others:
 - `+`, `-` and `*` stand between two numbers, with a space on both sides: `$n-1` would be a
   name. `*` together with `+` or `-` needs parentheses, as in `($a + 1) * 2`.
 - The functions are in the [glossary](GLOSSARY.md#functions). A `fn` can be a calculation
-  too: `fn twice(n: number) = $n * 2`.
+  too: `fn twice(n: number) = $n * 2`. Such a `fn` also takes what changes, as in
+  `twice(status)`, but one value only: not `text[]`.
 - It goes on the left of a comparison, in `set(...)`, and in another calculation. What is known
-  when saving, as `10 * 60`, goes wherever a number or a text does. To compare two that
+  when saving, as `10 * 60`, goes wherever a number or a text does, also in a list and as the
+  first value of a `var`. To compare two that
   change, write `$a - $b > 0`. To write what was worked out into a text, give it to a variable
   first.
 - It can ask for what is a number or a text: not for a day or a time, nor for the contents of a
@@ -560,7 +562,11 @@ From version 2.2 on a value can be worked out of others:
   comparison. `set` takes the first.
 - `set($n, $n + 1)` adds to what `$n` is at that moment, so that two requests at once count
   twice. All other values are those from before the match, as in every rule.
-- What a variable keeps of a request is written so that it is safe in a page, as `"$path"` is.
+- What a variable keeps of a request is written so that it is safe in a page, as `"$path"` is:
+  a space is `%20` then, and `&` is `&amp;`. In `joined` and `with_default` a text of the rules
+  themselves stays as you wrote it. The other functions mix the two, so there all of the result
+  is written that way. In `set`, a function gets a `&` that was kept as one sign; a comparison
+  gets the text as it was kept.
 
 ## What a policy's rules remember and do not know
 

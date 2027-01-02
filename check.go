@@ -446,6 +446,7 @@ func (c *checker) taken(name string) bool {
 }
 
 func (c *checker) names(list []*stmt, outside bool) {
+	var later []*stmt // vars that begin with what other names stand for
 	for _, st := range list {
 		if st.what == "if" || st.what == sequence {
 			c.names(st.body, false)
@@ -471,26 +472,40 @@ func (c *checker) names(list []*stmt, outside bool) {
 		case st.what == "fn":
 			c.fns[st.name] = st
 		default:
-			first, err := st.target, error(nil)
-			if c.isCalc(first) { // the names of the text are not known yet
-				first, err = c.calculate(first, &scope{vals: map[string]*Node{}}, 0)
+			if op := st.target.Op; !c.pre22 && (op == OpCalc || op == OpRef || op == OpFact && st.target.called) {
+				c.set.Vars[st.name] = Value{}
+				later = append(later, st)
+				continue
 			}
-			var v Value
-			if err == nil {
-				v, err = c.value(first, nil)
-			}
+			v, err := c.value(st.target, nil)
 			if err != nil {
 				c.fail(err)
 				continue
 			}
 			if v.List != nil || v.Range || v.re != nil {
-				c.fail(errAt(st.target.tok, "a var has one value: a list, a range or a regular expression is for a const"))
+				c.fail(errAt(st.target.tok, oneValue))
 				continue
 			}
 			c.set.Vars[st.name] = v
 		}
 	}
+	for _, st := range later {
+		v, err := Value{}, error(nil)
+		n, err := c.expandValue(st.target, c.consts, 0)
+		if err == nil {
+			v, err = c.value(n, nil)
+		}
+		if err == nil && (v.List != nil || v.Range || v.re != nil) {
+			err = errAt(st.target.tok, oneValue)
+		}
+		if c.set.Vars[st.name] = v; err != nil {
+			delete(c.set.Vars, st.name)
+			c.fail(err)
+		}
+	}
 }
+
+const oneValue = "a var has one value: a list, a range or a regular expression is for a const"
 
 // samples are values of the types a parameter can have: a function is checked
 // with them where it is written, used or not.
@@ -561,6 +576,9 @@ func (c *checker) typed(n *Node, p param) error {
 	case "address":
 		ok = n.Op == OpAddr
 	case "condition":
+		if n.Op == OpCalc {
+			return isBare(n)
+		}
 		ok = n.m != nil && n.Op != OpText && n.Op != OpWord
 	default:
 		if n.Fills {
@@ -639,6 +657,11 @@ func (c *checker) stands(st *stmt) (err error) {
 		} else if err == nil {
 			call := &Node{Op: OpFact, Text: st.name, Args: args, called: true}
 			if c.isCalc(call) {
+				for _, p := range st.params {
+					if p.typ.Many {
+						return errAt(p.tok, "%s: a calculation takes one value, so the type is %s, without []", p.name, p.typ.Name)
+					}
+				}
 				_, err = c.calculate(call, c.consts, 0)
 			} else {
 				_, err = c.expand(call, c.consts, 0)
@@ -1149,6 +1172,8 @@ func bare(n *Node, vars map[string]Value) *Node {
 		if n.m.fact != nil && n.m.fact.Kind != Bool && len(n.m.fact.Params) == 0 {
 			return n
 		}
+	case OpCalc:
+		return n
 	case OpRef:
 		if vars[n.Text].Kind != Bool {
 			return n
@@ -1693,7 +1718,12 @@ func (c *checker) bind(fn *stmt, args []Arg, from *scope, t token, depth int) (*
 		if err != nil {
 			return nil, err
 		}
-		if err := c.typed(v, fn.params[slices.IndexFunc(fn.params, func(p param) bool { return p.name == name })]); err != nil {
+		p := fn.params[slices.IndexFunc(fn.params, func(p param) bool { return p.name == name })]
+		if c.changes(v) && Kind(p.typ.Name) == plainKind(c.kind(v)) && fn.target != nil && c.isCalc(fn.target) {
+			in.vals[name] = v // it is worked out with what this is then
+			continue
+		}
+		if err := c.typed(v, p); err != nil {
 			return nil, err
 		}
 		if isNone(v, Text) {
@@ -1791,6 +1821,8 @@ func (c *checker) filled(n *Node, in *scope, depth int) (*Node, error) {
 	return &Node{Op: OpText, Text: out, Fills: late, late: late, tok: n.tok}, nil
 }
 
+const lateName = "$%s is worked out when the rule is used, so it cannot stand inside a text or a name: give it to a variable with set(...)"
+
 // named is the one name, word or text that $name stands for; nil: that is only
 // known when the rule is used.
 func (c *checker) named(name string, in *scope, t token, depth int) (*Node, error) {
@@ -1811,11 +1843,13 @@ func (c *checker) named(name string, in *scope, t token, depth int) (*Node, erro
 	case c.isCalc(n):
 		x, err := c.calculate(n, at, depth+1)
 		if err == nil && x.Op == OpCalc {
-			err = errAt(t, "$%s is worked out when the rule is used, so it cannot stand inside a text or a name: give it to a variable with set(...)", name)
+			err = errAt(t, lateName, name)
 		}
 		return x, err
 	case n.Op == OpText && n.Fills && !n.late:
 		return c.filled(n, at, depth+1)
+	case n.Op == OpCalc || n.Asks():
+		return nil, errAt(t, lateName, name)
 	case n.Op == opNone:
 		return nil, errAt(t, "$%s is none here, so it cannot stand inside a text or a name", name)
 	case n.Op == OpRef:
@@ -1852,7 +1886,7 @@ func (c *checker) expandValue(n *Node, in *scope, depth int) (*Node, error) {
 		out := *n
 		out.Kids = slices.Clone(n.Kids)
 		for i, k := range n.Kids {
-			if k.Op != OpText && k.Op != OpRef {
+			if k.Op != OpText && k.Op != OpRef && !c.isCalc(k) {
 				continue
 			}
 			var err error
@@ -2019,12 +2053,12 @@ func (c *checker) call(n *Node, in *scope, depth int) (*Node, error) {
 		return nil, errAt(n.tok, "%s(...) alone is neither yes nor no: compare it, as in %s(...) == ...", n.Text, n.Text)
 	}
 	if n.Text == "site" { // for a path with signs of the language in it
-		if len(n.Args) == 1 && n.Args[0].Value.Op == OpText {
+		if len(n.Args) == 1 && (n.Args[0].Value.Op == OpText || c.isCalc(n.Args[0].Value)) {
 			v, err := c.expandValue(n.Args[0].Value, in, depth)
 			if err != nil {
 				return nil, err
 			}
-			if v.Fills {
+			if v.Fills || v.Op == OpCalc {
 				return nil, errAt(n.tok, "what site( ) names has to be known when saving")
 			}
 			return c.site(v.Text, n.tok)
@@ -2162,7 +2196,7 @@ func (c *checker) compareAsked(n, l, right *Node, v Value, done map[string]*Node
 func (c *checker) comparedTo(n, l, right *Node, v Value) (*Node, error) {
 	left, name := n.Kids[0], n.Kids[0].Text
 	if l.Op == OpCalc {
-		name = l.String()
+		name = l.brief()
 	}
 	want := l.m.value.Kind
 	if l.m.fact != nil {

@@ -129,6 +129,70 @@ func TestCalcMistakes(t *testing.T) {
 	}
 }
 
+// What the first review of calculations found.
+func TestCalcEdges(t *testing.T) {
+	for in, want := range map[string]string{
+		"fn f(c: condition) = $c\na.example and f(status + 1) -> drop":                      "neither yes nor no",
+		"fn f(c: condition) = $c\na.example and f(length(request_url)) -> drop":             "neither yes nor no",
+		"fn f(t: text[]) = length(request_header($t))\na.example and f(\"a\") == 1 -> drop": "without []",
+		"fn f(t: text[]) = length(request_header($t))\na.example":                           "without []",
+		"var n = [1, 2]\na.example":                                                         "a var has one value",
+		"const l = [1, 2]\nvar n = $l\na.example":                                           "a var has one value",
+		"a.example and length(none) == 1 -> drop":                                           "this is none",
+		"fn f(t: text? = none) = uppercase($t)\na.example and f() == \"A\" -> drop":         "this is none",
+		"site(lowercase(request_url)) -> drop":                                              "has to be known when saving",
+		"fn same(t: text) = request_url == \"$t\"\na.example and same(request_url) -> drop": "goes here",
+		"@rules 2.1\na.example and status > -5 -> drop":                                     "needs quotation marks",
+		"a.example and status in [status + 1, 500] -> drop":                                 "",
+	} {
+		_, errs := Compile(in, Interception)
+		if len(errs) == 0 || !strings.Contains(errs[0].Error(), want) {
+			t.Errorf("%q: %v, not %s", in, errs, want)
+		}
+	}
+	for _, in := range []string{
+		"a.example and status in [400 + 4, 500] -> drop",
+		"site(joined(\"a\", \".example\")) -> drop",
+		"var n = $limit * 2\nconst limit = 10\na.example and $n > $limit -> drop",
+		"fn ten() = 5 * 2\nvar n = ten()\na.example and $n > 3 -> drop",
+		"192.168.*.1 -> drop",
+		"a.example and status - 500 > -5 and status - 500 in -5..5 and status != -0.5 -> drop",
+		"fn other(t: text? = none) = with_default(request_header(\"a\"), $t)\na.example and other(\"b\") == \"b\" -> drop",
+		"fn both(t: text? = none) = joined(request_url, \"a\", between: $t)\na.example and both() == \"b\" and both(\"-\") == \"c\" -> drop",
+		"fn twice(n: number) = $n * 2\nvar v = 0\na.example and twice(status) > 800 and twice($v) == 2 and twice(status + 1) < 900 -> drop",
+		"fn tail(t: text) = slice($t, from: 3)\na.example and tail(request_url) == \"x\" -> drop",
+	} {
+		if _, errs := Compile(in, Connections); len(errs) > 0 {
+			if _, errs = Compile(in, Interception); len(errs) > 0 {
+				t.Errorf("%q: %v", in, errs)
+			}
+		}
+	}
+	if v, ok := workedOut(t, "remainder(1, by: 0.1)", nil); !ok || v.Num != 0 {
+		t.Errorf("remainder(1, by: 0.1): %v", v)
+	}
+	s, errs := Compile("var n = $limit * 2\nconst limit = 10\na.example", Interception)
+	if len(errs) > 0 || s.Vars["n"].Num != 20 {
+		t.Errorf("first value: %v %v", s, errs)
+	}
+	// Long texts made of short ones.
+	big := "const a = \"" + strings.Repeat("a", 60000) + "\"\n"
+	var many strings.Builder
+	for range 2000 {
+		many.WriteString("a.example and request_url == joined($a, \"b\") -> drop\n")
+	}
+	if _, errs := Compile(big+many.String(), Interception); len(errs) == 0 || !strings.Contains(errs[0].Error(), "too long") {
+		t.Error("texts that calculations make are not counted")
+	}
+	long := strings.Repeat("a", 60000)
+	_, errs = Compile("a.example and with_default(request_url, \""+long+"\") + 1 == 1 and length(replaced(request_url, \""+long+"\", \"\")) == \"x\" -> drop", Interception)
+	for _, e := range errs {
+		if len(e.Error()) > 1000 {
+			t.Errorf("a message of %d letters", len(e.Error()))
+		}
+	}
+}
+
 func TestCalcTools(t *testing.T) {
 	const src = "@rules 2.2\n@place mitm {\nvar n = 0\n* and $n * 2 > 3 and length(request_url) == 3 -> set($n, lowest($n, 2) + 1)\n}"
 	kinds := map[string][]string{}
