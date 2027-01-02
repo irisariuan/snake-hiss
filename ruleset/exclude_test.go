@@ -44,3 +44,28 @@ func TestExclude(t *testing.T) {
 		}
 	}
 }
+
+func TestExcludeBesideWhatFailed(t *testing.T) {
+	failed := &Said{}
+	failed.Set("x", Says{Failed: true})
+	for _, x := range []struct {
+		text, want string
+		f          Flow
+	}{
+		{"!a.example\na.example and extension('x') == 'yes' -> route, prioritize(1)", "none unsure", Flow{}},
+		{"!a.example\na.example and extension('x', on_fail: drop) == 'yes' -> route\nz.example -> route, prioritize(1)", "leave", Flow{}},
+		{"!a.example\na.example and extension('x', on_fail: drop) == 'yes' -> route, prioritize(1)", "drop", Flow{}},
+		{"!a.example\n10.9.0.0/16 -> drop\nz.example -> route, prioritize(1)", "leave", Flow{Lead: netip.MustParseAddr("10.9.0.1")}},
+		{"a.example -> exclude\na.example -> route(reverse_dns: true), prioritize(1)", "route", Flow{Names: []string{}, Reverse: []string{"a.example"}}},
+		{"a.example -> exclude\na.example -> route(reverse_dns: true)\nz.example -> route, prioritize(1)", "none", Flow{Names: []string{}, Reverse: []string{"a.example"}}},
+	} {
+		f := x.f
+		if f.Names == nil {
+			f.Names = []string{"a.example"}
+		}
+		f.Dst, f.Extensions = netip.MustParseAddr("192.0.2.1"), failed
+		if got := Match(1, []*Rules{inHiss(t, "@rules 2.2\n"+x.text)}, f); got.short() != x.want {
+			t.Errorf("%s: %s, not %s", x.text, got.short(), x.want)
+		}
+	}
+}

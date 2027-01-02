@@ -9,7 +9,10 @@ import (
 // those that take or block the connection, and comes before them unless one of them has a
 // higher prioritize(N).
 //
-//	exclude 40 ─▶ drop 30 ─▶ redirect 20 ─▶ exclude(route) 11 ─▶ route 10
+//	exclude 40 ─▶ drop 30 ─▶ redirect 20 ─▶ route 10
+//
+// exclude(route) is no rival of the others: it takes away each route that it comes before,
+// and the rest is decided without it.
 //
 // Before version 2.2, and in every version for what is inside of a site's traffic, such a
 // line stands above all others: no prioritize comes before it.
@@ -59,6 +62,31 @@ func (c *checker) exclusion(r *Rule, d *Do, all []*Do) error {
 		r.number = find(c.place.Actions, r.only, func(a Action) string { return a.Name }).Number + 1
 	}
 	return nil
+}
+
+// Stops: the exclusion o comes before r, where both fit.
+func (s *Set) Stops(o, r *Rule) bool {
+	return (o.only == "" || r.does == o.only) && s.over(o, r) > 0
+}
+
+// withoutStopped takes out what an exclusion of one action stops, and these exclusions. by
+// is one of them; nil: there is none.
+func (s *Set) withoutStopped(list []*Rule) (rest []*Rule, by *Rule) {
+	for _, o := range list {
+		if o.only != "" {
+			by = o
+			break
+		}
+	}
+	if by == nil {
+		return list, nil
+	}
+	for _, r := range list {
+		if r.only == "" && !slices.ContainsFunc(list, func(o *Rule) bool { return o.only != "" && !r.Out && s.Stops(o, r) }) {
+			rest = append(rest, r)
+		}
+	}
+	return rest, by
 }
 
 // Stops is the one action that an exclusion stops; "": all of them.

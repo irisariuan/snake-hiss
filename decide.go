@@ -312,7 +312,7 @@ func (p *Place) names(r *Rule) bool {
 // other sets. It takes less room than all of them: a policy can have long lists
 // of what it blocks. (With * in a rule that stays, all of them stay in memory.)
 func (s *Set) Naming() *Set {
-	out := &Set{place: s.place}
+	out := &Set{place: s.place, old: s.old, contest: s.contest}
 	for _, r := range s.Rules {
 		if r.Out || s.place.names(r) {
 			out.Rules = append(out.Rules, r)
@@ -586,6 +586,9 @@ func (s *Set) waits(r *Rule, d *Decision, ask *asking) bool {
 	if d.One == nil || r.Out && !s.contest {
 		return r.number > 0
 	}
+	if r.Out {
+		return d.Against != nil || slices.ContainsFunc(d.With, func(o *Rule) bool { return s.Stops(r, o) })
+	}
 	if r.number == 0 {
 		return false
 	}
@@ -723,13 +726,16 @@ func (s *Set) Decide(c *Case) (d Decision) {
 		}
 	}
 	d.not = s.beaten(fitting, ask)
-	v := s.choose(append(list, c.Outs...), ask)
-	if v.one != nil && v.one.Out {
-		if d.Left = v.one; d.Left.only == "" {
+	list, by := s.withoutStopped(append(list, c.Outs...))
+	v := s.choose(list, ask)
+	if v.one == nil && by != nil || v.one != nil && v.one.Out {
+		if d.Left = v.one; v.one == nil {
+			d.Left = by
+		} else {
 			d.All, d.not = nil, nil
 		}
 		for _, r := range d.Open {
-			if r.number > 0 && s.over(r, d.Left) > 0 {
+			if r.Excludes() && !s.Stops(d.Left, r) {
 				d.waiting = append(d.waiting, r)
 			}
 		}
@@ -998,7 +1004,7 @@ func (r *Rule) Key() string {
 		}
 		b.WriteString(" " + d.String())
 	}
-	if r.Out && r.only != "" {
+	if r.Out && r.priority <= MaxPriority { // else it stands above all, as before 2.2
 		b.WriteString(" " + exclude + " " + r.only)
 	}
 	if r.priority != 0 && r.priority <= MaxPriority {

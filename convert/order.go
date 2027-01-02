@@ -121,9 +121,10 @@ func inOrder(s *hiss.Set, errs []RouterError, left *int) (*hiss.Set, []RouterErr
 			}
 		}
 	}
-	out.Rules = append(out.Rules, of[0]...)
-	for _, r := range of[4] {
-		out.Rules = append(out.Rules, lift(r))
+	for _, r := range s.Rules {
+		if k := class(r); k == 0 || k == 4 {
+			out.Rules = append(out.Rules, lift(r))
+		}
 	}
 	out.Rules = append(out.Rules, leads...)
 	for _, r := range s.Rules {

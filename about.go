@@ -7,10 +7,18 @@ import "slices"
 // connection, also of apps that it has nothing to do with, so it is worked out
 // once and rules that differ only in the site are one.
 type About struct {
-	s       *Set
-	in, out []*Node // what the rules ask of those facts
-	takes   []*Node // the same of those that do what a line without -> does
-	all     bool    // a rule is for anyone
+	s     *Set
+	in    []*Node // what the rules ask of those facts
+	out   []left
+	takes []*Node // the same of those that do what a line without -> does
+	all   bool    // a rule is for anyone
+}
+
+// left is what an exclusion asks of the facts. past is about the rules that it does not
+// stop; nil: there are none.
+type left struct {
+	n    *Node
+	past *About
 }
 
 // unknown stands for all that is not one of the facts.
@@ -18,14 +26,23 @@ var unknown = &Node{Op: OpFact, Text: "?", m: newMatcher(more{})}
 
 // About is for these facts.
 func (s *Set) About(facts ...string) *About {
+	return s.about(s.Rules, &factsOnly{facts: facts, made: map[*Node]*Node{}, and: map[*Node]*Node{}})
+}
+
+func (s *Set) about(rules []*Rule, f *factsOnly) *About {
 	a := &About{s: s}
-	f := &factsOnly{facts: facts, made: map[*Node]*Node{}, and: map[*Node]*Node{}}
 	type kind struct {
 		n    *Node
 		list *[]*Node
 	}
 	had := map[kind]bool{}
-	for _, r := range s.Rules {
+	type other struct {
+		n                *Node
+		priority, number int
+		part             int
+	}
+	outs := map[other]bool{}
+	for _, r := range rules {
 		if !r.Out && r.number == 0 {
 			continue // it does nothing with a connection
 		}
@@ -33,7 +50,23 @@ func (s *Set) About(facts ...string) *About {
 		list := &a.in
 		switch {
 		case r.Out:
-			list = &a.out
+			if k := (other{n, r.priority, r.number, r.Part}); n != nil && !outs[k] {
+				outs[k] = true
+				x := left{n: n}
+				if s.contest {
+					var past []*Rule
+					for _, o := range s.Rules {
+						if o.number > 0 && !o.Out && !s.Stops(r, o) {
+							past = append(past, o)
+						}
+					}
+					if len(past) > 0 {
+						x.past = s.about(past, f)
+					}
+				}
+				a.out = append(a.out, x)
+			}
+			continue
 		case n == nil:
 			a.all = true
 		case r.Does(s.place.Default) != nil:
@@ -118,10 +151,24 @@ func (a *About) Ask(ask func(fact string, in map[string]*Node) (Value, bool)) (s
 		}
 		return ask(fact, in)
 	}}}
-	for _, n := range a.out {
-		if a.s.is(n, c, "", false) == YesSure {
+	return a.ask(c)
+}
+
+func (a *About) ask(c *asking) (some, whole bool) {
+	past := false
+	some, whole = true, true
+	for _, x := range a.out {
+		if a.s.is(x.n, c, "", false) != YesSure {
+			continue
+		}
+		if x.past == nil {
 			return false, false
 		}
+		a, b := x.past.ask(c)
+		some, whole, past = some && a, whole && b, true
+	}
+	if past {
+		return some, some && whole
 	}
 	some = a.all
 	for _, n := range a.takes {

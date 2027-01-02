@@ -474,7 +474,7 @@ func (p *program) look(a *asked, f Flow) (v view) {
 	if len(f.Names) == 0 && len(f.Reverse) > 0 && p.steps.reverse {
 		p.reverse(a, &v)
 	}
-	if f.Lead.IsValid() && !f.PastDrops {
+	if f.Lead.IsValid() && !f.PastDrops && v.d.Left == nil {
 		c := a.c
 		c.Outs = nil // they are for where the connection was to go
 		if a.port = 0; v.d.One != nil && v.d.One.Does("redirect") != nil {
@@ -532,10 +532,11 @@ func (p *program) match(policy int, f Flow) Answer {
 	f = v.f
 
 	out := p.unsure(a, &v, open, stop)
-	if out.What == None && v.d.Left != nil {
+	switch {
+	case out.What != None || v.d.Left != nil && out.Unsure != "":
+	case v.d.Left != nil:
 		out = Answer{What: Leave}
-	}
-	if out.What == None {
+	default:
 		unsure := out.Unsure
 		if out = p.decided(d); out.What == None {
 			out.Unsure = unsure
@@ -554,6 +555,9 @@ func (p *program) match(policy int, f Flow) Answer {
 // matters: what an extension says about r could change the decision. Nothing is
 // asked of a script when the answer is certain without it.
 func (a *asked) matters(r *hiss.Rule, v *view) bool {
+	if v.d.Left != nil { // only what it does not stop
+		return v.d.Left.Stops() != "" && r.Does("set") != nil || slices.Contains(v.d.Waiting(), r)
+	}
 	return r.Out || r.Does("set") != nil || v.d.One == nil || slices.Contains(v.d.Waiting(), r) || slices.Contains(v.lead.Waiting(), r) ||
 		a.keys[r] != "" && what(r) == what(v.d.One) // it says the same, and is kept (for:)
 }
@@ -649,6 +653,9 @@ func (p *program) unsure(a *asked, v *view, open []*hiss.Rule, stop *hiss.Rule) 
 		}
 	}
 	for _, r := range open {
+		if d.Left != nil && p.set.Stops(d.Left, r) {
+			continue
+		}
 		if w := what(r); !r.Out && w != "" && w != "drop" {
 			out.Unsure = p.text(r)
 			break
@@ -665,7 +672,7 @@ func (p *program) leads(a *asked, d *hiss.Decision, f Flow) *hiss.Rule {
 		return nil
 	}
 	named := func(r *hiss.Rule) bool {
-		return slices.ContainsFunc(f.Names, r.Names) && (d.Left == nil || p.set.Over(r, d.Left) > 0)
+		return slices.ContainsFunc(f.Names, r.Names) && (d.Left == nil || slices.Contains(d.Waiting(), r))
 	}
 	for _, r := range d.Open {
 		if w := what(r); w != "" && w != "drop" && named(r) {
@@ -725,26 +732,32 @@ func (a *asked) dropsIn(n *hiss.Node) bool {
 // line that leaves out and for rules with reverse_dns.
 func (p *program) reverse(a *asked, v *view) {
 	left, outs, fit := a.leaves(v.f.Reverse)
-	if left || len(fit) > 0 {
+	if left {
 		v.f.Reverse, v.f.leftOut = nil, true
 		return
 	}
+	fit = append(fit, a.c.Outs...) // these are for the address
 	v.open = append(v.open, outs...)
 	if v.d.One != nil {
 		return
 	}
+	defer func() {
+		if !v.f.reverse && len(fit) > 0 {
+			v.f.Reverse, v.f.leftOut = nil, true
+		}
+	}()
 	c := a.c
 	c.Names = v.f.Reverse
 	fitting := p.set.Fitting(&c, "route")
 	for _, r := range p.set.Could(&c, "route") {
-		if r.Trigger != "connect" || !yes(r.Does("route").Arg("reverse_dns")) {
+		if r.Trigger != "connect" || !yes(r.Does("route").Arg("reverse_dns")) || slices.ContainsFunc(fit, func(o *hiss.Rule) bool { return p.set.Over(o, r) > 0 }) {
 			continue
 		}
 		if !slices.Contains(fitting, r) {
 			v.open = append(v.open, r)
 			continue
 		}
-		v.d.One, v.d.With, v.f.reverse = r, []*hiss.Rule{r}, true
+		v.d.Left, v.d.One, v.d.With, v.f.reverse = nil, r, []*hiss.Rule{r}, true
 		v.f.Names, a.c = v.f.Reverse, c
 		return
 	}

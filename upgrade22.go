@@ -76,7 +76,7 @@ func Upgrade22(src string) (out Upgraded) {
 		for _, s := range []*Set{a, b} {
 			for _, r := range s.Rules {
 				if r.Out { // its number is told by exclusions
-					r.priority = 0
+					r.priority = aboveAll
 				}
 				out = append(out, r.Key())
 			}

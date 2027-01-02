@@ -759,8 +759,7 @@ you write it       exclude 40, drop 30,      www.a.example
 | `exclude`, `!` | 40 | `exclude`, `!` | above all |
 | `drop` | 30 | `drop` | 40 |
 | `redirect` | 20 | `fake` | 30 |
-| `exclude(route)` | 11 | `rewrite` | 20 |
-| `route` | 10 | | |
+| `route` | 10 | `rewrite` | 20 |
 
 The other actions have no number: they go together with every other one.
 
@@ -775,7 +774,9 @@ www.a.example    -> redirect(y.example)     # the smaller site: it counts here
 ```
 
 - **Leaving out.** `bank.example -> exclude` leaves the site to the other policies, and
-  `!bank.example` is the short form of exactly that. `exclude(route)` only stops `route`. In
+  `!bank.example` is the short form of exactly that. `exclude(route)` takes
+  away only the `route` lines that it comes before, and the rest is decided as if they were
+  not there. In
   version 2.2 a line of yours can come before it, as
   `login.bank.example -> route, prioritize(1)`. Up to 2.1, and in the MITM tab in every
   version, `!` stands above all: what stays closed there cannot be changed, so `prioritize`

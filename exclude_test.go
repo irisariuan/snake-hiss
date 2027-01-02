@@ -40,6 +40,11 @@ func TestExclude(t *testing.T) {
 		{"a.example -> exclude(route)\n~a -> route", "left"},
 		{"a.example -> exclude(route)\n~a -> drop", "drop"},
 		{"a.example -> exclude(action: route)\n~a -> redirect(c.example)", "redirect"},
+		{"a.example -> exclude(route), prioritize(5)\n~a -> drop\na.example -> route", "drop"},
+		{"a.example -> exclude(route)\n~a -> drop, prioritize(-1)\na.example -> route", "drop"},
+		{"a.example -> exclude(route), prioritize(5)\na.example -> redirect(c.example)", "redirect"},
+		{"a.example -> exclude(route)\na.example -> route, prioritize(1)", "route"},
+		{"a.example -> exclude(route), prioritize(5)\n~a -> exclude, prioritize(-5)\n** -> drop", "drop"},
 		{"b.example, a.example -> exclude\n~a -> drop", "left"},
 		{"fn skip() => exclude\na.example -> skip\n~a -> drop", "left"},
 		{"on connect(a.example) -> exclude\n~a -> drop", "left"},
@@ -87,7 +92,7 @@ func TestExcludeRouteAndSet(t *testing.T) {
 func TestExcludeIsTheSign(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
 	sites := []string{"a.example", "b.example", "~a", "**", "(a.example|b.example)", "a.example and port == 443", "app(\"x\")"}
-	acts := []string{"route", "drop", "redirect(c.example)", "route, prioritize(1)", "drop, prioritize(-1)", "redirect(c.example), prioritize(2)"}
+	acts := []string{"exclude(route)", "exclude(route), prioritize(1)", "route", "drop", "redirect(c.example)", "route, prioritize(1)", "drop, prioritize(-1)", "redirect(c.example), prioritize(2)"}
 	pick := func(l []string) string { return l[r.IntN(len(l))] }
 	for range 3000 {
 		var rest []string
@@ -198,6 +203,23 @@ func TestExcludeLost(t *testing.T) {
 	}
 }
 
+// What was agreed to is known by its key: that of 2.1 stays, and that of 2.2 is another one.
+func TestExcludeKey(t *testing.T) {
+	had := map[string]string{}
+	for _, text := range []string{"@rules 2.1\n!a.example", "@rules 2.2\n!a.example", "@rules 2.2\na.example -> exclude(route)", "@rules 2.2\na.example -> exclude, prioritize(1)"} {
+		s, _ := Compile(text, Connections)
+		k := s.Rules[0].Key()
+		if had[k] != "" {
+			t.Errorf("%s is %s", text, had[k])
+		}
+		had[k] = text
+	}
+	a, _ := Compile("@rules 2\n!a.example", Connections)
+	if had[a.Rules[0].Key()] != "@rules 2.1\n!a.example" {
+		t.Error("another key in version 2")
+	}
+}
+
 func TestExcludeNames(t *testing.T) {
 	for i, x := range []struct {
 		text string
@@ -208,8 +230,30 @@ func TestExcludeNames(t *testing.T) {
 		{"a.example -> exclude(route)\na.example -> route", false},
 	} {
 		s, _ := Compile("@rules 2.2\n"+x.text, Connections)
-		if got := s.names("a.example"); got != x.want {
+		if got := s.names("a.example"); got != x.want || s.Naming().names("a.example") != x.want {
 			t.Error(i, x.text, got)
+		}
+	}
+}
+
+// Whom the rules are about goes by the same order.
+func TestExcludeAbout(t *testing.T) {
+	for _, x := range []struct {
+		text        string
+		some, whole bool
+	}{
+		{"!app(\"Slack\")\na.example", false, false},
+		{"!app(\"Slack\")\napp(\"Slack\") and a.example -> route, prioritize(1)\napp(\"Slack\")", true, false},
+		{"!app(\"Slack\")\napp(\"Slack\") -> route, prioritize(1)", true, true},
+		{"app(\"Slack\") -> exclude(route)\na.example -> drop\napp(\"Slack\")", true, false},
+		{"app(\"Slack\") -> exclude(route)\na.example", false, false},
+		{"app(\"Slack\") -> exclude, prioritize(-1)\na.example -> drop", true, false},
+		{"app(\"Slack\") -> exclude, prioritize(-1)\napp(\"Slack\") -> exclude, prioritize(3)\na.example -> drop", false, false},
+	} {
+		s, errs := Compile("@rules 2.2\n"+x.text, Connections)
+		some, whole := s.About("app").Ask(func(string, map[string]*Node) (Value, bool) { return Yes(true), true })
+		if some != x.some || whole != x.whole || len(errs) > 0 {
+			t.Error(x.text, some, whole, errs)
 		}
 	}
 }

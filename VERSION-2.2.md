@@ -221,7 +221,7 @@ fn one_of<T: text|number>(x: T, a: T, b: T): condition = $x == $a or $x == $b
 | **Form** | `SITE -> exclude`, and `!SITE` as its short form: both are the same rule (standard 16). Several triggers go in one line, as `a.example, b.example -> exclude`. |
 | **Means** | The connection is left to the other policies. It comes before `drop`, `redirect` and `route`, and nothing is `set` for it. |
 | **Number** | 40, above `drop` with 30. So the priority is the same two numbers as for every other action (standard 10), and no longer a rule of its own. |
-| **`exclude(route)`** | stops `route` and nothing else. Its number is 11, between `redirect` and `route`. |
+| **`exclude(route)`** | takes away the `route` lines that it comes before, and nothing else: a `drop` or a `redirect` is done as if it were not there. |
 | **A line above it** | `login.bank.example -> route, prioritize(1)` counts although `!bank.example` stands there. In 2.1 nothing could. |
 | **In the MITM block** | `exclude` and `!` stand above all, as before: a site that stays closed shows nothing that a rule could change. `prioritize` in the same line is refused. |
 | **Alone in its line** | only `prioritize` goes with it. |
