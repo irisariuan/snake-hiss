@@ -341,7 +341,8 @@ $browsers and games.example -> drop
 `drop(reply: pretend)` is a call. Where nothing has to be given the parentheses can be left
 out, which is an **implicit call**: `-> drop` is `-> drop()`, and the same goes for a `fn`
 without parameters, or with a default for each. `-> redirect` alone is refused, as it has to
-know where to. A name that is given to something, as in `app(mail)`, is a word and no call.
+know where to. A name that is given to
+something, as `pretend` here, is a word and no call, also if a `fn` has that name.
 
 A `const` never changes. A `fn` has a type for each of its values and only works
 out an answer: a site, a condition, or the name of what to do. It does nothing by itself. A `var`
