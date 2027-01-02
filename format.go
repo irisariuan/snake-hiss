@@ -8,9 +8,126 @@ import (
 
 // Format gives a text the usual form: two spaces inside { }, one between
 // words, the arrows and the comments of lines that stand together in one
-// column. It never changes what a rule says; a text it cannot be sure of comes
-// back as it was.
+// column. Groups in a line that is too long stand below each other. It never changes
+// what a rule says; a text it cannot be sure of comes back as it was.
 func Format(src string) string {
+	out := format(src)
+	for range maxNested { // a group can stand in a group
+		apart := splitGroups(out)
+		if apart == out {
+			break
+		}
+		next := format(apart)
+		if next == apart || next == out || !sameWords(out, next) {
+			break
+		}
+		out = next
+	}
+	return out
+}
+
+// maxLine is how long a line can be before its groups are split: one site or text of
+// (a.example|b.example) on each line.
+const maxLine = 80
+
+// splitGroups puts line ends into a formatted text, in the lines that are too long: in
+// each the outermost group, and of several the longest.
+func splitGroups(src string) string {
+	long := false
+	for l := range strings.SplitSeq(src, "\n") {
+		long = long || len(l) > maxLine && strings.Contains(l, "|")
+	}
+	if !long {
+		return src
+	}
+	toks, errs := lex(src)
+	if len(errs) > 0 {
+		return src
+	}
+	type group struct {
+		from, to, deep int // its first and last token
+		bars           []int
+	}
+	var out []byte
+	var open []int // the ( around, by token
+	done := 0
+	for i := 0; i < len(toks); {
+		j, width := i, 0 // a line is toks[i:j]
+		in := map[int]*group{}
+		for ; j < len(toks); j++ {
+			t := toks[j]
+			if j > i && (toks[j-1].kind == tNewline || strings.Contains(src[toks[j-1].end:t.pos], "\n")) {
+				break
+			}
+			if j == i {
+				width = t.pos - 1 - strings.LastIndexByte(src[:t.pos], '\n')
+			} else if toks[j-1].end < t.pos {
+				width++
+			}
+			if t.kind == tNewline || t.kind == tEOF {
+				continue
+			}
+			width += utf8.RuneCountInString(src[t.pos:t.end])
+			if t.kind != tPunct {
+				continue
+			}
+			switch t.text {
+			case "(", "[":
+				open = append(open, j)
+			case ")", "]":
+				if k := len(open) - 1; k >= 0 {
+					if g := in[open[k]]; g != nil {
+						g.to = j
+					}
+					open = open[:k]
+				}
+			case "|":
+				if k := len(open) - 1; k >= 0 {
+					g := in[open[k]]
+					if g == nil {
+						g = &group{from: open[k], to: -1, deep: k}
+						in[open[k]] = g
+					}
+					g.bars = append(g.bars, j)
+				}
+			}
+		}
+		var best *group
+		size := func(g *group) int {
+			from, to := max(g.from, i), g.to
+			if to < 0 {
+				to = j - 1
+			}
+			return toks[to].end - toks[from].pos
+		}
+		for _, g := range in {
+			if best == nil || g.deep < best.deep || g.deep == best.deep && (size(g) > size(best) || size(g) == size(best) && g.from < best.from) {
+				best = g
+			}
+		}
+		if width > maxLine && best != nil {
+			cut := func(at int) {
+				out = append(append(out, src[done:at]...), '\n')
+				done = at
+			}
+			if best.from >= i {
+				cut(toks[best.from].end)
+			}
+			for _, b := range best.bars {
+				if b < j-1 {
+					cut(toks[b].end)
+				}
+			}
+			if best.to > i {
+				cut(toks[best.to].pos)
+			}
+		}
+		i = max(j, i+1)
+	}
+	return string(append(out, src[done:]...))
+}
+
+func format(src string) string {
 	toks, errs := lex(src)
 	if len(errs) > 0 {
 		return src
@@ -34,15 +151,23 @@ func Format(src string) string {
 	}
 	out := f.done()
 	again, errs := lex(out)
-	if len(errs) > 0 || len(again) != len(toks) {
+	if len(errs) > 0 || !same(toks, again) {
 		return src
 	}
-	for i, t := range again {
-		if u := toks[i]; t.kind != u.kind || t.kind != tNewline && t.text != u.text || t.fold != u.fold {
-			return src
-		}
-	}
 	return out
+}
+
+func same(a, b []token) bool {
+	return slices.EqualFunc(a, b, func(t, u token) bool {
+		return t.kind == u.kind && (t.kind == tNewline || t.text == u.text) && t.fold == u.fold
+	})
+}
+
+// sameWords: two texts say the same, but for where their lines end inside of ( ).
+func sameWords(a, b string) bool {
+	x, errs := lex(a)
+	y, more := lex(b)
+	return len(errs)+len(more) == 0 && same(x, y)
 }
 
 type line struct {

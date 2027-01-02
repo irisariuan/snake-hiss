@@ -36,6 +36,35 @@ func TestFormat(t *testing.T) {
 	}
 }
 
+// A group in a line of more than 80 letters stands on lines of its own.
+func TestFormatSplits(t *testing.T) {
+	n := strings.Repeat("n", 24) + ".example"
+	apart := "(\n  a." + n + "|\n  b." + n + "|\n  c." + n + "\n)"
+	group := "(a." + n + "|b." + n + "|c." + n + ")"
+	for in, want := range map[string]string{
+		"const x = " + group + " # note":                "const x = " + apart + "  # note\n",
+		"(a.example|b.example)." + n + n + n:            "(\n  a.example|\n  b.example\n)." + n + n + n + "\n",
+		"(a.example|b.example) # " + n + n + n:          "(a.example|b.example)  # " + n + n + n + "\n", // only the comment is long
+		"app(\"" + n + "\"|\"" + n + "\"|'x') and " + n: "app(\n  \"" + n + "\"|\n  \"" + n + "\"|\n  'x'\n) and " + n + "\n",
+		group + " -> drop\n" + group + "\n\n" + group:   apart + " -> drop\n" + apart + "\n\n" + apart + "\n",
+		"if $a {\n" + group + " -> drop\n}":             "if $a {\n  " + strings.ReplaceAll(apart, "\n", "\n  ") + " -> drop\n}\n",
+		// The longer of two, and then the other one if it is still too long.
+		"(a.example|b.example) and " + group:                                      "(a.example|b.example) and " + apart + "\n",
+		"app('" + n + "'|'" + n + "', folder: '" + n + "'|'" + n + "')":           "app(\n  '" + n + "'|\n  '" + n + "', folder: '" + n + "'|\n  '" + n + "'\n)\n",
+		"const x = (\na." + n + "|b." + n + "|c." + n + "\n|d.example\n)":         "const x = (\n  a." + n + "|\n  b." + n + "|\n  c." + n + "\n  |d.example\n)\n",
+		"const x = (\n  a.example| # one\n  b." + n + "|c." + n + "|d." + n + ")": "const x = (\n  a.example|  # one\n  b." + n + "|\n  c." + n + "|\n  d." + n + "\n)\n",
+		"/(" + n + "|" + n + "|" + n + "|" + n + ")/ -> drop":                     "/(" + n + "|" + n + "|" + n + "|" + n + ")/ -> drop\n",
+	} {
+		got := Format(in)
+		if got != want {
+			t.Errorf("%s\n got %s\nwant %s", in, got, want)
+		}
+		if Format(got) != got {
+			t.Errorf("%s changes again: %s", got, Format(got))
+		}
+	}
+}
+
 func TestSpans(t *testing.T) {
 	src := `const a = "x\n$b ${c}" # why
 fn f(name: site, w: text = "ads") = **.$name and ~$w
