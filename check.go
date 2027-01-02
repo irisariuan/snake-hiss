@@ -245,9 +245,11 @@ type Set struct {
 	// which something is is not to be saved, but one that is saved can be used.
 	Uses   []Use
 	OnSave []error
-	notes  []Note // see Notes
-	place  *Place
-	index  index
+	// Lists are the rule lists that the text brings in (JoinLists).
+	Lists []ListUse
+	notes []Note // see Notes
+	place *Place
+	index index
 	// leaving are the rules with !, found by outside.
 	leaving []*Rule
 	outside index
@@ -391,11 +393,20 @@ func compile(src string, place, for_ *Place, have Extensions) (*Set, []error) {
 // one: that is told of, and the set is not to be used. The given sets belong to the
 // new one.
 func Join(sets ...*Set) (*Set, error) {
+	for _, s := range sets {
+		if len(s.Lists) > 0 { // without its condition a list would count for all
+			return joined(sets, errAt(token{pos: s.Lists[0].Pos, end: s.Lists[0].End}, "the rule list %s is not here", quote(s.Lists[0].Name, false)))
+		}
+	}
+	return joined(sets, nil)
+}
+
+// joined is Join. err is what is wrong already.
+func joined(sets []*Set, err error) (*Set, error) {
 	if len(sets) == 1 {
-		return sets[0], nil
+		return sets[0], err
 	}
 	out := &Set{Vars: map[string]Value{}, shared: map[string]bool{}}
-	var err error
 	for i, s := range sets {
 		out.place, out.Lost = s.place, out.Lost || s.Lost
 		out.old = append(out.old, s.ordered(0))
@@ -467,7 +478,7 @@ func (c *checker) names(list []*stmt, outside bool) {
 			c.names(st.body, false)
 			c.names(st.other, false)
 		}
-		if st.what == "if" || st.what == "rule" || st.what == sequence {
+		if st.what == "if" || st.what == "rule" || st.what == sequence || st.what == useList {
 			continue
 		}
 		at := token{pos: st.pos, end: st.end}
@@ -717,7 +728,7 @@ func (c *checker) tooEarly(r *Rule) *Node {
 	}
 	var in func(n *Node) *Node
 	in = func(n *Node) *Node {
-		if n.Op == OpFact && slices.Contains(t.Without, n.Text) || n.Op == OpCall && slices.Contains(t.Without, "extension") {
+		if unknownOn(t, n) {
 			return n
 		}
 		for _, k := range n.Kids {
@@ -744,7 +755,14 @@ func (c *checker) noSite(r *Rule) *Node {
 	if t == nil || t.Of != Text && t.Of != Time || r.Out {
 		return nil
 	}
-	return r.Target.first(func(n *Node) bool { return n.Op == OpSite || n.Op == OpAddr || n.Op == OpNet })
+	return r.Target.first(isSite)
+}
+
+func isSite(n *Node) bool { return n.Op == OpSite || n.Op == OpAddr || n.Op == OpNet }
+
+// unknownOn: n asks for what a trigger knows nothing of.
+func unknownOn(t *Trigger, n *Node) bool {
+	return n.Op == OpFact && slices.Contains(t.Without, n.Text) || n.Op == OpCall && slices.Contains(t.Without, "extension")
 }
 
 // first is the first part of a node that is so.
@@ -785,8 +803,11 @@ func (c *checker) action(name string) *Action {
 }
 
 func (c *checker) rules(list []*stmt, cond *Node, so_ *so) {
+	lists := map[string]bool{}
 	for _, st := range list {
 		switch st.what {
+		case useList:
+			c.useList(st, cond, lists)
 		case "if":
 			n, err := c.expand(st.target, c.consts, 0)
 			if err != nil {

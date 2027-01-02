@@ -15,6 +15,7 @@ type Known struct {
 	Networks   []string
 	Policies   []string // for turn_on and turn_off
 	Devices    []string
+	Lists      []string // rule lists
 	// Declares tells what the extensions add to the rules. nil: names of extensions
 	// are not suggested at all.
 	Declares Extensions
@@ -270,6 +271,9 @@ func (c *completer) conditions(begin bool) {
 		if c.newer {
 			c.add("keyword", useWord, "brings functions and triggers of an extension in")
 		}
+		if c.lists() {
+			c.add("keyword", useList, "brings the rules of a rule list in")
+		}
 		for _, k := range definers {
 			c.add("keyword", k[0], k[1])
 		}
@@ -486,9 +490,9 @@ func (c *completer) inText(from, cursor int) (int, string) {
 	if len(c.w.calls) > 0 {
 		call = c.w.calls[len(c.w.calls)-1].text
 	}
-	lists := map[string][]string{"extension": c.known.Extensions, "run": c.known.Extensions, "network": c.known.Networks, "join": c.known.Networks, "leave": c.known.Networks, "device": c.known.Devices, "turn_on": c.known.Policies, "turn_off": c.known.Policies}
-	if c.w.use && c.w.prev.text == "extension" {
-		call = "extension"
+	lists := map[string][]string{"extension": c.known.Extensions, "run": c.known.Extensions, "network": c.known.Networks, "join": c.known.Networks, "leave": c.known.Networks, "device": c.known.Devices, "turn_on": c.known.Policies, "turn_off": c.known.Policies, listWord: c.known.Lists}
+	if p := c.w.prev; c.w.use && p.text == "extension" || c.lists() && c.w.first.text == useWord && p.text == listWord && p.pos > c.w.first.pos {
+		call = p.text
 	}
 	for _, v := range lists[call] {
 		if !strings.ContainsAny(v, "'\"\\$\n") {
@@ -497,6 +501,9 @@ func (c *completer) inText(from, cursor int) (int, string) {
 	}
 	return from, in
 }
+
+// lists: a rule list can be brought in here.
+func (c *completer) lists() bool { return c.place == Connections && c.whole && !before22(c.src) }
 
 // brings suggests what goes in a use line: names with the extension that has them, or
 // those of the one that the line says.
@@ -510,6 +517,14 @@ func (c *completer) brings() {
 			c.add("keyword", "from", "which extension it is from")
 			c.add("keyword", "as", "another name for it here")
 		}
+	case p == c.w.first && c.lists() && len(c.known.Lists) > 0:
+		for _, name := range c.known.Lists {
+			c.add("name", listWord+" "+quote(name, false), "its rules count here")
+		}
+		if c.known.Declares == nil {
+			return
+		}
+		fallthrough
 	case c.known.Declares != nil:
 		line, _, _ := strings.Cut(c.src[c.w.prev.end:], "\n")
 		for _, name := range c.known.Extensions {

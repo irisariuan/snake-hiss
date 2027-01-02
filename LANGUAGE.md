@@ -445,6 +445,30 @@ b.example and one_of(port, 80, 8080) -> drop
 - The function is checked for every type that it can have, so `$a == $b` needs
   `<T: text|number>`: two sites cannot be compared.
 
+### The rules of a rule list
+
+A policy can have all rules of a rule list. From `@rules 2.2` on its text can say so, and where:
+
+<!-- check: connections -->
+
+```
+@rules 2.2
+use list "Ads"
+if app("Slack") {
+  use list "Work sites"
+}
+```
+
+- In an `if` the rules of the list for connections and lookups count only while the `if` does,
+  also those with `!`.
+- Its names, its rules without a connection, as `on time(8:00)`, and its `@place mitm` block
+  count as if the line stood in no `if`.
+- The `if` can ask for the app, the device, the port and the like, but not for a site: the
+  sites are those of the list.
+- Several lines for one list in several blocks: it counts where one of them does.
+- The line stands in the rules of a policy, outside of `sequence { }`. A rule list cannot
+  bring in another one.
+
 ### Names of an extension
 
 An extension can add functions and triggers to the rules. From version 2.1 on a `use`

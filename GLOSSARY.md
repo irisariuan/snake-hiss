@@ -160,6 +160,7 @@ trigger, so here the port counts for `b.example` only:
 | **Result type** | The type of what comes out of a function, behind its `)`. | `@rules 2.2`<br>`fn below(name: site): site = **.$name`<br>`below(a.example) -> drop` |
 | **Generic type** | A type of a function that is found from what is given. It has a name with a capital letter. | `@rules 2.2`<br>`fn same<T: text\|number>(a: T, b: T) = $a == $b`<br>`a.example and same(port, 443) -> drop` |
 | **Use of a name** | `$` and the name: what it stands for goes there. | `const shop = a.example`<br>`$shop -> drop` |
+| **Use list** | The line that brings the rules of a rule list into a policy. In an `if` they count only while it does. | `@rules 2.2`<br>`if app("Slack") { use list "Work sites" }` |
 | **Use line** | It brings functions and triggers of an extension into the text. It stands above the first rule of the text, or of its place block. | `@rules 2.1`<br>`use over_limit from extension "Kids time"`<br>`a.example and over_limit(60) -> drop` |
 | **Function of an extension** | A name that a use line brings in. The extension works the answer out: yes or no, a number or a text. | `@rules 2.1`<br>`use risk from extension "Guard"`<br>`a.example and risk(5) > 7 -> drop` |
 | **Trigger of an extension** | The same for what starts a rule. The rule can only `set`. | `@rules 2.1`<br>`use lesson_done from extension "Kids time"`<br>`var bonus = false`<br>`on lesson_done("maths") -> set($bonus, true)` |

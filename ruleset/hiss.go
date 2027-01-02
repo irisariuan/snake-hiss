@@ -62,12 +62,25 @@ func CompileHissAll(texts []string, asn ASNPrefixes) (d *Rules, errs []error) {
 // wrong with the names of theirs is in Set().OnSave. nil: what a rule asks their
 // functions has no answer.
 func CompileHissWith(texts []string, asn ASNPrefixes, have hiss.Extensions) (d *Rules, errs []error) {
+	return CompileHissLists(texts, nil, asn, have)
+}
+
+// CompileHissLists is CompileHissWith for a policy whose text can say where a rule list
+// counts. names are those of the lists that each text is from, none for the first
+// (hiss.JoinLists). nil: the text names none, else that is an error.
+func CompileHissLists(texts []string, names [][]string, asn ASNPrefixes, have hiss.Extensions) (d *Rules, errs []error) {
 	var sets []*hiss.Set
 	for _, text := range texts {
 		set, bad := hiss.CompileWith(text, hiss.Connections, have)
 		sets, errs = append(sets, set), append(errs, bad...)
 	}
-	set, err := hiss.Join(sets...)
+	var set *hiss.Set
+	var err error
+	if names == nil {
+		set, err = hiss.Join(sets...)
+	} else {
+		set, err = hiss.JoinLists(names, sets...)
+	}
 	if err != nil {
 		errs = append(errs, err)
 	}
