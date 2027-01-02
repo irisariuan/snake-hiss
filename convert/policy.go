@@ -684,20 +684,25 @@ func (c *converter) findTags(lines []string) {
 		}
 		t := c.tags[o.tag]
 		if t == nil {
-			name := strings.Trim(wordRe.ReplaceAllString(o.tag, "_"), "_")
-			if name == "" { // no letter a-z in it, as in Japanese
-				name = "tagged"
-			}
-			if name[0] >= '0' && name[0] <= '9' || taken(name) {
-				name = strings.TrimSuffix("app_"+name, "_")
-			}
-			t = &tag{name: c.free(name), line: i + 1}
+			t = &tag{name: c.nameOf(o.tag), line: i + 1}
 			c.tags[o.tag] = t
 		}
 		if !slices.Contains(t.apps, a) {
 			t.apps = append(t.apps, a)
 		}
 	}
+}
+
+// nameOf is the name of a const for the apps with a tag.
+func (c *converter) nameOf(tag string) string {
+	name := strings.Trim(wordRe.ReplaceAllString(tag, "_"), "_")
+	if name == "" { // no letter a-z in it, as in Japanese
+		name = "tagged"
+	}
+	if name[0] >= '0' && name[0] <= '9' || taken(name) {
+		name = strings.TrimSuffix("app_"+name, "_")
+	}
+	return c.free(name)
 }
 
 // free is a name that nothing has yet.
@@ -775,7 +780,7 @@ func appOptions(s string) (o appOpts, rest string, err error) {
 		case "tag":
 			o.tag = v
 		case "route":
-			o.limited = v == "false"
+			o.limited = v == "false" || v == "0"
 			o.in = "route"
 		default:
 			return o, "", fmt.Errorf("unknown option %q", k)
